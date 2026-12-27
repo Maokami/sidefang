@@ -46,6 +46,7 @@ function visit(label: string): string {
   return name;
 }
 const imports = [
+  'compiler/base',
   'compiler/backend/link/versions:link_versions',
   'compiler/backend/bodies:mir_library',
   'compiler/cli/header:file_header',

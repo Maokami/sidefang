@@ -54,11 +54,12 @@ jobs:
           export PROOFLINE_VEC="$PROOFLINE_WORKSPACE/tests/programs/vec/app"
           node --test dist/test/proofTree.test.js dist/test/scaffold.test.js dist/test/answerScope.test.js dist/test/revisit.test.js
           node dist/test/driverGraph.js
+          node dist/test/identities.js "$PROOFLINE_DRIVER"
           node dist/test/steps.js
           node dist/test/operationLinks.js > "$RUNNER_TEMP/operation-links.json"
           node dist/test/trialBenchmark.js
           node dist/tools/bench-incremental.js 1
-          for suite in driver boundaries info vec upstream goals answers scaffold unfinished feedback selfhost; do
+          for suite in driver names boundaries info vec upstream goals answers scaffold unfinished feedback selfhost; do
             nvim --headless -i NONE -u nvim.lua -c "luafile test/$suite.lua"
           done
       - name: Check displayed observations and the experimental compiler hook

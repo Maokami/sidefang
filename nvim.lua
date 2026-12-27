@@ -53,6 +53,10 @@ local function commands(buf, id)
   register('RattleInvariant', { invariant = true })
   register('RattleImpact')
   if vim.bo[buf].filetype == 'rattle' then
+    vim.api.nvim_buf_create_user_command(buf, 'RattleRenamePreview', function(opts)
+      local client = vim.lsp.get_client_by_id(id)
+      if client then require('sidefang.rename').preview(buf, client, opts.args) end
+    end, { force = true, nargs = 1 })
     for name, direction in pairs({ RattleNextGoal = 1, RattlePrevGoal = -1 }) do
       vim.api.nvim_buf_create_user_command(buf, name, function()
         require('sidefang.progress').jump(buf, direction)

@@ -23,14 +23,23 @@ export function snapshot(root: string, files: Source[]) {
   return map;
 }
 
-export function delta(old: Map<string, string>, next: Map<string, string>, root: string) {
+export type Request = 'check' | 'refs';
+
+// Drivers before the `schema` row emit version 1 and exit on a `refs` request.
+export function schema(rows: string[]) {
+  const versions = rows.filter((row) => row.startsWith('schema\t'));
+  if (!versions.length) return 1;
+  return versions.length === 1 && versions[0] === 'schema\t2' ? 2 : 0;
+}
+
+export function delta(old: Map<string, string>, next: Map<string, string>, root: string, request: Request = 'check') {
   const rows = [];
   for (const path of old.keys()) if (!next.has(path)) rows.push('remove\t' + path);
   for (const [path, text] of next) {
     if (old.get(path) === text) continue;
     rows.push(text.split('\n').length + '\t' + path, text);
   }
-  rows.push('check\t' + root);
+  rows.push(request + '\t' + root);
   return rows.join('\n') + '\n';
 }
 
@@ -62,6 +71,7 @@ export class Compiler {
   private previous = new Map<string, string>();
   private project?: DriverProject;
   private serial = Promise.resolve();
+  private names = false;
   constructor(
     private readonly executable: string,
     private readonly args: string[] = [],
@@ -73,12 +83,13 @@ export class Compiler {
     this.process?.stdin.end();
     this.process?.kill();
     this.process = undefined;
+    this.names = false;
     this.previous.clear();
   }
   check(files: Map<string, string>, input: DriverProject = {
     args: [], deps: new Map(), locations: new Map(), detached: true,
-  }) {
-    const task = this.serial.then(() => this.request(files, input));
+  }, request: Request = 'check') {
+    const task = this.serial.then(() => this.request(files, input, request));
     this.serial = task.then(
       () => {},
       () => {
@@ -87,7 +98,15 @@ export class Compiler {
     );
     return task;
   }
-  private request(files: Map<string, string>, input: DriverProject) {
+  async references(files: Map<string, string>, input?: DriverProject) {
+    if (!this.names) {
+      const rows = await this.check(files, input);
+      this.names = schema(rows) === 2;
+      if (!this.names || rows.at(-1) !== 'ok') return rows;
+    }
+    return this.check(files, input, 'refs');
+  }
+  private request(files: Map<string, string>, input: DriverProject, request: Request) {
     const roots = ['src/lib.rt', 'src/main.rt'].filter((r) => files.has(r));
     if (roots.length !== 1) throw Error('Expected one crate root in src/');
     if (this.project && !sameProject(this.project, input)) this.stop();
@@ -126,7 +145,7 @@ export class Compiler {
           finish();
         }
       });
-      child.stdin.write(delta(this.previous, files, roots[0]));
+      child.stdin.write(delta(this.previous, files, roots[0], request));
     });
   }
 }
