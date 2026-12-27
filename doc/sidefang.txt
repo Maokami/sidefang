@@ -148,10 +148,12 @@ so other errors can block it. :RattleTry! [term] checks again and replaces
 the hole in this buffer only on success. It leaves the edit unsaved.
                                                               *sidefang-held*
 With SIDEFANG_WORKER_BUILD set to a build from research/worker, a
-:RattleGoals! result with one hole starts a private trial worker. Later edits
-of that hole's line reuse it. Every other change runs an ordinary trial. The
-worker ends after three idle minutes or 64 checks and can use 3 GiB until
-then. It repeats trial diagnostics and gives no verdict.
+:RattleGoals! result with one hole in a simple assignment can start a
+private trial worker. For example, change "field = λ known. ?answer;" to
+"field = λ prior. ?answer;". The panel says "rechecked in session" when
+the worker checks the new text. A change outside the expression, a comment
+or a filled hole runs an ordinary trial. The worker ends after three idle
+minutes or 64 checks and can use 3 GiB. A trial gives no theorem verdict.
 
 A detached snapshot ignores BUILD settings and gets no green gutter mark.
 The snapshot number identifies the inputs within this server session. A

@@ -69,7 +69,8 @@ local function draw(panel, rows, diagnostics, native, result)
     local mode = panel.remaining and 'remaining goals' or 'generated goals'
     local count = #result.goals > 0 and (' (%d)'):format(#result.goals) or ''
     local snapshot = result.proofState and result.revision and ('  ·  snapshot %d'):format(result.revision) or ''
-    add('Rattle  ·  ' .. mode .. count .. (result.reused and '  ·  reused' or '') .. snapshot, nil, 'Title')
+    local source = result.reused and '  ·  reused' or result.held and '  ·  rechecked in session' or ''
+    add('Rattle  ·  ' .. mode .. count .. source .. snapshot, nil, 'Title')
     for _, line in ipairs(vim.split(result.status, '\n', { plain = true })) do add(line, nil, 'Comment') end
     focus.header(panel, result, add)
     local receipt = result.origin and not panel.stale

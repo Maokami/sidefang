@@ -11,7 +11,7 @@ import {
   createMessageConnection, StreamMessageReader, StreamMessageWriter, type PublishDiagnosticsParams,
 } from 'vscode-languageserver/node';
 import { URI } from 'vscode-uri';
-import type { Held } from '../heldTrial';
+import { digest, type Held } from '../heldTrial';
 import { examples, fixtures, pin, reinstall } from './bench-incremental';
 
 type Reply = { status: string; revision: number; reused?: boolean; held?: Held; issues?: unknown[] };
@@ -39,7 +39,7 @@ function load(workspace: string, [project, file, field, helper, dep]: string[]):
 
 async function connect(fixture: Fixture, workspace: string, toolchain: string, build: string, minutes: number) {
   const { uri } = fixture;
-  const server = childProcess.fork(path.join(__dirname, '../server.js'), [], {
+  const server = childProcess.fork(__filename, ['--server'], {
     silent: true, env: { ...process.env, SIDEFANG_WORKSPACE: workspace, SIDEFANG_DRIVER: '',
       SIDEFANG_TOOLCHAIN: toolchain, SIDEFANG_WORKER_BUILD: build },
   });
@@ -72,13 +72,22 @@ async function connect(fixture: Fixture, workspace: string, toolchain: string, b
     // Time from sending the edit to receiving its versioned diagnostic.
     async ask(text: string, edit = true) {
       published = undefined;
+      const count = seen.length;
       start = performance.now();
       if (edit) await change(text);
       const reply = await request(text);
       const current = published as PublishDiagnosticsParams | undefined;
       assert(current && current.version === version, reply.status);
+      assert.equal(seen.length - count, 1, 'expected just one publication for this edit');
       assert.equal(current.diagnostics.length, 1);
       return { reply, ms: elapsed, evidence: JSON.stringify([current.diagnostics, reply.issues]) };
+    },
+    async serverPeak() {
+      const result = once(server, 'message');
+      server.send('peak');
+      const [peak] = await result;
+      assert(Number.isSafeInteger(peak) && peak > 0);
+      return peak as number;
     },
     async close() {
       clearTimeout(watchdog);
@@ -112,14 +121,15 @@ const extra = '\npub fn extra() {}\n';
 async function controls(fixture: Fixture, workspace: string, toolchain: string, names: string[]) {
   const library = fs.readFileSync(fixture.dependency, 'utf8');
   const rows = new Map<string, string>();
-  await using(await connect(fixture, workspace, toolchain, '', 15), async (client) => {
+  await using(await connect(fixture, workspace, toolchain, '', Math.max(15, 2 * names.length)), async (client) => {
     for (const name of names) {
       if (name === 'dependency') fs.writeFileSync(fixture.dependency, library + extra);
-      const { reply, evidence, ms } = await client.ask(fixture.texts.get(name === 'dependency' ? 'known' : name)!);
+      const source = fixture.texts.get(name === 'dependency' ? 'known' : name)!;
+      const { reply, evidence, ms } = await client.ask(source);
       assert.equal(reply.held, undefined);
       assert.equal(reply.reused, false);
       rows.set(name, evidence);
-      console.log(JSON.stringify({ project: fixture.project, control: name, ms: +ms.toFixed(1) }));
+      console.log(JSON.stringify({ project: fixture.project, control: name, source: digest(Buffer.from(source)), ms: +ms.toFixed(1) }));
     }
   }).finally(() => fs.writeFileSync(fixture.dependency, library));
   assert.notEqual(rows.get('known'), rows.get('prior'), 'the binder must change the message');
@@ -136,31 +146,48 @@ async function gone(build: string) {
 }
 
 async function timing(fixture: Fixture, workspace: string, toolchain: string, build: string, n: number) {
-  const names = ['known', 'prior', 'utf8', 'longer'];
+  const names = ['known', 'prior'];
+  const choices = ['utf8', 'longer', 'known', 'prior'];
+  for (let i = 0; i < n; i++) {
+    const base = choices[i % choices.length];
+    const name = base + i;
+    fixture.texts.set(name, fixture.texts.get(base)!.replace(/\?\w+/, (hole) => hole + Math.floor(i / 4)));
+    names.push(name);
+  }
+  assert.equal(new Set(names.map((name) => fixture.texts.get(name))).size, n + 2);
   const expected = await controls(fixture, workspace, toolchain, names);
   const ms: number[] = [];
-  let first = 0, peak = 0;
+  let first = 0, peak = 0, retained = 0, serverPeakKiB = 0;
   await using(await connect(fixture, workspace, toolchain, build, 10 + n / 4), async (client) => {
     const cold = await client.ask(fixture.texts.get('known')!);
     assert.equal(cold.reply.held, undefined);
     assert.equal(cold.evidence, expected.get('known'));
+    let revision = cold.reply.revision;
     // The first edit also waits for the worker to start. Report it, and keep it out of the warm samples.
     for (let i = 0; i <= n; i++) {
-      const name = names[(i + 1) % names.length];
-      const { reply, evidence, ms: elapsed } = await client.ask(fixture.texts.get(name)!);
+      const name = names[i + 1];
+      const source = fixture.texts.get(name)!;
+      const { reply, evidence, ms: elapsed } = await client.ask(source);
       assert.equal(evidence, expected.get(name), name);
       assert.equal(reply.held?.check, i + 2, 'the same worker must answer edit ' + i);
+      assert.equal(reply.reused, false);
+      assert(reply.revision > revision);
+      revision = reply.revision;
       peak = Math.max(peak, reply.held.peak);
+      retained = reply.held.rss;
       if (i) ms.push(elapsed);
       else first = elapsed;
-      console.log(JSON.stringify({ project: fixture.project, edit: i, name, ms: +elapsed.toFixed(2), ...reply.held }));
+      console.log(JSON.stringify({ project: fixture.project, edit: i, name, version: client.version(), revision,
+        source: digest(Buffer.from(source)), ms: +elapsed.toFixed(2), ...reply.held }));
     }
+    serverPeakKiB = await client.serverPeak();
   });
   await gone(build);
   ms.sort((a, b) => a - b);
   const median = (ms[Math.floor((n - 1) / 2)] + ms[Math.floor(n / 2)]) / 2;
   console.log(JSON.stringify({
-    project: fixture.project, n, first, median, p95: ms[Math.ceil(0.95 * n) - 1], max: ms[n - 1], workerPeakKiB: peak,
+    project: fixture.project, n, first, median, p95: ms[Math.ceil(0.95 * n) - 1], max: ms[n - 1],
+    serverPeakKiB, workerPeakKiB: peak, workerLastKiB: retained,
   }));
 }
 
@@ -191,6 +218,7 @@ async function changes(fixture: Fixture, workspace: string, toolchain: string, b
       ['worker binary', () => replace(path.join(build, 'upstream/rattle/build/stage2/rattle'))],
       ['worker manifest', () => replace(path.join(build, 'profile/worker.manifest'))],
       ['release compiler', () => reinstall(toolchain, 'bin/rattle')],
+      ['release logic', () => reinstall(toolchain, 'toolchain/root/bazel-out/k8-fastbuild/bin/bazel/logic.hashes')],
     ] as const) {
       install();
       const next = await step(label + ' replaced', 'prior', false, false);
@@ -259,4 +287,9 @@ async function main() {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 }
-void main().catch((error) => { console.error(error); process.exitCode = 1; });
+if (process.argv[2] === '--server') {
+  process.once('message', () => process.send!(process.resourceUsage().maxRSS));
+  require('../server');
+} else {
+  void main().catch((error) => { console.error(error); process.exitCode = 1; });
+}
