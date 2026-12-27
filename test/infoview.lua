@@ -109,6 +109,19 @@ local function check()
   assert(has('▶ overflow_add-total') and has('HELPER'), text())
   press(']g', '▾ overflow_add-total')
   assert(has('▾ at-requires') and has('⊢ index < length') and has('HELPER'), 'a fold closed on its own')
+  local request, links, finish = client.request
+  function client:request(name, params, callback)
+    if name == 'proofline/info' then links = callback; return true end
+    if name == 'proofline/goals' then finish = callback; return true end
+    return request(self, name, params, callback)
+  end
+  refresh(trial())
+  links(nil, rows)
+  assert(has('Checking line') and has('▾ Related source') and has('HELPER'), text())
+  assert(p.links[row('▶ overflow_add-total')].uri == proofs)
+  finish(nil, reply)
+  client.request = request
+  assert(has('HELPER') and has('snapshot 7'), text())
   press('<CR>', '▾ Related source')
   press('<CR>', '▾ Check details')
   assert(not has('snapshot 7') and not has('HELPER'))
@@ -124,6 +137,7 @@ local function check()
   vim.cmd('highlight clear')
   api.nvim_exec_autocmds('ColorScheme', {})
   assert(api.nvim_get_hl(0, { name = 'SidefangClaim' }).bold and api.nvim_get_hl(0, { name = 'SidefangLink' }).link)
+  assert(not api.nvim_get_hl(0, { name = 'SidefangHeading', link = false }).bg)
 
   -- Each outcome of a crate check reads differently and none outlives its inputs.
   assert(checks == 0, 'drawing asked for a theorem check')
@@ -308,6 +322,25 @@ local function check()
   assert(not has('Crate theorem current') and has('Crate · theorem check unavailable'), text())
   api.nvim_buf_delete(library, { force = true })
   client.attached_buffers[library] = nil
+
+  -- A delayed response must not invalidate the newer trial that already arrived.
+  progress.verify(buf, client)
+  local newer = trial()
+  newer.revision = 9
+  refresh(newer)
+  verify(nil, { stale = true, revision = 9, verified = false })
+  assert(not p.stale and not has('Checking crate theorem') and has('⊢ ' .. total), text())
+
+  -- A buffer reload may advance changedtick without firing TextChanged.
+  progress.verify(buf, client)
+  local prior = verify
+  progress.verify(buf, client)
+  prior(nil, eight)
+  assert(has('Checking crate theorem'), text())
+  api.nvim_buf_set_lines(buf, 0, 1, false, { '' })
+  verify(nil, eight)
+  assert(not progress.crate(client, 9) and not has('Checking crate theorem'), text())
+  assert(#api.nvim_buf_get_extmarks(buf, api.nvim_create_namespace('sidefang.theorem'), 0, -1, {}) == 0)
 
   -- The entry point is closed: the key is not offered and pressing it explains.
   client.attached_buffers = {}

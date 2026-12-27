@@ -387,13 +387,11 @@ local function draw(panel, rows, diagnostics, native, result, again)
   -- the trial has no goal to show. A short recheck does not reopen them.
   local shown = result and #result.goals + #(result.issues or {}) > 0
   if panel and result and (shown or not result.origin and panel.settled) then
-    if result.origin then
-      panel.settled = true
-      if #rows > 0 then
-        local open = panel.folds.related == true
-        fold('related', open, ('Related source (%d) · inferred'):format(#rows))
-        if open then related() end
-      end
+    if result.origin then panel.settled = true end
+    if #rows > 0 then
+      local open = panel.folds.related == true
+      fold('related', open, ('Related source (%d) · inferred'):format(#rows))
+      if open then related() end
     end
   else
     if result then panel.settled = false end

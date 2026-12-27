@@ -20,11 +20,12 @@ local function colors()
   end
   -- Themes often draw Statement and Special in red, so headings avoid both.
   for name, group in pairs({
-    Title = 'Title', Heading = 'Normal', Link = 'Identifier', Muted = 'Comment',
+    Title = 'Title', Link = 'Identifier', Muted = 'Comment',
     Warning = 'DiagnosticWarn', Problem = 'DiagnosticError',
   }) do
     api.nvim_set_hl(0, 'Sidefang' .. name, { default = true, link = group })
   end
+  api.nvim_set_hl(0, 'SidefangHeading', { default = true, fg = 'fg' })
   api.nvim_set_hl(0, 'SidefangClaim', { default = true, bold = true })
 end
 colors()
@@ -84,7 +85,7 @@ local function begin(ns, buf)
   return function()
     return active[ns][buf] == token and api.nvim_buf_is_loaded(buf)
       and api.nvim_buf_get_changedtick(buf) == tick
-  end
+  end, token
 end
 
 function M.describe(step)
@@ -237,7 +238,8 @@ end
 -- A panel passes its revision and a callback. Without them this is the direct
 -- command, which reports in a popup.
 function M.verify(buf, client, revision, report)
-  local current = begin(theorem, buf)
+  local current, token = begin(theorem, buf)
+  local issued = revision or latest[client]
   asked = asked + 1
   local order = asked
   local function record(state, at, status)
@@ -247,13 +249,20 @@ function M.verify(buf, client, revision, report)
   mark(theorem, buf, 1, api.nvim_buf_line_count(buf), 'Pending')
   refresh(client)
   local function finish(err, result)
-    if not current() then return end
+    if not current() then
+      if active[theorem][buf] == token then clear(theorem, buf) end
+      return
+    end
     clear(theorem, buf, true)
     if type(result) ~= 'table' then result = {} end
     local changed = result.stale or revision and result.revision and result.revision ~= revision
     local stale = changed or not err and not M.observe(client, result)
     local status = err and err.message or result.status or 'No theorem result'
-    if changed then
+    if changed and latest[client] and issued and latest[client] > issued
+        and (not result.revision or result.revision <= latest[client]) then
+      -- A later trial has already replaced the inputs of this check.
+      refresh(client, latest[client])
+    elseif changed then
       -- The server no longer has the inputs that any open panel shows.
       M.invalidate(client)
       refresh(client, math.huge)
