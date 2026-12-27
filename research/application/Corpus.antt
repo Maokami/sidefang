@@ -1,0 +1,79 @@
+mod Left
+mod Right
+
+from Prim.Native.Nat use ℕ, ◌+◌
+from std.Bool use Bool
+from std.Path use ap, refl, ◌≡◌
+
+pub data Bit : Type 0 where
+  on : Bit
+  off : Bit
+
+pub data Switch : Type 0 where
+  on : Switch
+  held : Switch
+
+pub record Box (x y : Bit) : Type 0 where
+  value : Bit
+
+abbrev alias : Bit
+alias = on
+
+sealed : Bit
+sealed = on
+
+opaque : Box sealed on
+opaque = record { value = on }
+
+direct : Box on on
+direct = record { value = on }
+
+converted : Box alias on
+converted = direct
+
+implicit : {x : Bit} → Bit → Box x x
+implicit b = record { value = b }
+
+different : Box on off
+different = record { value = on }
+
+record Pair : Type 0 where
+  selected : Box on on
+  neighbor : Bit
+
+target : Pair
+target = record { selected = ?target; neighbor = on }
+
+opened : Pair
+unfolding sealed
+opened = record { selected = ?opened; neighbor = on }
+
+shadowed : Bit → Pair
+shadowed direct = record { selected = ?shadowed; neighbor = on }
+
+beside : Pair
+beside = record { selected = ?beside; neighbor = ?neighbor }
+
+broken : Pair
+broken = record { selected = ?broken; neighbor = direct }
+
+overloaded : Bit
+overloaded = ?overloaded
+
+counted : ℕ
+counted = ?counted
+
+flagged : Bool
+flagged = ?flagged
+
+double : (a b : ℕ) → a ≡ b → a + a ≡ b + b
+double a b p = ?double
+
+apart : (a b : ℕ) → a ≡ b
+apart a b = ?apart
+
+branches : (b : Bit) → Box b b
+branches b = pick b where
+  pick : (x : Bit) → Box x x
+  pick on = ?inside
+  pick off = record { value = off }

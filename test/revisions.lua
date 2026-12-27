@@ -5,6 +5,7 @@ local function check()
   local tool = root .. '/tool'
   local build = root .. '/checker'
   vim.env.SIDEFANG_WORKER_BUILD = build
+  vim.env.SIDEFANG_APPLICATION_BUILD = build
   vim.fn.mkdir(build .. '/upstream/rattle/build/stage2', 'p')
   vim.fn.mkdir(build .. '/profile', 'p')
   vim.env.SIDEFANG_DRIVER, vim.env.SIDEFANG_TOOLCHAIN = '', tool
@@ -51,6 +52,7 @@ local function check()
     tool .. '/bin/rattle', tool .. '/toolchain/root/bazel-out/logic.hashes',
     build .. '/upstream/rattle/build/stage2/rattle', build .. '/profile/compiler.sha256',
     build .. '/profile/worker.manifest',
+    build .. '/profile/application.manifest',
   }) do
     local old = query(main)
     vim.fn.writefile({ 'new toolchain input' }, file)

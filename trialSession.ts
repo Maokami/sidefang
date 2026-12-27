@@ -18,11 +18,14 @@ export function toolchainIdentity(toolchain: string) {
   for (const script of ['proof-trial.sh', 'run-proof-trial.sh', 'read-fields.sh'])
     stamp(path.join(__dirname, '../tools', script));
   // Replacing an opt-in checker retires completed answers as a new release does.
-  const build = process.env.SIDEFANG_WORKER_BUILD;
-  if (build && path.isAbsolute(build)) {
-    for (const file of ['upstream/rattle/build/stage2/rattle', 'profile/compiler.sha256', 'profile/worker.manifest'])
+  for (const [build, manifest, script] of [
+    [process.env.SIDEFANG_APPLICATION_BUILD, 'application.manifest', 'run-application.sh'],
+    [process.env.SIDEFANG_WORKER_BUILD, 'worker.manifest', 'run-trial-worker.sh'],
+  ] as const) {
+    if (!build || !path.isAbsolute(build)) continue;
+    for (const file of ['upstream/rattle/build/stage2/rattle', 'profile/compiler.sha256', 'profile/' + manifest])
       stamp(path.join(build, file));
-    stamp(path.join(__dirname, '../tools/run-trial-worker.sh'));
+    stamp(path.join(__dirname, '../tools', script));
   }
   stamp(args);
   if (fs.existsSync(args)) {

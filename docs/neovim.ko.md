@@ -184,6 +184,10 @@ overflow_add-total = λ known. ?goal;
 
 구멍 목록은 이번 검사에서 실제로 보고된 범위만 포함한다. 다른 함수나 검사기가 도달하지 못한 식에는 구멍이 더 있을 수 있다. 내용을 편집했다면 `\G`로 다시 확인한다. [ADR 0004](adr/0004-candidate-evidence.md)에 이 구분을 정한 실험과 이유를 기록했다.
 
+**후보 하나만 따로 확인하려면** [실험용 검사기](../research/application/README.md)를 빌드하고 `SIDEFANG_APPLICATION_BUILD`에 그 경로를 지정한 뒤 Neovim을 연다. 전체 검사를 통과하지 못하면 같은 입력에서 후보 식을 한 번 더 검사한다. 위 예제의 71행을 비워 둔 채 70행의 원래 식을 시험하면 **Checker · this term fits its hole**이 뜬다. 이때 70행에 필요한 증명을 찾았지만 71행의 증명은 여전히 남아 있다.
+
+`:RattleTry rw known.sum.ensures.value ?inner`를 실행하면 **Before**에 원래 목표가, **After ?inner**에 `known.sum.result`를 `sum known.at.result.now`로 바꾼 뒤 남은 목표가 나온다. AnTT 보고서의 `2 ^ 8`과 일반 진단의 `256`은 같은 상한이다. 이 예제에서 `?inner`만 넣으면 검사기가 안쪽 목표를 따로 보내지 않아 **undecided**로 표시한다. 이 추가 정보만으로 버퍼를 고치거나 검증 완료 표시를 켜지 않는다. [ADR 0010](adr/0010-application-evidence.md)에 판정 조건을 정리했다.
+
 ### 패널에서 증명 근거 찾기
 
 47행에서 `:RattleGoals`를 다시 실행하고 `Ctrl-w l`로 패널에 들어간다. 아래 키는 패널 안에서만 동작한다.

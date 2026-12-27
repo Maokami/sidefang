@@ -2,6 +2,7 @@ import type { Source, Token, Hit } from './language';
 import type {
   Diagnostic,
   Position,
+  Range,
   ReferenceParams,
   TextDocumentPositionParams,
   TextDocumentIdentifier,
@@ -30,6 +31,7 @@ import { proofSearch, termDefinitions } from './proofSearch';
 import { ProofGoals } from './goals';
 import { toolchainIdentity } from './trialSession';
 import { isHole } from './trialIssues';
+import { describeApplication, observerBuild, type ApplicationEvidence } from './application';
 
 // Older driver and trial subprocesses still read the original environment keys.
 for (const option of ['DRIVER', 'STDLIB', 'WORKSPACE', 'TOOLCHAIN', 'LINUX_BINARY']) {
@@ -507,6 +509,24 @@ connection.onRequest<ProofReply, never>('proofline/suggestions', (p: TextDocumen
   return { revision, items: [...locals, ...helpers] };
 });
 
+// Ask the private checker about this one term when the theorem run answered
+// without accepting it. A failed observation only says so.
+async function applicationAt(
+  before: navigation.Graph, file: Source, position: Position, proof: string, range: Range, term: string,
+  result: { verified: boolean; detached?: boolean; evidence?: unknown },
+): Promise<{ lines: string[]; application?: ApplicationEvidence }> {
+  if (!observerBuild() || result.verified || !result.evidence || result.detached !== false) return { lines: [] };
+  const owner = navigation.focus(before, file, file.doc.offsetAt(position));
+  const prefix = owner && before.keys[before.functions.indexOf(owner)];
+  if (!prefix || before.keys.indexOf(prefix) !== before.keys.lastIndexOf(prefix)) return { lines: [] };
+  try {
+    const application = await trials.application(root!, before.files, proof, prefix, range, term);
+    return application ? { application, lines: describeApplication(application) } : { lines: [] };
+  } catch (error) {
+    return { lines: ['Checker observation unavailable · ' + String(error).slice(0, 400)] };
+  }
+}
+
 connection.onRequest<ProofReply, never>(
   'proofline/try',
   async (p: TextDocumentPositionParams & { term: string; revision?: number }) => {
@@ -526,8 +546,12 @@ connection.onRequest<ProofReply, never>(
     const result = await trials.verify(root, before.files, proof, { file: proof, text: input, range });
     if (opened.get(doc.uri) !== file || graph(file, true) !== before)
       return { status: 'Sources changed, retry' };
+    const seen = await applicationAt(before, file, p.position, proof, range, p.term, result);
+    if (opened.get(doc.uri) !== file || graph(file, true) !== before)
+      return { status: 'Sources changed, retry' };
     return {
-      status: 'Temporary proof candidate · ' + result.status,
+      status: ['Temporary proof candidate · ' + result.status, ...seen.lines].join('\n'),
+      application: seen.application,
       proofState: evidence({ revision, owner: 0 }, issued, 'preview', result.detached === false, Number(result.verified)),
       evidence: result.evidence,
       edit: result.verified ? { range, newText: p.term } : undefined,

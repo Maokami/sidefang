@@ -17,6 +17,13 @@ if [[ $mode == trace ]]; then
   [[ $proof =~ ^proofs/([A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.antt$ && -f $snapshot/app/$proof ]] ||
     fail "invalid trace source"
   [[ ! -e $snapshot/artifacts && ${PROOFLINE_EXPORT:-0} == 0 ]] || fail "trace needs fresh inputs"
+elif [[ $mode == application ]]; then
+  # Needs the instrumented checker of research/application.
+  proof=${1:?expected a proof file} from=${2:?expected a start} to=${3:?expected an end}
+  shift 3
+  [[ $proof =~ ^proofs/([A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.antt$ && -f $snapshot/app/$proof &&
+     $from =~ ^(0|[1-9][0-9]*)$ && $to =~ ^[1-9][0-9]*$ ]] || fail "invalid application"
+  [[ ! -e $snapshot/artifacts && ${PROOFLINE_EXPORT:-0} == 0 ]] || fail "an application needs fresh inputs"
 elif [[ $mode != generated && $mode != remaining && $mode != verify ]]; then
   fail "invalid mode"
 fi
@@ -158,14 +165,31 @@ if [[ -n ${SIDEFANG_TRIAL_MODULE:-} ]]; then
     fail "a live trial needs fresh dependencies"
   exec >&3
 fi
-"$tool" theorem --crate-name "$crate" --output "$tmp/$crate.theorem" \
-  "${flags[@]}" "${extra[@]}" "${selection[@]}" "$src"
-if [[ $mode == trace ]]; then
-  # Only this invocation's successful trial can supply a module. Ignore declaration history.
+if [[ $mode == trace || $mode == application ]]; then
   suffix=${proof#proofs/}
   suffix=.${suffix%.antt}
   module=Rattle-$crate-crate-proofs${suffix//\//.}
   module=${module%.Lib}
+fi
+if [[ $mode == application ]]; then
+  report=$tmp/application.json
+  export SIDEFANG_APPLICATION_REPORT=$report
+  export SIDEFANG_APPLICATION="$module"$'\t'"$from"$'\t'"$to"
+fi
+status=0
+"$tool" theorem --crate-name "$crate" --output "$tmp/$crate.theorem" \
+  "${flags[@]}" "${extra[@]}" "${selection[@]}" "$src" || status=$?
+if [[ $mode == application ]]; then
+  # An open hole fails the command, so only a report file counts as an answer.
+  (( status <= 1 )) || exit 2
+  [[ -s $report && ! -L $report && $(stat -c %s "$report") -le 1048576 ]] ||
+    fail "the checker left no report for this term"
+  cat "$report" >&3
+  exit 0
+fi
+(( status == 0 )) || exit "$status"
+if [[ $mode == trace ]]; then
+  # Only this invocation's successful trial can supply a module. Ignore declaration history.
   artifact=$tmp/$crate.theorem.cache/$module.oantt
   [[ -s $artifact && ! -L $artifact && $(stat -c %s "$artifact") -le 4194304 ]] ||
     fail "missing or oversized proof module"
