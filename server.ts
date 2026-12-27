@@ -12,9 +12,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { URI } from 'vscode-uri';
-import { createConnection, TextDocuments, TextDocumentSyncKind } from 'vscode-languageserver/node';
+import { CompletionItemKind, createConnection, TextDocuments, TextDocumentSyncKind } from 'vscode-languageserver/node';
 import { TextDocument } from 'vscode-languageserver-textdocument';
-import { Compiler, byteOffset, byteRange, compilerDiagnostics, driverProject, sameProject, snapshot } from './compiler';
+import { Compiler, byteOffset, byteRange, compilerDiagnostics, driverProject, sameProject, schema, snapshot } from './compiler';
+import * as names from './references';
 import { project } from './workspace';
 import * as navigation from './navigation';
 import { revisit } from './revisit';
@@ -70,6 +71,8 @@ type CheckedCrate = {
   target: ReturnType<typeof driverProject>;
   rows: string[];
   input: Map<string, string>;
+  // Absent with a driver that can't resolve names, or when it left a module out.
+  names?: names.Evidence;
 };
 let crate: CheckedCrate | undefined;
 const checked = new Map<string, Diagnostic[]>();
@@ -213,7 +216,7 @@ let revision = 0;
 let cached: navigation.Graph | undefined;
 let checkedProject: ReturnType<typeof project> | undefined;
 let checkedToolchain: string | undefined;
-function graph(file: Source, strict = false) {
+function graph(file?: Source, strict = false) {
   const all = [...files(file, strict)].sort((a, b) => a.doc.uri.localeCompare(b.doc.uri));
   // Strict queries also observe changes outside the open buffers, including
   // BUILD, dependencies and the compiler inputs used by the trial cache.
@@ -278,7 +281,9 @@ connection.onRequest(
     if (source === undefined) return 'Open a Rattle file under src/';
     try {
       const target = driverProject(root, input);
-      const rows = await compiler.check(input, target);
+      const known = freshCrate()?.names;
+      const rows = await (p.action === 'check' && !known
+        ? compiler.references(input, target) : compiler.check(input, target));
       if (
         opened.get(file.doc.uri) !== file ||
         graph(file, true) !== before ||
@@ -298,13 +303,16 @@ connection.onRequest(
           publish(uri);
         }
       }
-      if (outcome !== 'ok') return [outcome, ...rows].join('\n');
-      crate = { graph: before, target, rows, input };
+      if (outcome !== 'ok') return [outcome, ...rows.filter((row) => !row.startsWith('schema\t'))].join('\n');
+      const found = known ?? names.evidence(rows);
+      crate = { graph: before, target, rows, input, names: schema(rows) === 2 && found.complete && names.fits(found, input) ? found : undefined };
       if (p.action === 'check')
         return (
           'Compiler check passed · ' +
           rows.filter((r) => r.startsWith('fn\t')).length +
-          ' functions'
+          ' functions' +
+          (crate.names ? ' · ' + (found.items.length + found.refs.filter((it) => it.path).length) + ' names' :
+            schema(rows) < 2 ? ' · driver has no name evidence' : ' · names unresolved')
         );
       const byte = byteOffset(file, file.doc.offsetAt(p.position));
       if (p.action === 'calls') {
@@ -319,8 +327,11 @@ connection.onRequest(
           )
             targets.add(value);
         }
+        // An indirect call has no static target, so its place is all there is to say.
+        const indirect = found.indirect.some((it) =>
+          it.module === name && it.start <= byte && byte < it.start + it.length);
         return (
-          [...targets].join('\n') ||
+          [...targets, ...(indirect ? ['indirect call · no static target'] : [])].join('\n') ||
           'No direct or trait calls · place the cursor on a function name'
         );
       }
@@ -350,6 +361,76 @@ connection.onRequest(
     }
   },
 );
+
+// A preview only. It returns edits and never sends one to the editor.
+connection.onRequest<ProofReply, never>('proofline/rename', async (p: TextDocumentPositionParams & { name: string }) => {
+  const file = active(p), token = word(file, p.position);
+  const refuse = (status: string, blocks: object[] = []) => ({ status, edits: [], blocks });
+  if (!root || companion || !compiler) return refuse('Rename preview needs a configured compiler driver');
+  if (!token || !file.rt || file.inProof(token.at)) return refuse('Place the cursor on a Rattle name');
+  const base = root;
+  const uri = (name: string) => URI.file(path.join(base, name)).toString();
+  let trial: Compiler | undefined;
+  try {
+    const before = graph(file, true);
+    const input = snapshot(base, before.files);
+    const target = driverProject(base, input);
+    const fresh = () => opened.get(file.doc.uri) === file && graph(file, true) === before &&
+      sameProject(target, driverProject(base, input));
+    const rows = await compiler.references(input, target);
+    if (!fresh()) return refuse('Source changed · retry');
+    if (schema(rows) !== 2) return refuse('This compiler driver has no name evidence · update it to preview a rename');
+    if (rows.at(-1) !== 'ok') return refuse('The crate must pass a compiler check first');
+    const found = names.evidence(rows);
+    if (!names.fits(found, input)) return refuse('The compiler report does not match the sources');
+    const module = path.relative(base, URI.parse(file.doc.uri).fsPath);
+    const hit = names.lookup(found, module, byteOffset(file, token.at));
+    if (hit.state !== 'exact')
+      return refuse('No exact compiler identity here' + (hit.state === 'unsettled' ? ' · ' + hit.reason : ''));
+    const own = before.files.map((it) => ({ name: path.relative(base, URI.parse(it.doc.uri).fsPath), file: it }))
+      .filter((it) => !it.name.startsWith('..'));
+    const plan = names.plan(found, own, hit.target, p.name);
+    if (typeof plan === 'string') return refuse(plan);
+    if (plan.blocks.length) return refuse('Not every use of ' + plan.name + ' has an identity', plan.blocks.map((it) => {
+      const source = own.find((f) => f.name === it.file)!.file.doc.getText().replaceAll('\r\n', '\n');
+      const range = byteRange(source, it.start, it.start);
+      return { uri: uri(it.file), range, reason: it.reason, lineText: source.split('\n')[range.start.line] };
+    }));
+    // A process of its own, so nothing that the live session retained can vouch for the edited copy.
+    trial = new Compiler(executable!);
+    const copy = names.apply(input, plan.edits);
+    const after = await trial.references(copy, target);
+    if (schema(after) !== 2) return refuse('The driver changed during the recheck');
+    if (after.at(-1) !== 'ok') return refuse('The edited copy does not compile');
+    const again = names.evidence(after);
+    const changed = names.fits(again, copy) ? names.changedMeaning(found, again, plan) : 'invalid recheck report';
+    if (changed) return refuse('The edited copy differs · ' + changed);
+    if (!fresh()) return refuse('Source changed · retry');
+    // Send the checked lines once. The client must not open a file, or read a later version, to draw a diff.
+    const lines = new Map<string, { uri: string; row: number; before: string; after: string }>();
+    const edits = plan.edits.map((it) => {
+      const source = input.get(it.module)!;
+      const range = byteRange(source, it.start, it.start + it.length);
+      const row = range.start.line;
+      const key = it.module + '\t' + row;
+      if (!lines.has(key)) lines.set(key, {
+        uri: uri(it.module), row, before: source.split('\n')[row], after: copy.get(it.module)!.split('\n')[row],
+      });
+      return { uri: uri(it.module), range, newText: it.text };
+    });
+    return {
+      status: 'Rechecked ' + plan.edits.length + ' edits in a separate copy · nothing was applied',
+      target: plan.target.path,
+      edits, lines: [...lines.values()],
+      blocks: [],
+      notes: ['Proofs were not checked again', 'Crates that depend on this one were not checked'],
+    };
+  } catch (err) {
+    return refuse('Rename preview unavailable · ' + String(err));
+  } finally {
+    trial?.stop();
+  }
+});
 
 function origin(file: Source, t?: Token) {
   if (!t || file.rt || !file.doc.uri.includes('/proofs/')) return [];
@@ -671,6 +752,19 @@ connection.onCompletion(async (p) => {
   if (fields) return fields;
   const at = file.doc.offsetAt(p.position);
   const local = !companion && !file.rt ? answerCompletions(graph(file), file, at) : [];
+  const checked = root && file.rt && !companion && !file.inProof(at) ? freshCrate() : undefined;
+  if (root && checked?.names) {
+    // Only names that the resolver found in this very module, with keywords and locals.
+    const prefix = file.text.slice(0, at).match(/(?:\w+::)*\w*$/)![0];
+    const module = path.relative(root, URI.parse(file.doc.uri).fsPath);
+    const seen = names.visible(checked.names, module, byteOffset(file, at), prefix);
+    const exact = seen?.map((it) => ({
+      label: it.name.split('::').at(-1)!,
+      detail: 'Rattle compiler · ' + it.path.replace(/#\d+$/, ''),
+      kind: it.kind === 'function' ? CompletionItemKind.Function : CompletionItemKind.Reference,
+    }));
+    if (exact) return [...exact, ...(prefix.includes('::') ? [] : complete(file, at, []))];
+  }
   const generic = complete(file, at, symbols(file));
   if (!local.length) return generic;
   const used = new Set(local.map((item) => item.label));
@@ -709,16 +803,46 @@ function callTarget(file: Source, token: Token, rows: string[][]) {
   if (sites.some((row) => row[3] === sites[0][3] && row[4] !== target)) return null;
   return target;
 }
-function typedCall(file: Source, token: Token) {
-  if (!crate || !root || !callToken(file, token)) return;
-  const name = path.relative(root, URI.parse(file.doc.uri).fsPath);
-  if (!crate.input.has(name)) return;
+// The checked crate, unless any input has changed since. `graph` itself clears a stale one.
+function freshCrate() {
+  if (!crate || !root) return;
   try {
-    const current = graph(file, true);
-    if (!crate || current !== crate.graph || !sameProject(crate.target, driverProject(root, crate.input))) return;
+    const current = graph(undefined, true);
+    if (crate && current === crate.graph && sameProject(crate.target, driverProject(root, crate.input))) return crate;
   } catch {
     return;
   }
+}
+function declaration(checked: CheckedCrate, base: string, [, dest, start, length]: (string | number)[]) {
+  const source = checked.input.get(String(dest)) ?? checked.target.deps.get(String(dest));
+  if (source === undefined) return;
+  const external = checked.target.locations.get(String(dest));
+  return {
+    uri: URI.file(external ?? path.join(base, String(dest))).toString(),
+    range: byteRange(source, Number(start), Number(start) + Number(length)),
+  };
+}
+// Once the compiler has resolved the crate, a spelling is no longer a reason to jump anywhere.
+function named(file: Source, token: Token) {
+  if (!root || !file.rt || file.inProof(token.at) || file.binding(token)) return;
+  const checked = freshCrate();
+  const module = path.relative(root, URI.parse(file.doc.uri).fsPath);
+  if (!checked?.names || !checked.input.has(module)) return;
+  const found = names.lookup(checked.names, module, byteOffset(file, token.at));
+  if (found.state !== 'exact') return { note: found.state === 'unseen' ? 'no compiler identity' : 'unresolved · ' + found.reason };
+  const { target, declaration: at } = found;
+  // Another crate's declaration comes from the older rows, which cover functions only.
+  const others = checked.rows.filter((row) => row.startsWith('decl\t') && row.endsWith('\t' + target.path));
+  const row = at ? ['', at.module, at.start, at.length] : others.length === 1 ? others[0].split('\t') : undefined;
+  return { target: target.path, checked, location: row && declaration(checked, root, row) };
+}
+function namedUses(checked: CheckedCrate, base: string, target: string) {
+  return names.uses(checked.names!, target).flatMap((it) => declaration(checked, base, ['', it.module, it.start, it.length]) ?? []);
+}
+function typedCall(file: Source, token: Token) {
+  if (!callToken(file, token) || !root || !freshCrate() || !crate) return;
+  const name = path.relative(root, URI.parse(file.doc.uri).fsPath);
+  if (!crate.input.has(name)) return;
   const target = callTarget(file, token, callSites(crate.rows, name));
   if (target === undefined) return;
   if (target === null) return { target };
@@ -726,13 +850,7 @@ function typedCall(file: Source, token: Token) {
     (row) => row.startsWith('decl\t') && row.endsWith('\t' + target),
   );
   if (matches.length !== 1) return { target };
-  const [, dest, start, length] = matches[0].split('\t');
-  const source = crate.input.get(dest) ?? crate.target.deps.get(dest);
-  const external = crate.target.locations.get(dest);
-  if (source === undefined) return { target };
-  const range = byteRange(source, Number(start), Number(start) + Number(length));
-  const uri = URI.file(external ?? path.join(root, dest)).toString();
-  return { target, location: { uri, range } };
+  return { target, location: declaration(crate, root, matches[0].split('\t')) };
 }
 
 // One checked snapshot for the whole request, including aliases in other modules.
@@ -759,6 +877,8 @@ connection.onDefinition((p) => {
   const t = word(file, p.position);
   const call = t && typedCall(file, t);
   if (call) return call.location ? [call.location] : [];
+  const name = t && named(file, t);
+  if (name) return name.location ? [name.location] : [];
   const targets = origin(file, t);
   return targets.length ? targets : resolve(file, t).map(location);
 });
@@ -790,6 +910,11 @@ connection.onHover(async (p) => {
       contents: { kind: 'plaintext', value: 'Rattle compiler · ' + call.target },
       range: t.range,
     };
+  const name = named(file, t);
+  if (name) return {
+    contents: { kind: 'plaintext', value: 'Rattle compiler · ' + (name.target ?? name.note) },
+    range: t.range,
+  };
   const targets = origin(file, t);
   if (targets.length) {
     const dest = targets[0];
@@ -814,6 +939,22 @@ function references(p: ReferenceParams) {
     t = word(file, p.position);
   if (!t) return [];
   const call = typedCall(file, t);
+  const name = call?.target ? undefined : named(file, t);
+  const exact = call?.target ? { target: call.target, checked: crate!, location: call.location } : name;
+  if (root && exact?.target && exact.checked?.names) {
+    if (!exact.location) return [];
+    const uses = new Map<string, { uri: string; range: Diagnostic['range'] }>();
+    for (const use of [
+      ...(p.context.includeDeclaration ? [exact.location] : []),
+      ...namedUses(exact.checked, root, exact.target), ...checkedCallers(exact.checked, root, exact.target),
+    ]) uses.set(use.uri + JSON.stringify(use.range), use);
+    // The declaration first, then the uses as they stand in the source.
+    const [first, ...rest] = uses.values();
+    const order = (x: { uri: string; range: Diagnostic['range'] }, y: typeof x) => x.uri.localeCompare(y.uri) ||
+      x.range.start.line - y.range.start.line || x.range.start.character - y.range.start.character;
+    return p.context.includeDeclaration && first ? [first, ...rest.sort(order)] : [...uses.values()].sort(order);
+  }
+  if (name) return [];
   if (call) {
     if (!call.location || !crate || !root) return [];
     const uses = checkedCallers(crate, root, call.target);

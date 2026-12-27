@@ -60,15 +60,18 @@ local function check()
   local mixed = 'pub fn run() -> bool { renamed() && crate::helper::value() && value() }'
   replace({ 'mod helper;', 'use crate::helper::value as renamed;', 'pub fn value() -> bool { false }', mixed })
   expect('RattleCheck', 'passed')
+  -- A driver with name evidence also relates the import that declares the alias.
+  local import = seen:find(' names', 1, true) and 1 or 0
   local renamed, qualified = at_call(4, 'renamed()'), at_call(4, 'value()')
   for _, cursor in ipairs({ renamed, qualified }) do
     cursor.context = { includeDeclaration = false }
     local uses = request('references', cursor)
-    assert(#uses == 2 and vim.deep_equal(uses[1].range.start, renamed.position)
-      and vim.deep_equal(uses[2].range.start, qualified.position), vim.inspect(uses))
+    assert(#uses == 2 + import and vim.deep_equal(uses[1 + import].range.start, renamed.position)
+      and vim.deep_equal(uses[2 + import].range.start, qualified.position), vim.inspect(uses))
+    assert(import == 0 or uses[1].range.start.line == 1, vim.inspect(uses))
     cursor.context.includeDeclaration = true
     local all = request('references', cursor)
-    assert(#all == 3 and all[1].uri:find('src/helper.rt', 1, true), vim.inspect(all))
+    assert(#all == 3 + import and all[1].uri:find('src/helper.rt', 1, true), vim.inspect(all))
   end
 
   if vim.env.PROOFLINE_STDLIB or vim.env.SIDEFANG_STDLIB then

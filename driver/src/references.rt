@@ -1,0 +1,797 @@
+//! Names that the pinned resolver settles outside calls. Each row holds an identity that
+//! `BodyScope` returned for that very path. A name that it can't settle becomes a `gap`.
+
+use base::{ItemId, Span};
+use resolve::{BodyScope, Definitions, Value};
+use std::cell::RefCell;
+use std::collections::HashSet;
+use syntax::{
+    Block, Bound, Expr, ExprKind, FieldKind, Fields, GenericArgument, GenericKind, Ident,
+    Import, ImportKind, Item, ItemKind, List, Parameter, Path, Pattern, PatternKind, Predicate,
+    SegmentArguments, StatementKind, Type, TypeKind,
+};
+use types::proved::Inference;
+use types::{Goal, Head, Items};
+
+/// A typed call: where its expression is, and what it calls.
+#[derive(Clone, Drop)]
+pub struct Site {
+    pub start: u32,
+    pub len: u32,
+    pub target: String,
+}
+
+/// How the spans of a tree map to the module's file. A macro's own text has no place there.
+#[derive(Drop)]
+pub struct Place<'a> {
+    pub module: &'a str,
+    pub source: &'a str,
+    pub offset: u32,
+    pub expansion: Option<&'a resolve::Expansion>,
+}
+
+impl Place<'_> {
+    fn physical(&self, span: Span) -> Span {
+        match self.expansion {
+            Some(it) => in_source(it, Span::new(self.offset + span.start(), span.len())),
+            None => Span::new(self.offset + span.start(), span.len()),
+        }
+    }
+
+    /// The name's own bytes, unless a macro wrote it.
+    fn name(&self, name: Ident<'_>) -> Result<Span, Span> {
+        let at = self.physical(name.span());
+        let (start, end) = (at.start() as usize, at.start() as usize + at.len() as usize);
+        if self.source.get(start..end) == Some(name.as_str()) { Ok(at) } else { Err(at) }
+    }
+}
+
+/// What the source has for a part of an expansion: the part itself, or else the call that led to it.
+pub fn in_source(expansion: &resolve::Expansion, span: Span) -> Span {
+    let traced = expansion.origins.trace(expansion.file.file().input(), span).in_item;
+    Span::new(expansion.span.start() + traced.start(), traced.len())
+}
+
+/// Where a file has these rules. It is `None` for two copies of a macro, since either could be meant.
+pub fn rules_at<'a>(items: List<'a, Item<'a>>, is_home: &dyn Fn(&str, syntax::Input<'a>) -> bool, found: &mut Vec<u32>) {
+    for index in 0..items.len() {
+        match items.element(index).kind() {
+            ItemKind::MacroRules { name, rules } if is_home(name.as_str(), rules.input()) => {
+                found.push(rules.span().start());
+            }
+            ItemKind::Module { items: Some(inner), .. } => rules_at(inner, is_home, found),
+            _ => {}
+        }
+    }
+}
+
+/// The traits that an item's header has a bound on.
+pub fn bounds(items: &Items, id: ItemId) -> Vec<ItemId> {
+    let mut found = Vec::new();
+    let Some(item) = items.find(id) else { return found; };
+    let table = item.table();
+    for index in 0..table.len() {
+        if let Head::Bound { trait_id, .. } = table.head_at(types::Ty::from_index(index))
+            && !found.contains(&trait_id)
+        {
+            found.push(trait_id);
+        }
+    }
+    found
+}
+
+/// The names of the crate's type aliases and of its renamed imports. The resolver looks through an alias, so a type that is
+/// written with one of these names has no identity of its own here.
+pub fn aliases(items: &Items) -> HashSet<String> {
+    let mut found = HashSet::new();
+    for item in items.all() {
+        if let types::ItemKind::Alias(_) = item.kind() {
+            found.insert(String::from(item.name()));
+        }
+    }
+    found
+}
+
+fn kind_of(kind: &types::ItemKind) -> &'static str {
+    match kind {
+        types::ItemKind::Type(_) => "type",
+        types::ItemKind::Trait(_) => "trait",
+        types::ItemKind::Impl(_) => "impl",
+        types::ItemKind::Function(_) => "function",
+        types::ItemKind::Alias(_) => "alias",
+        types::ItemKind::Const(_) => "const",
+        types::ItemKind::Static(_) | types::ItemKind::ThreadLocal(_) => "static",
+    }
+}
+
+fn of_item(items: &Items, id: ItemId) -> Option<(&'static str, String)> {
+    let item = items.find(id)?;
+    Some((kind_of(item.kind()), String::from(item.path().as_str())))
+}
+
+/// The identity of a resolved value. A variant is its type's path and its own number there.
+fn of_value(items: &Items, types: &Inference, value: &Value) -> Option<(&'static str, String)> {
+    match value {
+        Value::Item(id, _) => of_item(items, *id),
+        Value::Constructor(ty, index) => {
+            let Head::Named(id) = types.head(*ty) else { return None; };
+            let item = items.find(id)?;
+            let types::ItemKind::Type(definition) = item.kind() else { return None; };
+            if definition.is_enum() {
+                Some(("variant", format!("{}#{}", item.path().as_str(), index)))
+            } else {
+                Some(("type", String::from(item.path().as_str())))
+            }
+        }
+        Value::ConstParameter(_) => Some(("parameter", String::new())),
+    }
+}
+
+/// Resolves one path as its value and as its type. They are apart, since a name may be both.
+pub fn probe(
+    definitions: &Definitions,
+    home: ItemId,
+    text: &str,
+) -> Vec<(&'static str, String)> {
+    let mut found = Vec::new();
+    // A generic type needs its arguments as a type, but not before its fields.
+    let written = format!("{{ {text}; let _: {text}; ({text} {{ }}); }}");
+    let Ok(body) = syntax::parse_body(&written) else { return found; };
+    let mut types = Inference::new();
+    let Some(mut scope) = BodyScope::new(definitions, home, &mut types) else { return found; };
+    let mut goals = Vec::new();
+    let statements = body.block().statements();
+    for index in 0..statements.len() {
+        match statements.element(index).kind() {
+            StatementKind::Expr { value, .. } => {
+                if let ExprKind::Path(path) = value.kind()
+                    && let Ok(value) = scope.resolve_value(&mut types, &mut goals, path)
+                    && let Some(row) = of_value(definitions.items(), &types, &value)
+                {
+                    found.push(row);
+                } else if let ExprKind::Struct { path, .. } = value.kind()
+                    && let Ok(value) = scope.resolve_braced(&mut types, &mut goals, path)
+                    && let Some(row) = of_value(definitions.items(), &types, &value)
+                    && !found.contains(&row)
+                {
+                    found.push(row);
+                }
+            }
+            StatementKind::Let { ty: Some(ty), .. } => {
+                if let Ok(ty) = scope.resolve_type(&mut types, &mut goals, ty)
+                    && let Head::Named(id) = types.head(ty)
+                    && let Some(row) = of_item(definitions.items(), id)
+                    && !found.contains(&row)
+                {
+                    found.push(row);
+                }
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
+#[derive(Drop)]
+pub struct Walker<'a, 'r> {
+    pub rows: &'r RefCell<Vec<String>>,
+    pub home: ItemId,
+    pub scope: BodyScope<'a>,
+    pub types: Inference,
+    pub goals: Vec<Goal>,
+    pub items: &'a Items,
+    pub place: Place<'r>,
+    pub sites: &'r [Site],
+    pub aliases: &'r HashSet<String>,
+    /// The bounds that the item's own resolved header mentions.
+    pub bounds: Vec<ItemId>,
+    /// The variables in scope. A block's own item hides an outer variable of its name.
+    pub locals: Vec<(String, bool)>,
+}
+
+impl<'a, 'r> Walker<'a, 'r> {
+    fn row(&self, name: Ident<'_>, kind: &str, path: &str) {
+        self.rows.borrow_mut().push(match self.place.name(name) {
+            Ok(at) => format!("ref\t{}\t{}\t{}\t{}\t{}", self.place.module, at.start(), at.len(), kind, path),
+            Err(at) => format!("made\t{}\t{}\t{}\t{}\t{}", self.place.module, at.start(), at.len(), kind, path),
+        });
+    }
+
+    fn gap(&self, name: Ident<'_>, reason: &str) {
+        // A macro's own name is `lost` at its call. It says nothing about the text that is there.
+        let (tag, at) = match self.place.name(name) { Ok(at) => ("gap", at), Err(at) => ("lost", at) };
+        self.rows.borrow_mut().push(format!("{}\t{}\t{}\t{}\t{}", tag, self.place.module, at.start(), at.len(), reason));
+    }
+
+    fn is_local(&self, name: &str) -> bool {
+        for (it, is_variable) in self.locals.iter().rev() {
+            if it.as_str() == name { return *is_variable; }
+        }
+        false
+    }
+
+    fn bind(&mut self, name: Ident<'_>) {
+        self.row(name, "local", "");
+        self.locals.push((String::from(name.as_str()), true));
+    }
+
+    /// The trait that a witness is for, as the solver or the item's own generics state it.
+    fn trait_of(&self, witness: types::Ty) -> Option<ItemId> {
+        for goal in &self.goals {
+            if let Goal::Holds { bound, witness: it } = goal
+                && self.types.resolve(*it) == self.types.resolve(witness)
+                && let Head::Bound { trait_id, .. } = self.types.head(*bound)
+            {
+                return Some(trait_id);
+            }
+        }
+        match self.types.head(witness) {
+            Head::Impl(id) => {
+                let item = self.items.find(id)?;
+                let types::ItemKind::Impl(it) = item.kind() else { return None; };
+                match item.table().head_at(it.implements()?) {
+                    Head::Bound { trait_id, .. } => Some(trait_id),
+                    _ => None,
+                }
+            }
+            Head::Parameter(index) => {
+                let item = self.items.find(self.home)?;
+                let types::Parameter::Witness(bound) = item.generics().parameters().get(index as usize)? else {
+                    return None;
+                };
+                match item.table().head_at(*bound) {
+                    Head::Bound { trait_id, .. } => Some(trait_id),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// `ty` is what the resolver made of a path that ends in this name.
+    fn projected(&self, name: Ident<'_>, ty: types::Ty) {
+        let mut part = None;
+        for goal in &self.goals {
+            if let Goal::Part { witness, index, ty: it } = goal && self.types.resolve(*it) == self.types.resolve(ty) {
+                part = Some((*witness, *index));
+            }
+        }
+        if part.is_none() && let Head::Part(index) = self.types.head(ty) && let Some(&witness) = self.types.children(ty).first() {
+            part = Some((witness, index));
+        }
+        if let Some((witness, index)) = part
+            && let Some(id) = self.trait_of(witness)
+            && let Some(owner) = self.items.find(id)
+            && let types::ItemKind::Trait(it) = owner.kind()
+            && let Some(types::Part::Type(listed)) = it.parts().get(index as usize)
+            && listed.as_str() == name.as_str()
+        {
+            return self.row(name, "associated", &format!("{}::{}", owner.path().as_str(), name.as_str()));
+        }
+        self.gap(name, "associated");
+    }
+
+    /// What all but the last segment name. Only a type's own name has an identity.
+    fn owner(&mut self, path: Path<'a>) {
+        let segments = path.segments();
+        if segments.len() < 2 { return; }
+        let last = segments.element(segments.len() - 2).name();
+        let owner = self.scope.resolve_owner(&mut self.types, &mut self.goals, path);
+        for index in 0..segments.len() - 2 { self.gap(segments.element(index).name(), "module"); }
+        match owner {
+            Ok(ty) => self.named(last, self.types.head(ty)),
+            Err(_) => self.gap(last, "module"),
+        }
+    }
+
+    fn named(&self, name: Ident<'_>, head: Head) {
+        if name.as_str() == "Self" { return self.row(name, "keyword", ""); }
+        match head {
+            Head::Named(id) if !self.aliases.contains(name.as_str()) => {
+                match self.items.find(id) {
+                    Some(item) if item.name() == name.as_str() => {
+                        self.row(name, kind_of(item.kind()), item.path().as_str());
+                    }
+                    _ => self.gap(name, "alias"),
+                }
+            }
+            Head::Parameter(_) => self.row(name, "parameter", ""),
+            Head::Scalar(_) => self.row(name, "keyword", ""),
+            _ => self.gap(name, "type"),
+        }
+    }
+
+    fn arguments(&mut self, path: Path<'a>) {
+        if let Some(qualifier) = path.qualifier() {
+            self.ty(qualifier.ty());
+            if let Some(it) = qualifier.as_trait() { self.trait_path(it); }
+        }
+        let segments = path.segments();
+        for index in 0..segments.len() { self.segment(segments.element(index).arguments()); }
+    }
+
+    fn segment(&mut self, arguments: SegmentArguments<'a>) {
+        match arguments {
+            SegmentArguments::None => {}
+            SegmentArguments::Angle(list) => {
+                for index in 0..list.len() { self.argument(list.element(index)); }
+            }
+            SegmentArguments::Fn { inputs, output } | SegmentArguments::LevelFn { inputs, output, .. } => {
+                for index in 0..inputs.len() { self.ty(inputs.element(index)); }
+                if let Some(it) = output { self.ty(it); }
+            }
+        }
+    }
+
+    fn argument(&mut self, argument: GenericArgument<'a>) {
+        match argument {
+            GenericArgument::Type(it) => self.ty(it),
+            GenericArgument::Lifetime(_) => {}
+            GenericArgument::Literal(it) | GenericArgument::Const(it) => self.expression(it),
+            GenericArgument::AssociatedType { name, ty } => {
+                self.gap(name, "associated");
+                self.ty(ty);
+            }
+            GenericArgument::GenericAssociatedType { left, ty } => {
+                self.ty(left);
+                self.ty(ty);
+            }
+            GenericArgument::AssociatedBound { left, bounds } => {
+                self.ty(left);
+                self.bounds(bounds);
+            }
+        }
+    }
+
+    fn trait_path(&mut self, path: Path<'a>) {
+        let segments = path.segments();
+        let name = segments.element(segments.len() - 1).name();
+        for index in 0..segments.len() - 1 { self.gap(segments.element(index).name(), "module"); }
+        self.trait_name(name);
+        self.arguments(path);
+    }
+
+    /// `BodyScope` has no call for a trait's path, but the header that it came from lists its traits.
+    fn trait_name(&self, name: Ident<'_>) {
+        let mut found: Option<&types::Item> = None;
+        for id in &self.bounds {
+            let Some(item) = self.items.find(*id) else { continue; };
+            if item.name() != name.as_str() { continue; }
+            if found.is_some_and(|it| it.id() != item.id()) { return self.gap(name, "trait"); }
+            found = Some(item);
+        }
+        match found {
+            Some(item) if !self.aliases.contains(name.as_str()) => self.row(name, "trait", item.path().as_str()),
+            _ => self.gap(name, "trait"),
+        }
+    }
+
+    pub fn bounds(&mut self, bounds: List<'a, Bound<'a>>) {
+        for index in 0..bounds.len() {
+            if let Bound::Trait { path, .. } = bounds.element(index) { self.trait_path(path); }
+        }
+    }
+
+    pub fn ty(&mut self, ty: Type<'a>) {
+        match ty.kind() {
+            TypeKind::Path(path) => {
+                let segments = path.segments();
+                let name = segments.element(segments.len() - 1).name();
+                // Earlier paths' goals can't be about this one.
+                self.goals.clear();
+                let resolved = self.scope.resolve_type(&mut self.types, &mut self.goals, ty);
+                let is_member = path.qualifier().is_some() || (segments.len() > 1
+                    && self.scope.resolve_owner(&mut self.types, &mut self.goals, path).is_ok());
+                match resolved {
+                    Ok(it) if is_member => {
+                        self.projected(name, it);
+                        if segments.len() > 1 { self.owner(path); }
+                    }
+                    Ok(it) => {
+                        for index in 0..segments.len() - 1 {
+                            self.gap(segments.element(index).name(), "module");
+                        }
+                        self.named(name, self.types.head(it));
+                    }
+                    Err(_) => self.gap(name, "type"),
+                }
+                self.arguments(path);
+            }
+            TypeKind::Reference { target, .. } | TypeKind::Pointer { target, .. } => self.ty(target),
+            TypeKind::Slice(it) => self.ty(it),
+            TypeKind::Array { element, length } => {
+                self.ty(element);
+                self.argument(length);
+            }
+            TypeKind::Tuple(list) => {
+                for index in 0..list.len() { self.ty(list.element(index)); }
+            }
+            TypeKind::Fn { inputs, output, .. } => {
+                for index in 0..inputs.len() { self.ty(inputs.element(index)); }
+                if let Some(it) = output { self.ty(it); }
+            }
+            TypeKind::Dyn(bounds) | TypeKind::Impl(bounds) => self.bounds(bounds),
+            TypeKind::Macro { .. } | TypeKind::Never | TypeKind::Inferred => {}
+        }
+    }
+
+    /// `braced` is for a path before `{`, which names a type or a variant.
+    fn path(&mut self, path: Path<'a>, braced: bool) {
+        let segments = path.segments();
+        let name = segments.element(segments.len() - 1).name();
+        if segments.len() == 1 && path.qualifier().is_none() && !braced && self.is_local(name.as_str()) {
+            return self.row(name, "local", "");
+        }
+        let value = if braced {
+            self.scope.resolve_braced(&mut self.types, &mut self.goals, path)
+        } else {
+            self.scope.resolve_value(&mut self.types, &mut self.goals, path)
+        };
+        match value {
+            Ok(value) => match of_value(self.items, &self.types, &value) {
+                Some(("type", _)) if name.as_str() == "Self" => self.row(name, "keyword", ""),
+                Some(("type", _)) if self.aliases.contains(name.as_str()) => self.gap(name, "alias"),
+                Some((kind, target)) => self.row(name, kind, &target),
+                None => self.gap(name, "value"),
+            },
+            Err(_) => self.gap(name, "value"),
+        }
+        self.owner(path);
+        self.arguments(path);
+    }
+
+    pub fn pattern(&mut self, pattern: Pattern<'a>) {
+        match pattern.kind() {
+            PatternKind::Path(path) => match path.as_ident() {
+                Some(name) if !self.scope.is_item_pattern(name.as_str()) => self.bind(name),
+                _ => self.path(path, false),
+            },
+            PatternKind::Binding { name, .. } => self.bind(name),
+            PatternKind::At { binding, pattern } => {
+                self.pattern(binding);
+                self.pattern(pattern);
+            }
+            PatternKind::Range { start, end, .. } => {
+                if let Some(it) = start { self.pattern(it); }
+                if let Some(it) = end { self.pattern(it); }
+            }
+            PatternKind::Reference { target, .. } => self.pattern(target),
+            PatternKind::Tuple(list) | PatternKind::Slice(list) | PatternKind::Or(list) => {
+                for index in 0..list.len() { self.pattern(list.element(index)); }
+            }
+            PatternKind::Variant { path, fields } => {
+                self.path(path, false);
+                for index in 0..fields.len() { self.pattern(fields.element(index)); }
+            }
+            PatternKind::Struct { path, fields, .. } => {
+                self.path(path, true);
+                for index in 0..fields.len() {
+                    let field = fields.element(index);
+                    if field.name().span().start() == field.pattern().span().start() {
+                        self.gap(field.name(), "shorthand");
+                    } else {
+                        self.row(field.name(), "member", "");
+                    }
+                    self.pattern(field.pattern());
+                }
+            }
+            PatternKind::Wildcard | PatternKind::Rest | PatternKind::Macro { .. }
+            | PatternKind::Literal { .. } => {}
+        }
+    }
+
+    pub fn block(&mut self, block: Block<'a>) {
+        let depth = self.locals.len();
+        let mut outside = None;
+        if block.has_items() {
+            let Ok(it) = self.scope.enter_block(block) else {
+                let at = self.place.physical(block.span());
+                self.rows.borrow_mut().push(format!("lost\t{}\t{}\t{}\tblock", self.place.module, at.start(), at.len()));
+                return;
+            };
+            outside = Some(it);
+            for index in 0..depth {
+                let name = self.locals[index].0.clone();
+                if self.scope.hides_variable(&name) { self.locals.push((name, false)); }
+            }
+        }
+        let statements = block.statements();
+        for index in 0..statements.len() {
+            match statements.element(index).kind() {
+                StatementKind::Let { pattern, ty, value, otherwise } => {
+                    if let Some(it) = ty { self.ty(it); }
+                    if let Some(it) = value { self.expression(it); }
+                    if let Some(it) = otherwise { self.block(it); }
+                    self.pattern(pattern);
+                }
+                StatementKind::Expr { value, .. } => self.expression(value),
+                StatementKind::Item(_) => {}
+            }
+        }
+        if let Some(it) = outside { self.scope.leave_block(it); }
+        self.locals.truncate(depth);
+    }
+
+    fn all(&mut self, list: List<'a, Expr<'a>>) {
+        for index in 0..list.len() { self.expression(list.element(index)); }
+    }
+
+    /// A method's name comes from the typed call with exactly this expression.
+    fn method(&self, whole: Span, name: Ident<'_>) {
+        let at = self.place.physical(whole);
+        let mut target: Option<&str> = None;
+        for site in self.sites {
+            if site.start != at.start() || site.len != at.len() { continue; }
+            let Some((_, last)) = site.target.rsplit_once("::") else { continue; };
+            if last != name.as_str() { continue; }
+            if target.is_some_and(|it| it != site.target.as_str()) { return self.gap(name, "method"); }
+            target = Some(site.target.as_str());
+        }
+        match target {
+            Some(it) => self.row(name, "method", it),
+            None => self.gap(name, "method"),
+        }
+    }
+
+    pub fn expression(&mut self, expression: Expr<'a>) {
+        match expression.kind() {
+            ExprKind::Path(path) => self.path(path, false),
+            ExprKind::Deref(it) | ExprKind::Try(it) | ExprKind::Await(it) | ExprKind::AsyncClosure(it) => self.expression(it),
+            ExprKind::Unary { operand, .. } => self.expression(operand),
+            ExprKind::Borrow { place, .. } | ExprKind::RawBorrow { place, .. } => self.expression(place),
+            ExprKind::Assign { place, value, .. } => {
+                self.expression(place);
+                self.expression(value);
+            }
+            ExprKind::Binary { left, right, .. } => {
+                self.expression(left);
+                self.expression(right);
+            }
+            ExprKind::Range { start, end, .. } => {
+                if let Some(it) = start { self.expression(it); }
+                if let Some(it) = end { self.expression(it); }
+            }
+            ExprKind::Cast { operand, ty } => {
+                self.expression(operand);
+                self.ty(ty);
+            }
+            ExprKind::Call { callee, arguments } => {
+                self.expression(callee);
+                self.all(arguments);
+            }
+            ExprKind::MethodCall { receiver, method, arguments } => {
+                self.expression(receiver);
+                self.method(expression.span(), method.name());
+                self.segment(method.arguments());
+                self.all(arguments);
+            }
+            ExprKind::Field { operand, name } => {
+                self.expression(operand);
+                self.row(name, "member", "");
+            }
+            ExprKind::Index { operand, index } => {
+                self.expression(operand);
+                self.expression(index);
+            }
+            ExprKind::Struct { path, fields, base } => {
+                self.path(path, true);
+                for index in 0..fields.len() {
+                    let field = fields.element(index);
+                    if field.name().span().start() == field.value().span().start() {
+                        // `X { value }` is a field and a variable at once.
+                        if self.is_local(field.name().as_str()) {
+                            self.row(field.name(), "local", "");
+                        } else {
+                            self.gap(field.name(), "shorthand");
+                        }
+                    } else {
+                        self.row(field.name(), "member", "");
+                        self.expression(field.value());
+                    }
+                }
+                if let Some(it) = base { self.expression(it); }
+            }
+            ExprKind::Tuple(list) | ExprKind::Array(list) => self.all(list),
+            ExprKind::Repeat { value, count } => {
+                self.expression(value);
+                self.expression(count);
+            }
+            ExprKind::Closure(closure) => {
+                let depth = self.locals.len();
+                self.parameters(closure.parameters());
+                if let Some(it) = closure.result() { self.ty(it); }
+                self.expression(closure.body());
+                self.locals.truncate(depth);
+            }
+            ExprKind::Let { pattern, value } => {
+                self.expression(value);
+                self.pattern(pattern);
+            }
+            ExprKind::Return(value) | ExprKind::Break { value, .. } => {
+                if let Some(it) = value { self.expression(it); }
+            }
+            ExprKind::Block { block, .. } | ExprKind::Unsafe(block) | ExprKind::Const(block)
+            | ExprKind::Async { block, .. } | ExprKind::Loop { body: block, .. } => self.block(block),
+            ExprKind::DoFinally { body, cleanup } => {
+                self.block(body);
+                self.block(cleanup);
+            }
+            ExprKind::If { condition, body, otherwise } => {
+                let depth = self.locals.len();
+                self.expression(condition);
+                self.block(body);
+                self.locals.truncate(depth);
+                if let Some(it) = otherwise { self.expression(it); }
+            }
+            ExprKind::Match { scrutinee, arms } => {
+                self.expression(scrutinee);
+                for index in 0..arms.len() {
+                    let (arm, depth) = (arms.element(index), self.locals.len());
+                    self.pattern(arm.pattern());
+                    if let Some(it) = arm.guard() { self.expression(it); }
+                    self.expression(arm.body());
+                    self.locals.truncate(depth);
+                }
+            }
+            ExprKind::While { condition, body, .. } => {
+                let depth = self.locals.len();
+                self.expression(condition);
+                self.block(body);
+                self.locals.truncate(depth);
+            }
+            ExprKind::For { pattern, iterator, body, .. } => {
+                self.expression(iterator);
+                let depth = self.locals.len();
+                self.pattern(pattern);
+                self.block(body);
+                self.locals.truncate(depth);
+            }
+            // Its text has been replaced in an expanded body, or it is a proof.
+            ExprKind::Macro { .. } | ExprKind::GhostMacro { .. } | ExprKind::Literal(_)
+            | ExprKind::Continue(_) => {}
+        }
+    }
+
+    pub fn parameters(&mut self, list: List<'a, Parameter<'a>>) {
+        for index in 0..list.len() {
+            match list.element(index) {
+                Parameter::Pattern { pattern, ty } => {
+                    if let Some(it) = ty { self.ty(it); }
+                    self.pattern(pattern);
+                }
+                Parameter::Receiver { name, .. } => self.locals.push((String::from(name.as_str()), true)),
+            }
+        }
+    }
+
+    fn generics(&mut self, list: List<'a, syntax::Generic<'a>>) {
+        for index in 0..list.len() {
+            let generic = list.element(index);
+            self.row(generic.name(), "parameter", "");
+            match generic.kind() {
+                GenericKind::Type { bounds, default } => {
+                    self.bounds(bounds);
+                    if let Some(it) = default { self.ty(it); }
+                }
+                GenericKind::Const { ty, default } => {
+                    self.ty(ty);
+                    if let Some(it) = default { self.argument(it); }
+                }
+                GenericKind::Lifetime { .. } | GenericKind::Level => {}
+            }
+        }
+    }
+
+    fn predicates(&mut self, list: List<'a, Predicate<'a>>) {
+        for index in 0..list.len() {
+            if let Predicate::Bounded { subject, bounds, .. } = list.element(index) {
+                self.argument(subject);
+                self.bounds(bounds);
+            }
+        }
+    }
+
+    fn fields(&mut self, fields: Fields<'a>) {
+        let list = match fields {
+            Fields::Unit => return,
+            Fields::Tuple(list) | Fields::Named(list) => list,
+        };
+        for index in 0..list.len() {
+            if let FieldKind::Real { name, ty, .. } = list.element(index).kind() {
+                if let Some(it) = name { self.row(it, "member", ""); }
+                self.ty(ty);
+            }
+        }
+    }
+
+    /// All of an item but its members and a function's body, which have scopes of their own.
+    pub fn header(&mut self, item: Item<'a>) {
+        match item.kind() {
+            ItemKind::Function(it) => {
+                self.generics(it.generics());
+                self.parameters(it.parameters());
+                if let Some(ty) = it.result() { self.ty(ty); }
+                self.predicates(it.predicates());
+            }
+            ItemKind::Struct(it) => {
+                self.generics(it.generics());
+                self.predicates(it.predicates());
+                self.fields(it.fields());
+            }
+            ItemKind::Enum(it) => {
+                self.generics(it.generics());
+                self.predicates(it.predicates());
+                let variants = it.variants();
+                for index in 0..variants.len() { self.fields(variants.element(index).fields()); }
+            }
+            ItemKind::Trait(it) => {
+                self.generics(it.generics());
+                self.bounds(it.supertraits());
+                self.predicates(it.predicates());
+            }
+            ItemKind::Impl(it) => {
+                self.generics(it.generics());
+                self.predicates(it.predicates());
+                if let Some(path) = it.trait_path() { self.trait_path(path); }
+                self.ty(it.self_type());
+            }
+            ItemKind::TypeAlias { generics, bounds, predicates, ty, .. } => {
+                self.generics(generics);
+                self.bounds(bounds);
+                self.predicates(predicates);
+                if let Some(it) = ty { self.ty(it); }
+            }
+            ItemKind::Const { ty, value, .. } | ItemKind::Static { ty, value, .. } => {
+                self.ty(ty);
+                if let Some(it) = value {
+                    self.scope.start_value(it);
+                    self.expression(it);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Each path that a `use` writes, with its last name's position, and `true` for a glob.
+pub fn imports<'a>(import: Import<'a>, prefix: &str, found: &mut Vec<(String, Ident<'a>)>) {
+    match import.kind() {
+        ImportKind::Name { name, .. } => {
+            let path = if name.as_str() == "self" { String::from(prefix) }
+                else if prefix.is_empty() { String::from(name.as_str()) }
+                else { format!("{}::{}", prefix, name.as_str()) };
+            found.push((path, name));
+        }
+        ImportKind::Within { name, rest } => {
+            let path = if prefix.is_empty() { String::from(name.as_str()) }
+                else { format!("{}::{}", prefix, name.as_str()) };
+            imports(rest, &path, found);
+        }
+        ImportKind::Group(list) => {
+            for index in 0..list.len() { imports(list.element(index), prefix, found); }
+        }
+        ImportKind::Glob => {}
+    }
+}
+
+/// Adds the new names of `use .. as ..`, below any inline module too.
+pub fn renamed(items: List<'_, Item<'_>>, found: &mut HashSet<String>) {
+    for index in 0..items.len() {
+        match items.element(index).kind() {
+            ItemKind::Use(import) => new_names(import, found),
+            ItemKind::Module { items: Some(inner), .. } => renamed(inner, found),
+            _ => {}
+        }
+    }
+}
+
+fn new_names(import: Import<'_>, found: &mut HashSet<String>) {
+    match import.kind() {
+        ImportKind::Name { alias: Some(alias), .. } => { found.insert(String::from(alias.as_str())); }
+        ImportKind::Within { rest, .. } => new_names(rest, found),
+        ImportKind::Group(list) => {
+            for index in 0..list.len() { new_names(list.element(index), found); }
+        }
+        ImportKind::Name { .. } | ImportKind::Glob => {}
+    }
+}

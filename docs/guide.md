@@ -136,9 +136,20 @@ Run `:RattleStatus` to see which mode is configured. The default runs locally on
 
 - `:RattleCheck` checks the current in-memory crate and publishes compiler diagnostics for open files. Editing clears those results.
 - `:RattleCalls` on a function name shows the compiler's direct call targets and trait methods.
+- `:RattleRenamePreview new_name` shows the edits that would rename the item under the cursor, after checking them in a separate copy. It never applies them.
 - `:RattleExpandMacro` on a function name shows its expanded body. For item macros, place the cursor on the invocation.
 
-This adapter needs one root, `src/lib.rt` or `src/main.rt`. The driver can load matching standard interfaces and literal workspace dependencies. After a successful check, hover and definition on supported calls use typed targets until the source changes. On a linked call, Find References lists the calls that match its compiler path in the checked crate, including imported aliases. It can also include the declaration. This list omits uses as values, unresolved indirect calls and callers outside the crate. Queries from declarations and other positions still use the portable index.
+This adapter needs one root, `src/lib.rt` or `src/main.rt`. The driver can load matching standard interfaces and literal workspace dependencies. After a successful check, hover and definition on supported calls use typed targets until the source changes. On a linked call, Find References lists the calls that match its compiler path in the checked crate, including imported aliases. It can also include the declaration. This list omits callers outside the crate.
+
+With a driver that reports names, `:RattleCheck` also ends with a count such as `17 names`. Definition, hover and references then work from declarations, imports, types and functions used as values, and completion offers the crate's names that are in scope with their compiler paths. A name that the compiler didn't settle has no destination, even if a declaration has the same spelling. An edit clears all of this until the next check. With an older driver, these positions still use the portable index. `:RattleCheck` then says `driver has no name evidence`.
+
+`:RattleRenamePreview` covers functions, types, constants and statics that the crate itself declares. It lists the places that stop it, such as a macro's rules, a contract, a proof or a generated file. It does not check proofs or dependent crates. The same preview is available outside the editor.
+
+```sh
+node dist/tools/rename-preview.js src/lib.rt:3:8 new_name
+```
+
+[ADR 0009](adr/0009-name-identities.md) explains the evidence and its gaps.
 
 If `Vec::new()` has a compiler path but no source file in the project, hover shows the path. Definition and references at that call stay empty even if there is a local `fn new`. If one macro span calls two different targets with the same name, Sidefang withholds the ambiguous result. Repeated calls to the same target in one expansion can still identify that target.
 
