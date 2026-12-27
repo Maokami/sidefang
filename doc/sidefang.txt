@@ -50,6 +50,7 @@ to keep the commands without installing source mappings.
   \c         :RattleCheck            Check types
   \t         :RattleCalls            Call targets
   \m         :RattleExpandMacro      Expand macro
+             :RattleRenamePreview    Show a checked rename, without applying it
   \s         :RattleStatus           Compiler status
 
 ==============================================================================
