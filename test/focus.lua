@@ -18,7 +18,7 @@ local function run()
     start = { line = 0, character = 0 }, ['end'] = { line = 0, character = 4 } } }
   local timeline = { { line = 0, name = 'unplaced' }, { line = 1, name = 'x' }, { line = 1, name = 'y' } }
   assert(focus.ordinal({ timeline = timeline }, timeline[1]) == '')
-  assert(focus.ordinal({ timeline = timeline }, timeline[3]) == '  ·  2 / 2')
+  assert(focus.ordinal({ timeline = timeline }, timeline[3]) == '2 / 2')
   assert(focus.ordinal({ goals = { timeline[3], timeline[3] } }, timeline[3]) == '')
   local function mockGoal(name)
     return { line = 1, name = name, given = {}, facts = {}, claim = 'True', proof = loc,
@@ -69,7 +69,7 @@ local function run()
   local function panel() return table.concat(api.nvim_buf_get_lines(p.buf, 0, -1, false), '\n') end
   local function has(text) return panel():find(text, 1, true) end
   local function press(key) api.nvim_feedkeys(vim.keycode(key), 'x', false) end
-  assert(has('Goal y  ·  2 / 2') and has('Typed driver unavailable'), panel())
+  assert(panel():find('▾ y +2 / 2 on line 1') and has('Typed driver unavailable'), panel())
   local first = stale
   driver = 'reused'
   vim.cmd.RattleGoals()
@@ -77,12 +77,15 @@ local function run()
   first(nil, { summary = summary })
   assert(not has('ctx.requires'))
   stale(nil, { summary = summary })
-  assert(has('ctx.requires') and has('cached or shared'), panel())
+  assert(has('ctx.requires') and not has('cached or shared'), panel())
+  p.folds.details = true
+  p.redraw()
+  assert(has('cached or shared'), panel())
   for _, width in ipairs({ 26, 60 }) do
     vim.o.columns = 148
     api.nvim_win_set_width(p.win, width)
     api.nvim_exec_autocmds('WinResized', {})
-    local line = assert(panel():match('  한[^\n]+'))
+    local line = assert(panel():match('    한[^\n]+'))
     assert(vim.fn.strdisplaywidth(line) <= width, line)
   end
   api.nvim_set_current_win(p.win)
@@ -212,7 +215,7 @@ local function run()
   local other = api.nvim_create_buf(false, true)
   vim.bo[other].filetype = 'antt'
   api.nvim_exec_autocmds('TextChanged', { buffer = other })
-  assert(not p.stale and has('Check superseded') and not has('Checking crate theorem'), panel())
+  assert(not p.stale and has('Crate · check superseded') and not has('Checking crate theorem'), panel())
   pending(nil, { status = 'old result', verified = true })
   assert(not has('old result'))
   press('v')
@@ -257,29 +260,29 @@ local function run()
   }) do
     pinAndVerify()
     pending(nil, example)
-    assert(marks() == 0, example.status)
+    assert(marks() == 0 and not has('Crate theorem current'), example.status)
   end
   pinAndVerify()
   pending(nil, { status = 'success', verified = true, proofState = 'crate', detached = false, revision = 7 })
-  assert(has('success') and marks() > 0)
+  assert(has('Crate theorem current') and marks() > 0)
   local progress = require('sidefang.progress')
-  local saved = p.result.verification
-  p.result.revision, p.result.verification = 6, nil
+  p.result.revision = 6
   p.redraw()
   assert(marks() > 0, 'drawing an older snapshot removed the current theorem')
-  p.result.revision, p.result.verification = 7, saved
+  assert(has('Crate · no current check'), 'an older snapshot borrowed the current theorem')
+  p.result.revision = 7
   p.redraw()
   pinAndVerify()
   pending(nil, { status = 'success', verified = true, proofState = 'crate', detached = false, revision = 7 })
   local late = stale
   press(']g')
   late(nil, { status = 'Sources changed' })
-  assert(has('Stale view') and not has('success') and marks() == 0)
+  assert(has('Stale view') and not has('Crate theorem current') and marks() == 0)
   pinAndVerify()
   pending(nil, { status = 'success', verified = true, proofState = 'crate', detached = false, revision = 7 })
   press('r')
   pending(nil, { items = {}, status = 'Sources changed' })
-  assert(has('Stale view') and not has('success') and marks() == 0)
+  assert(has('Stale view') and not has('Crate theorem current') and marks() == 0)
   pinAndVerify()
   api.nvim_win_set_buf(source, other)
   pending(nil, { status = 'wrong source', verified = true })
@@ -287,14 +290,14 @@ local function run()
   assert(has('Stale view') and not has('Checking crate theorem') and marks() == 0)
   pinAndVerify()
   pending(nil, { status = 'success', verified = true, proofState = 'crate', detached = false, revision = 7 })
-  assert(has('success') and marks() > 0)
+  assert(has('Crate theorem current') and marks() > 0)
   assert(progress.observe(client, { revision = 7, proofState = 'empty' }))
   assert(marks() > 0)
   api.nvim_set_current_win(source)
   vim.cmd('tab split')
   revision = 8
   vim.cmd.RattleRevisit()
-  assert(not has('success') and p.stale and marks() == 0, panel())
+  assert(not has('Crate theorem current') and p.stale and marks() == 0, panel())
   assert(not progress.observe(client, { revision = 7, proofState = 'generated' }))
   vim.cmd.tabclose()
   api.nvim_set_current_win(source)

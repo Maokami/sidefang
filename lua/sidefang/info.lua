@@ -2,6 +2,8 @@ local api = vim.api
 local panels = {}
 local focus = require('sidefang.focus')
 local holes = require('sidefang.holes')
+-- Defines the highlight groups, which the source-only view needs as well.
+local progress = require('sidefang.progress')
 local M = {}
 local ns = api.nvim_create_namespace('SidefangInfo')
 
@@ -17,7 +19,6 @@ function M.refresh_evidence(client, revision)
       and result.origin.client == client and result.revision then
       if revision and result.revision < revision then
         panel.stale = true
-        result.attempt, result.verification, result.receipt = nil, nil, nil
       end
       panel.redraw()
     end
@@ -44,20 +45,135 @@ local function difference(panel, base, selected)
   return entry
 end
 
-local function draw(panel, rows, diagnostics, native, result)
+local driver_labels = {
+  responded = 'Typed driver responded',
+  reused = 'Typed result · cached or shared',
+  configured = 'Driver configured · no check',
+  disabled = 'No typed driver',
+  failed = 'Typed check failed',
+  unavailable = 'Typed driver unavailable',
+}
+
+-- Every state is legible without its color. Only a current receipt for the
+-- attached crate says "current".
+local crate_labels = {
+  checking = { 'Checking crate theorem…', 'SidefangPending' },
+  verified = { 'Crate theorem current · under dependency contracts', 'SidefangTheorem' },
+  rejected = { 'Crate · theorem check rejected', 'SidefangProblem' },
+  unavailable = { 'Crate · theorem check unavailable', 'SidefangWarning' },
+  detached = { 'Crate · detached check only', 'SidefangWarning' },
+  superseded = { 'Crate · check superseded', 'SidefangWarning' },
+  none = { 'Crate · no current check', 'SidefangMuted' },
+}
+
+local function place(uri, line)
+  return vim.fs.basename(vim.uri_to_fname(uri)) .. ':' .. (line + 1)
+end
+
+-- Late replies insert rows. Keep the reader's row under the cursor, and the
+-- same distance to the top of the window.
+local function keep(panel, lines)
+  local function name(line)
+    return line and (line:gsub('^(%s*)▾ ', '%1▸ '):gsub('  ·  preview$', ''))
+  end
+  local win = panel.win
+  local view = api.nvim_win_call(win, vim.fn.winsaveview)
+  local old = api.nvim_buf_get_lines(panel.buf, 0, -1, false)
+  local text, nth = name(old[view.lnum]), 0
+  for i = 1, view.lnum do if name(old[i]) == text then nth = nth + 1 end end
+  return function()
+    local row = math.min(view.lnum, #lines)
+    if text and text ~= '' then
+      local seen = 0
+      for i, line in ipairs(lines) do
+        if name(line) == text then
+          seen = seen + 1
+          if seen == nth then row = i; break end
+        end
+      end
+    end
+    view.topline = view.topline == 1 and 1 or math.max(1, view.topline + row - view.lnum)
+    view.lnum = row
+    api.nvim_win_call(win, function() vim.fn.winrestview(view) end)
+  end
+end
+
+local function draw(panel, rows, diagnostics, native, result, again)
   if panel and not focus.owned(panel) then return end
   local lines, links, marks, actions, headings = {}, {}, {}, {}, {}
-  local function add(text, item, hl, stop)
+  local full = 64
+  if panel then
+    full = api.nvim_win_get_width(panel.win) - vim.fn.getwininfo(panel.win)[1].textoff
+  end
+  local width = math.max(20, full)
+  local function add(text, item, hl, stop, start)
     lines[#lines + 1] = text
     links[#lines] = item
-    if hl then marks[#marks + 1] = { #lines - 1, hl, stop or #text } end
+    if hl then marks[#marks + 1] = { #lines - 1, hl, stop or #text, start or 0 } end
     return #lines
   end
+  -- Two facts share a row when they fit. Otherwise the second gets its own.
+  local function pair(left, right, item, hl, right_hl)
+    local gap = width - vim.fn.strdisplaywidth(left .. right)
+    if right == '' then return add(left, item, hl) end
+    if gap < 2 then
+      local line = add(left, item, hl)
+      local indent = left:match('^ *') .. '  '
+      add(indent .. right, item, right_hl or 'SidefangMuted')
+      return line
+    end
+    local line = add(left .. (' '):rep(gap) .. right, item, hl, #left)
+    marks[#marks + 1] = { line - 1, right_hl or 'SidefangMuted', #lines[line], #lines[line] - #right }
+    return line
+  end
+  local function toggle(key) panel.expanded[key] = not panel.expanded[key] end
+  local function fold(key, open, label, hl)
+    add((open and '▾ ' or '▸ ') .. label, nil, hl or 'SidefangHeading')
+    actions[#lines] = function() panel.folds[key] = not open end
+  end
+  local function term(value)
+    local long = vim.fn.strdisplaywidth(value) > width - 5
+    local open = panel.expanded[value]
+    local prefix = long and (open and '  ▾ ' or '  ▸ ') or '    '
+    local text = long and not open and focus.clip(value, width - 5) or value
+    add(prefix .. text, nil, 'Type', #prefix + (text:find(' : ', 1, true) or 1) - 1)
+    if long then actions[#lines] = function() toggle(value) end end
+  end
+
   local current
   for _, item in ipairs(rows) do
     if item.current then current = item end
   end
+  -- Checker reports for this line stay outside every fold. A theorem report
+  -- that the trial already lists is shown once, there.
+  local function reports()
+    for _, d in ipairs(diagnostics) do
+      if d.source ~= 'Rattle theorem' or not (result and result.issues and #result.issues > 0) then
+        add('! ' .. (d.source or 'Diagnostic'), nil, 'SidefangWarning')
+        for _, line in ipairs(vim.split(d.message, '\n', { plain = true })) do add('  ' .. line) end
+      end
+    end
+  end
+  local function related()
+    if current then
+      add('▶ ' .. current.label, current, 'SidefangTitle')
+      if current.hint ~= '' then add('  ' .. current.hint, current) end
+    end
+    local group
+    for _, item in ipairs(rows) do
+      if group ~= item.kind then
+        group = item.kind
+        add('')
+        add(group:upper(), nil, 'SidefangHeading')
+      end
+      local label = item.kind == 'contract' and item.snippet or item.label
+      add(('  %s  ·  %s'):format(label, place(item.uri, item.range.start.line)), item, 'SidefangLink', #label + 2)
+      if item.hint ~= '' and not item.current then add('    ' .. item.hint, item) end
+    end
+  end
+
   if panel then panel.branches = {} end
+  local fresh = panel and not again and (panel.result ~= result or panel.drawn ~= panel.serial)
   if panel and panel.result ~= result then
     panel.result, panel.base, panel.trace, panel.stale = result, nil, nil, false
     if result and result.selectedStep and result.selectedStep.count == 0 and not result.answer then
@@ -66,52 +182,8 @@ local function draw(panel, rows, diagnostics, native, result)
   end
   if result then
     panel.baseLines = {}
-    local mode = panel.remaining and 'remaining goals' or 'generated goals'
-    local count = #result.goals > 0 and (' (%d)'):format(#result.goals) or ''
-    local snapshot = result.proofState and result.revision and ('  ·  snapshot %d'):format(result.revision) or ''
-    local source = result.reused and '  ·  reused' or result.held and '  ·  rechecked in session' or ''
-    add('Rattle  ·  ' .. mode .. count .. source .. snapshot, nil, 'Title')
-    for _, line in ipairs(vim.split(result.status, '\n', { plain = true })) do add(line, nil, 'Comment') end
-    focus.header(panel, result, add)
-    local receipt = result.origin and not panel.stale
-      and require('sidefang.progress').receipt(result.origin.client, result.revision)
-    if result.verification and not panel.stale and (not result.receipt or result.receipt == receipt) then
-      add(result.verification, nil, 'DiagnosticInfo')
-    elseif receipt then
-      add('Crate theorem current · under dependency contracts', nil, 'SidefangTheorem')
-    end
-    if result.owner then
-      add(result.owner .. (result.answer and ('  ·  ' .. result.answer) or ''), nil, 'Function')
-    end
-    local step = result.selectedStep
-    if step then
-      local state, color = require('sidefang.progress').describe(step)
-      add(('  %s  ·  %s  ·  %s'):format(step.kind, step.label, state), nil, color)
-      if #result.goals > 0 and step.count == 0 and not result.answer then
-        add('  Other goals on this line or without a line', nil, 'Comment')
-      end
-    end
-    if (result.unlocated or 0) > 0 then
-      add(('  ! %d without a source line in this function'):format(result.unlocated), nil, 'DiagnosticWarn')
-    end
-    local chosen, index, count = holes.selected(result)
-    local function showIssue(issue)
-      local hole = issue.diagnostic.code == 'hole'
-      add(('  ↗ %s:%d  ·  %s'):format(issue.file, issue.range.start.line + 1,
-        hole and 'AnTT hole' or 'Compiler diagnostic'), issue, 'DiagnosticError')
-      if chosen and hole and chosen ~= issue then return end
-      for _, line in ipairs(vim.split(issue.diagnostic.message, '\n', { plain = true })) do
-        local target = line:match('^this hole needs `(.*)`$')
-        add(target and ('  ⊢ ' .. target) or ('    ' .. line), issue, target and 'Special' or 'Normal')
-      end
-    end
-    if chosen then
-      add(('Hole %d / %d  ·  [h previous  ]h next'):format(index, count), nil, 'Statement')
-      showIssue(chosen)
-    end
-    for _, issue in ipairs(result.issues or {}) do
-      if issue ~= chosen then showIssue(issue) end
-    end
+    local step, origin = result.selectedStep, result.origin
+    local finished = result.timeline ~= nil
     local goals = vim.list_slice(result.goals)
     local preferred = result.preferred or (not step and current and current.label)
     for i, g in ipairs(goals) do
@@ -120,45 +192,105 @@ local function draw(panel, rows, diagnostics, native, result)
         break
       end
     end
-    if panel.target and result.origin then
+    if panel.target and origin then
       for i, g in ipairs(goals) do
         if vim.deep_equal(g.observation, panel.target) then panel.selected = i end
       end
       panel.target = nil
     end
     if panel.selected > #goals and #goals > 0 then panel.selected = 1 end
-    local width = math.max(20, api.nvim_win_get_width(panel.win) - 5)
-    local function toggle(key)
-      panel.expanded[key] = not panel.expanded[key]
+    local selected = goals[panel.selected]
+
+    -- Where, then what kind of evidence.
+    local source = selected and selected.source
+    local at = source and (source.anchor or source.range.start)
+    local target = at and { uri = source.uri, range = { start = at, ['end'] = at } }
+    local where = at and place(source.uri, at.line) .. (selected.step and '' or ' · line only') or ''
+    if not at and origin and origin.params.textDocument then
+      where = place(origin.params.textDocument.uri, origin.params.position.line)
     end
-    local function term(value)
-      local long = vim.fn.strdisplaywidth(value) > width
-      local expanded = panel.expanded[value]
-      local prefix = long and (expanded and '  ▾ ' or '  ▸ ') or '    '
-      local text = value
-      if long and not expanded then
-        text = vim.fn.strcharpart(value, 0, width - 1)
-        while vim.fn.strdisplaywidth(text) >= width do
-          text = vim.fn.strcharpart(text, 0, vim.fn.strchars(text) - 1)
-        end
-        text = text .. '…'
+    if result.owner then pair(result.owner, where, target, 'SidefangTitle', target and 'SidefangLink') end
+    -- In an answer the list holds that field's goal alone. A total would then
+    -- contradict the goal's place among the reports for its line.
+    local mode = (panel.remaining and 'Remaining goals' or 'Generated goals')
+      .. (#goals > 0 and not result.answer and (' (%d)'):format(#goals) or '')
+    local check = origin and not panel.stale and result.revision
+      and progress.crate(origin.client, result.revision)
+    local state = check and check.state or 'none'
+    if origin then
+      pair(mode, crate_labels[state][1], nil, 'SidefangHeading', crate_labels[state][2])
+    else
+      add(mode, nil, 'SidefangHeading')
+    end
+
+    -- Anything that limits the rows below comes before them.
+    if panel.stale then add('Stale view · refresh before using links', nil, 'SidefangWarning') end
+    if check and (state == 'rejected' or state == 'unavailable' or state == 'detached') then
+      add('  ' .. (vim.trim(check.status):match('^[^\r\n]+') or 'No theorem result'), nil, crate_labels[state][2])
+    end
+    if result.detached then add('Detached snapshot · BUILD not used', nil, 'SidefangWarning') end
+    if result.driver == 'unavailable' or result.driver == 'failed' then
+      add(driver_labels[result.driver], nil, 'SidefangWarning')
+    end
+    if (result.unlocated or 0) > 0 then
+      add(('! %d without a source line in this function'):format(result.unlocated), nil, 'SidefangWarning')
+    end
+    -- A completed trial with goals explains itself. Otherwise the reason leads.
+    local issues = result.issues or {}
+    if not finished or #goals == 0 and #issues == 0 then
+      for _, line in ipairs(vim.split(result.status, '\n', { plain = true })) do
+        add(line, nil, origin and not finished and 'SidefangWarning' or 'SidefangMuted')
       end
-      add(prefix .. text, nil, 'Type', #prefix + (text:find(' : ', 1, true) or 1) - 1)
-      if long then actions[#lines] = function() toggle(value) end end
     end
+    if result.answer and #goals == 0 then add('  Field · ' .. result.answer, nil, 'SidefangHeading') end
+    reports()
+
+    local chosen, index, count = holes.selected(result)
+    local function showIssue(issue)
+      local hole = issue.diagnostic.code == 'hole'
+      local spot = issue.file .. ':' .. (issue.range.start.line + 1)
+      if chosen == issue then
+        pair(('Hole %d / %d'):format(index, count), spot, issue, 'SidefangProblem', 'SidefangLink')
+      else
+        pair(hole and 'Hole' or 'Compiler diagnostic', spot, issue, 'SidefangProblem', 'SidefangLink')
+      end
+      local message = vim.split(issue.diagnostic.message, '\n', { plain = true })
+      local claim = hole and message[1]:match('^this hole needs `(.*)`$')
+      if claim then
+        add('  ⊢ ' .. claim, issue, 'SidefangClaim')
+        table.remove(message, 1)
+      end
+      -- The hole under the cursor is being worked on. Others keep their goal
+      -- in view and their context one key away.
+      local open = not claim or chosen == issue
+      if not open and #message > 0 then
+        local key = ('%s:%d:%d'):format(issue.uri, issue.range.start.line, issue.range.start.character)
+        open = panel.expanded[key]
+        add((open and '  ▾ ' or '  ▸ ') .. ('Context (%d)'):format(#message), nil, 'SidefangHeading')
+        actions[#lines] = function() toggle(key) end
+      end
+      if open then
+        for _, line in ipairs(message) do add('    ' .. line, issue) end
+      end
+    end
+    if chosen then showIssue(chosen) end
+    for _, issue in ipairs(issues) do
+      if issue ~= chosen then showIssue(issue) end
+    end
+
     local function compare(base, g)
       add('  Base · ' .. base.name, nil, 'DiffDelete')
-      add('  ⊢ ' .. base.claim, nil, 'Special')
+      add('  ⊢ ' .. base.claim, nil, 'SidefangClaim')
       panel.baseLines[#lines] = true
       add('  Selected · ' .. g.name, nil, 'DiffAdd')
-      add('  ⊢ ' .. g.claim, nil, 'Special')
-      for _, hint in ipairs(g.hints or {}) do add('  ! ' .. hint, nil, 'DiagnosticWarn') end
+      add('  ⊢ ' .. g.claim, nil, 'SidefangClaim')
+      for _, hint in ipairs(g.hints or {}) do add('  ! ' .. hint, nil, 'SidefangWarning') end
       local entry = difference(panel, base, g)
-      if not entry.diff then return add(entry.error or 'Comparing…', nil, 'Comment') end
+      if not entry.diff then return add(entry.error or 'Comparing…', nil, 'SidefangMuted') end
       local function group(label, key)
         local parts = entry.diff[key]
         local left, right, common = parts.removed, parts.added, parts.common
-        add(label .. ' · exact text', nil, 'Statement')
+        add(label .. ' · exact text', nil, 'SidefangHeading')
         local function side(title, values, hl)
           if #values == 0 then return end
           add(('  %s (%d)'):format(title, #values), nil, hl)
@@ -169,9 +301,9 @@ local function draw(panel, rows, diagnostics, native, result)
         end
         side('− Base only', left, 'DiffDelete')
         side('+ Selected only', right, 'DiffAdd')
-        if #common == 0 then return add('  Common (0)', nil, 'Comment') end
+        if #common == 0 then return add('  Common (0)', nil, 'SidefangMuted') end
         local id = 'common:' .. key
-        add((panel.expanded[id] and '▾ ' or '▸ ') .. ('Common (%d)'):format(#common), nil, 'Comment')
+        add((panel.expanded[id] and '▾ ' or '▸ ') .. ('Common (%d)'):format(#common), nil, 'SidefangMuted')
         actions[#lines] = function() toggle(id) end
         if panel.expanded[id] then
           for _, value in ipairs(common) do term(value) end
@@ -181,107 +313,161 @@ local function draw(panel, rows, diagnostics, native, result)
       group('Assumptions', 'facts')
     end
     local function goal(g)
-      add('  ⊢ ' .. g.claim, nil, 'Special')
-      if g.source then
-        local pos = g.source.anchor or g.source.range.start
-        local origin = g.step and ('step ' .. g.step .. '  ·  column ' .. (pos.character + 1)) or 'line only'
-        if g.observation and vim.env.SIDEFANG_ORIGIN_BUILD and vim.env.SIDEFANG_CHECKER_BUILD then
-          origin = origin .. '  ·  O origin'
-        end
-        add(('  ↗ %s:%d  ·  %s'):format(vim.fs.basename(vim.uri_to_fname(g.source.uri)), pos.line + 1, origin),
-          { uri = g.source.uri, range = { start = pos, ['end'] = pos } }, 'Underlined')
-      end
-      if g.proof then
-        add(('  ↗ %s:%d  ·  D source · E trace'):format(vim.fs.basename(vim.uri_to_fname(g.proof.uri)),
-          g.proof.range.start.line + 1), g.proof, 'Underlined')
-      end
-      local focused = focus.render(panel, g, width, add)
-      for _, hint in ipairs(g.hints or {}) do add('  ! ' .. hint, nil, 'DiagnosticWarn') end
+      add('  ⊢ ' .. g.claim, target, 'SidefangClaim')
+      for _, hint in ipairs(g.hints or {}) do add('  ! ' .. hint, nil, 'SidefangWarning') end
+      local focused = focus.render(panel, g, width, add, pair)
       if #g.given > 0 then
-        add((panel.expanded.given and '▾ ' or '▸ ') .. ('Given (%d)'):format(#g.given), nil, 'Statement')
+        add((panel.expanded.given and '  ▾ ' or '  ▸ ') .. ('Given (%d)'):format(#g.given), nil, 'SidefangHeading')
         actions[#lines] = function() toggle('given') end
         if panel.expanded.given then
           for _, value in ipairs(g.given) do term(value) end
         end
       end
       local all = panel.expanded.facts or #g.facts <= 3
-      local marker = #g.facts <= 3 and '  ' or (all and '▾ ' or '▸ ')
+      local marker = #g.facts <= 3 and '  ' or (all and '  ▾ ' or '  ▸ ')
       add(marker .. ('Assumptions (%d)'):format(#g.facts)
-        .. (all and '' or focused and '  ·  expand' or '  ·  preview'), nil, 'Statement')
+        .. ((all or focused) and '' or '  ·  preview'), nil, 'SidefangHeading')
       if #g.facts > 3 then actions[#lines] = function() toggle('facts') end end
       for i, fact in ipairs(g.facts) do
         if all or not focused and (i > #g.facts - 2 or fact:match('^requires :')) then term(fact) end
       end
     end
     panel.goals = goals
-    if panel.trace and (panel.stale or panel.base or panel.trace.goal ~= goals[panel.selected]) then
+    if panel.trace and (panel.stale or panel.base or panel.trace.goal ~= selected) then
       panel.trace = nil
     end
-    if result.origin and not panel.stale then require('sidefang.workbench').follow(panel, goals[panel.selected]) end
-    if panel.base then add('Base: ' .. panel.base.name .. '  ·  d clear', nil, 'Comment') end
+    if origin and not panel.stale then require('sidefang.workbench').follow(panel, selected) end
+    if step and #goals > 0 and step.count == 0 and not result.answer then
+      add('No goal matched ' .. step.label .. ' · others on this line', nil, 'SidefangWarning')
+    end
+    if panel.base then add('Base: ' .. panel.base.name .. '  ·  d clear', nil, 'SidefangMuted') end
     for i, g in ipairs(goals) do
-      local selected = panel.selected == i
-      add((selected and '▾ ' or '▸ ') .. 'Goal ' .. g.name .. (selected and focus.ordinal(result, g) or '')
-        .. (g.line == 0 and (g.missingSource and '  ·  no source' or '  ·  no line') or ''), nil, selected and 'Title' or 'Identifier')
-      headings[i] = #lines
-      actions[#lines] = function() panel.selected = selected and 0 or i end
-      if selected then
+      local open = panel.selected == i
+      local note = g.line == 0 and (g.missingSource and 'no source' or 'no line') or focus.ordinal(result, g)
+      local full_note = note .. ' on line ' .. g.line
+      if open and g.line > 0 and note ~= '' and vim.fn.strdisplaywidth(g.name .. full_note) + 4 <= width then
+        note = full_note
+      end
+      headings[i] = pair((open and '▾ ' or '▸ ') .. g.name, note, nil,
+        open and 'SidefangTitle' or 'SidefangLink', g.line == 0 and 'SidefangWarning')
+      actions[#lines] = function() panel.selected = open and 0 or i end
+      actions[headings[i]] = actions[#lines]
+      if open then
         if panel.base and panel.base ~= g then compare(panel.base, g) else goal(g) end
       end
     end
-    if result.origin then
+
+    if origin then
       add('')
-      local narrow = width < 43
-      local keys = narrow and 'd diff · D deps · t list · v check' or '[d] Diff  [D] Dependencies  [t] Timeline  [v] Verify'
-      add(keys, nil, 'Comment')
+      local open = panel.folds.details == true
+      fold('details', open, 'Check details')
+      if open then
+        for _, line in ipairs(vim.split(result.status, '\n', { plain = true })) do add('  ' .. line, nil, 'SidefangMuted') end
+        if state == 'verified' then
+          for _, line in ipairs(vim.split(check.status, '\n', { plain = true })) do add('  ' .. line, nil, 'SidefangMuted') end
+        end
+        if driver_labels[result.driver] then add('  ' .. driver_labels[result.driver], nil, 'SidefangMuted') end
+        local facts = {}
+        if result.reused then facts[#facts + 1] = 'reused' elseif result.held then facts[#facts + 1] = 'rechecked in session' end
+        if result.proofState and result.revision then facts[#facts + 1] = 'snapshot ' .. result.revision end
+        if #facts > 0 then add('  Trial · ' .. table.concat(facts, ' · '), nil, 'SidefangMuted') end
+        if step then
+          local label, color = progress.describe(step)
+          add(('  %s · %s · %s'):format(step.kind, step.label, label), nil, color)
+        end
+        if target then
+          add(('  ↗ %s · %s'):format(place(source.uri, at.line), selected.step
+            and ('step %s · column %d'):format(selected.step, at.character + 1) or 'line only'), target, 'SidefangLink')
+        end
+      end
     end
+  end
+
+  -- Inferred links are the whole view without a trial, and its fallback when
+  -- the trial has no goal to show. A short recheck does not reopen them.
+  local shown = result and #result.goals + #(result.issues or {}) > 0
+  if panel and result and (shown or not result.origin and panel.settled) then
+    if result.origin then panel.settled = true end
+    if #rows > 0 then
+      local open = panel.folds.related == true
+      fold('related', open, ('Related source (%d) · inferred'):format(#rows))
+      if open then related() end
+    end
+  else
+    if result then panel.settled = false end
+    if result then add('') end
+    local folded = result and panel.folds.fallback == false
+    local title = native and 'AnTT  ·  checker diagnostics' or 'Sidefang  ·  inferred links'
+    if result and result.origin and #rows > 0 then
+      fold('fallback', not folded, ('Related source (%d) · inferred'):format(#rows))
+    else
+      add(title, nil, 'SidefangTitle')
+    end
+    if not result then reports() end
+    if native then
+      if #diagnostics == 0 then add('No checker diagnostic on this line') end
+    elseif #rows == 0 then
+      add('No linked declaration here')
+    elseif not folded then
+      if not result then add('') end
+      related()
+    end
+  end
+
+  if panel and result and result.origin then
+    local g = panel.goals[panel.selected]
+    local keys = { panel.stale and 'Enter fold' or 'Enter fold/jump' }
+    if panel.pinned then keys[#keys + 1] = 'p resume' end
+    if panel.stale then
+      if not panel.pinned then keys[#keys + 1] = ':RattleGoals refresh' end
+    else
+      if #panel.goals > 1 then vim.list_extend(keys, { '[g ]g goals', 'd diff' }) end
+      if holes.selected(result) then keys[#keys + 1] = '[h ]h holes' end
+      if g and g.proof then keys[#keys + 1] = 'D deps' end
+      if g and g.proof and g.observation then keys[#keys + 1] = 'E trace' end
+      if g and g.observation and vim.env.SIDEFANG_ORIGIN_BUILD and vim.env.SIDEFANG_CHECKER_BUILD then
+        keys[#keys + 1] = 'O origin'
+      end
+      if result.timeline and #result.timeline > 0 then keys[#keys + 1] = 't list' end
+      if result.revision and focus.entry(result.origin.client) then keys[#keys + 1] = 'v verify crate' end
+    end
+    keys[#keys + 1] = '? help'
     add('')
-  end
-  add(native and 'AnTT  ·  checker diagnostics' or 'Sidefang  ·  inferred links', nil, 'Title')
-  for _, d in ipairs(diagnostics) do
-    if d.source ~= 'Rattle theorem' or not (result and result.issues) then
-      add('! ' .. (d.source or 'Diagnostic'), nil, 'DiagnosticWarn')
-      for _, line in ipairs(vim.split(d.message, '\n', { plain = true })) do add('  ' .. line) end
+    local row = ''
+    for _, key in ipairs(keys) do
+      local longer = row == '' and key or row .. ' · ' .. key
+      if vim.fn.strdisplaywidth(longer) > width then
+        add(row, nil, 'SidefangMuted')
+        longer = key
+      end
+      row = longer
     end
-  end
-  if native then
-    if #diagnostics == 0 then add('No checker diagnostic on this line') end
-  elseif #rows == 0 then add('No linked declaration here') end
-  if current then
-    add('')
-    add('▶ ' .. current.label, current, 'Function')
-    if current.hint ~= '' then add('  ' .. current.hint, current) end
-  end
-  local group
-  for _, item in ipairs(rows) do
-    if group ~= item.kind then
-      group = item.kind
-      add('')
-      add(group:upper(), nil, 'Statement')
-    end
-    local label = item.kind == 'contract' and item.snippet or item.label
-    add(('  %s  ·  %s:%d'):format(label, vim.fs.basename(vim.uri_to_fname(item.uri)), item.range.start.line + 1), item, 'Identifier', #label + 2)
-    if item.hint ~= '' and not item.current then add('    ' .. item.hint, item) end
+    add(row, nil, 'SidefangMuted')
   end
   if not panel then
     vim.lsp.util.open_floating_preview(lines, 'markdown', { border = 'rounded', max_width = 86, max_height = 24 })
     return
   end
+  -- A status can carry a compiler message with its own line breaks.
+  for i, line in ipairs(lines) do lines[i] = line:gsub('[\r\n]', ' ') end
+  local restore = not fresh and keep(panel, lines)
+  panel.drawn = panel.serial
   panel.links, panel.actions, panel.headings = links, actions, headings
-  panel.redraw = function() draw(panel, rows, diagnostics, native, result) end
+  panel.redraw = function() draw(panel, rows, diagnostics, native, result, true) end
   vim.bo[panel.buf].modifiable = true
   api.nvim_buf_set_lines(panel.buf, 0, -1, false, lines)
   vim.bo[panel.buf].modifiable = false
   api.nvim_buf_clear_namespace(panel.buf, ns, 0, -1)
   for _, m in ipairs(marks) do
-    api.nvim_buf_set_extmark(panel.buf, ns, m[1], 0, { hl_group = m[2], end_col = m[3] })
+    api.nvim_buf_set_extmark(panel.buf, ns, m[1], m[4], { hl_group = m[2], end_col = m[3] })
   end
-  if api.nvim_get_current_win() ~= panel.win then api.nvim_win_set_cursor(panel.win, { 1, 0 }) end
+  if restore then restore()
+  elseif api.nvim_get_current_win() ~= panel.win then api.nvim_win_set_cursor(panel.win, { 1, 0 }) end
 end
 
 local function clear_progress(panel)
   if panel and panel.progress_buf then
-    require('sidefang.progress').clear(panel.progress_buf)
+    progress.clear(panel.progress_buf)
     panel.progress_buf = nil
   end
 end
@@ -340,13 +526,13 @@ local function ask(panel, win)
   local finish_progress = function() end
   if vim.bo[source].filetype == 'rattle' then
     panel.progress_buf = source
-    finish_progress = require('sidefang.progress').start(source, cursor[1], panel.remaining, params)
+    finish_progress = progress.start(source, cursor[1], panel.remaining, params)
   end
   local pending = { serial = serial, win = win, buf = source, tick = tick, cursor = cursor }
   panel.pending = pending
   local function finish(err, reply)
     if panel.pending == pending then panel.pending = nil end
-    if not err and not require('sidefang.progress').observe(client, reply) then
+    if not err and not progress.observe(client, reply) then
       err = { message = 'Sources changed, refresh goals' }
     end
     finish_progress(err, reply)
@@ -367,6 +553,8 @@ local function pin(panel)
   if not panel.pinned then
     if panel.source and api.nvim_win_is_valid(panel.source) then api.nvim_set_current_win(panel.source) end
     ask(panel)
+  elseif panel.redraw then
+    panel.redraw()
   end
 end
 
@@ -404,7 +592,7 @@ local function open(remaining)
   end
   local buf = api.nvim_create_buf(false, true)
   local win = api.nvim_open_win(buf, false, { split = 'right', width = math.min(64, math.floor(vim.o.columns * 0.42)) })
-  local panel = { buf = buf, win = win, source = api.nvim_get_current_win(), serial = 0, links = {}, remaining = remaining }
+  local panel = { buf = buf, win = win, source = api.nvim_get_current_win(), serial = 0, links = {}, remaining = remaining, folds = {} }
   panels[tab] = panel
   vim.bo[buf].bufhidden = 'wipe'
   vim.bo[buf].filetype = 'sidefang'
@@ -416,6 +604,9 @@ local function open(remaining)
   vim.wo[win].signcolumn = 'no'
   vim.wo[win].number = false
   vim.wo[win].relativenumber = false
+  -- Rows below the text belong to no file. Only this window drops their marks.
+  local chars = vim.go.fillchars
+  api.nvim_set_option_value('fillchars', (chars == '' and '' or chars .. ',') .. 'eob: ', { scope = 'local', win = win })
   vim.wo[win].winbar = ' Sidefang · live   ? help'
   local function forget()
     if panels[tab] ~= panel then return end

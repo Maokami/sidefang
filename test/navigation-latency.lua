@@ -19,7 +19,7 @@ local function run()
     local step = panel.result and panel.result.selectedStep
     if not step or step.label ~= labels[line] then return false end
     local text = table.concat(api.nvim_buf_get_lines(panel.buf, 0, -1, false), '\n')
-    return text:find('▾ Goal ' .. step.label, 1, true) ~= nil
+    return text:find('▾ ' .. step.label, 1, true) ~= nil
   end
   assert(vim.wait(120000, function() return rendered(47) end), panel.result.status)
   vim.wait(300)

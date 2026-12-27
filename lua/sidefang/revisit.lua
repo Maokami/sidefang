@@ -105,7 +105,7 @@ function M.render(panel, goal, add)
   if not goal.observation or item.owner ~= goal.observation.owner or item.field ~= goal.name
     or not vim.deep_equal(item.proof, goal.proof) then return end
   local counts = printed(item.path, panel.trace and panel.trace.goal == goal and panel.trace.tree)
-  add('Revisit · inferred within this crate', nil, 'Statement')
+  add('Revisit · inferred within this crate', nil, 'SidefangHeading')
   add('  ' .. route.seed, route.origin, 'Identifier')
   for i, hop in ipairs(item.path) do
     local note = counts[i] and ('printed ' .. counts[i]) or 'source only'

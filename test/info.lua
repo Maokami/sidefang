@@ -21,7 +21,17 @@ local function check()
   local api = vim.api
   local ns = assert(api.nvim_get_namespaces().SidefangInfo)
   local marks = api.nvim_buf_get_extmarks(api.nvim_win_get_buf(panel), ns, 0, -1, { details = true })
-  assert(marks[1][4].hl_group == 'Title')
+  assert(marks[1][4].hl_group == 'SidefangTitle')
+  -- No goal request has run yet, so the first view must define its own groups.
+  for _, mark in ipairs(marks) do
+    local name = mark[4].hl_group
+    if name:match('^Sidefang') then
+      assert(next(api.nvim_get_hl(0, { name = name, create = false })), name .. ' is undefined')
+    end
+  end
+  for _, name in ipairs({ 'Title', 'Heading', 'Claim', 'Link', 'Muted', 'Warning', 'Problem', 'Theorem' }) do
+    assert(next(api.nvim_get_hl(0, { name = 'Sidefang' .. name, create = false })), name .. ' is undefined')
+  end
   local original = api.nvim_get_current_win()
   api.nvim_set_current_win(panel)
   api.nvim_feedkeys(vim.keycode('?'), 'x', false)

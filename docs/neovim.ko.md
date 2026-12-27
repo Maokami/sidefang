@@ -92,11 +92,13 @@ nvim -u "$PWD/nvim.lua" +47 "$SIDEFANG_WORKSPACE/tests/programs/vec/app/src/main
 
 ### 첫 화면에서 읽을 것
 
-47행의 `+=`를 선택하면 `overflow_add-total · 4 / 4`가 맨 위에 보인다. 4는 이 줄에서 컴파일러가 보고한 네 번째 목표라는 뜻이다. 완료한 증명의 수와는 관계가 없다.
+47행의 `+=`를 선택하면 함수 이름과 검사 상태 바로 아래에 `overflow_add-total`과 `4 / 4 on line 47`이 보인다. 4는 이 줄에서 컴파일러가 보고한 네 번째 목표라는 뜻이다. 완료한 증명의 수와는 관계가 없다.
 
-- **Referenced fields**는 현재 답안이 직접 쓴 필드다. `known.requires`와 `known.sum.ensures.value`를 확인한다. **Assumptions**를 펼치면 그 시점의 가정을 모두 볼 수 있다.
-- **Helper candidates**에서 `with_this_child`를 확인한다. `D`로 직접 참조만 열고 이 이름 위에서 Space를 누르면 다음 단계가 펼쳐진다. `sum_from-next`나 `known.loop-index.invariant`에서 Enter로 선언을 연다. 이 경로는 소스에서 찾은 후보이며 증명 커널의 의존성 기록은 별도다.
-- **Answer**의 짧은 미리보기에서 Enter를 누르면 답안으로 이동한다. `Typed result · cached or shared`는 앞서 얻은 타입 검사 결과를 재사용했다는 뜻이다. 드라이버 프로세스의 상태는 `:RattleStatus`에서 확인한다.
+- **Crate · no current check**는 현재 입력으로 crate 전체 검사를 통과한 기록이 없다는 뜻이다. `v`나 `:RattleVerify`가 성공해야 **Crate theorem current**로 바뀐다. 검사기가 거부한 경우, 실행하지 못한 경우, 분리된 사본만 검사한 경우를 각각 다르게 표시한다.
+- **Linked field**는 목표와 이름이 맞는 답안 필드가 하나 있다는 뜻이다. 내용이 `?goal`처럼 미완성일 수도 있다. 아래의 짧은 미리보기에서 Enter를 누르면 답안으로 이동한다.
+- **Source references**는 현재 답안이 직접 쓴 필드다. `known.requires`와 `known.sum.ensures.value`를 확인한다. **Assumptions**를 펼치면 그 시점의 가정을 모두 볼 수 있다.
+- `helper candidate`로 표시된 `with_this_child`를 확인한다. `D`로 직접 참조만 열고 이 이름 위에서 Space를 누르면 다음 단계가 펼쳐진다. `sum_from-next`나 `known.loop-index.invariant`에서 Enter로 선언을 연다. 이 경로는 소스에서 찾은 후보이며 증명 커널의 의존성 기록은 별도다.
+- **Check details**에서 Enter를 누르면 실행 상태, 스냅샷 번호와 정확한 열을 볼 수 있다. **Related source**에는 소스에서 추론한 링크가 있다. 경고, 구멍, 진단은 접히지 않는다. `Typed result · cached or shared`는 앞서 얻은 타입 검사 결과를 재사용했다는 뜻이다. 드라이버 프로세스의 상태는 `:RattleStatus`에서 확인한다.
 - 패널의 `v`는 같은 서버에 연결된 `src/main.rt` 또는 `src/lib.rt`를 통해 새 crate 정리 검사를 요청한다. 고정한 화면이 편집 후 `Stale view`로 표시되면 `p`로 추적을 재개한다.
 
 ### 증명에 쓴 이름이 실제 증명 항에도 남을까?
@@ -120,11 +122,11 @@ nvim -u "$PWD/nvim.lua" +47 "$SIDEFANG_WORKSPACE/tests/programs/vec/app/src/main
 
 ### 실습 1 이어서 · 같은 줄에 있는 네 가지 목표 읽기
 
-1. 47행의 `+=`에 커서를 놓고 `:RattleGoals`를 실행한다. `Checking line 47…`이 보이면 잠시 기다린다. `generated goals` 모드는 기존 풀이를 제외하고 루프 불변식 등 필요한 입력을 유지해 해당 함수의 목표를 생성한다.
+1. 47행의 `+=`에 커서를 놓고 `:RattleGoals`를 실행한다. `Checking line 47…`이 보이면 잠시 기다린다. `Generated goals` 모드는 기존 풀이를 제외하고 루프 불변식 등 필요한 입력을 유지해 해당 함수의 목표를 생성한다.
 2. 첫 목표 `overflow_add-total`에서 `⊢` 오른쪽을 읽는다. 아래는 목표와 관련 가정만 추린 예다.
 
    ```text
-   Goal overflow_add-total
+   ▾ overflow_add-total
    ⊢ (loop-index.total + sum.result) < (2 ^ 8)
    …
    requires : ⟦specs.sum self.now < 256⟧ where self = args.self
@@ -134,7 +136,7 @@ nvim -u "$PWD/nvim.lua" +47 "$SIDEFANG_WORKSPACE/tests/programs/vec/app/src/main
    `loop-index.total`은 덧셈 직전의 누적값이고 `sum.result`는 이번 자식 노드의 합이다. 둘을 더해도 256보다 작아야 한다. `Given`에는 불변식과 종료 척도처럼 증명에 주어진 선언이, `Assumptions`에는 이 시점에 사용할 수 있는 사실이 나온다. 전체 합의 상한을 부분합에 적용하려면 `loop-index`의 불변식과 자식의 `sum`이 보장한 결과를 함께 살펴본다.
 3. 같은 줄의 나머지 목표도 읽는다. `at-requires`는 인덱스 범위, `sum-requires`는 재귀 호출의 사전조건, `sum-smaller`는 재귀 호출에서 크기가 감소하는 조건이다. 각 호출이 끝나야 그 결과를 쓸 수 있으므로 목표마다 가정이 다르다. 아래쪽 `inferred links`는 증명 파일로 이동할 때 쓰는 후보 목록이다.
 4. 48행으로 이동하면 `⊢ (loop-index.index + 1) < (address_space target)`이 보인다. 이번에는 인덱스가 대상 플랫폼의 주소 범위 안에 있어야 한다. 50행의 `returns`에서는 루프를 빠져나왔으므로 루프 본문에서 얻은 `sum` 결과는 가정에서 사라진다.
-5. 47행으로 돌아가 `:RattleGoals!`를 실행한다. `remaining goals` 모드에서는 작성한 증명을 포함한다. `No goals reported`는 이번 시험 실행에서 이 줄에 보고된 목표가 없다는 뜻이다. 전체 프로젝트의 증명 성공 여부는 별도로 확인한다.
+5. 47행으로 돌아가 `:RattleGoals!`를 실행한다. `Remaining goals` 모드에서는 작성한 증명을 포함한다. `No goals reported`는 이번 시험 실행에서 이 줄에 보고된 목표가 없다는 뜻이다. 전체 프로젝트의 증명 성공 여부는 별도로 확인한다.
 
 두 모드 모두 창을 닫을 때까지 커서를 따라간다. `:RattlePin`으로 잠시 고정하거나 `:RattleInfo`로 닫는다. 다시 `:RattleInfo`를 열면 소스 탐색만 켜진다. `Trial failed`가 뜨면 패널의 오류 내용과 Docker 상태를 확인하고 의존성을 수정했다면 저장한 뒤 다시 실행한다.
 
@@ -247,7 +249,7 @@ overflow_add-total = λ known. ?goal;
 
 같은 `sum()` 호출에도 사전조건인 `sum-requires`와 재귀 감소 조건인 `sum-smaller`가 따로 있다. `\w`로 `sum-smaller`를 고른 뒤 답안 창에서 다시 소스 창으로 돌아오면 같은 목표를 읽을 수 있다. 매크로의 두 연산이 같은 호출 범위에 겹치면 줄만 표시한다. 예를 들어 `macros/src/main.rt` 44행의 `let_double!`에서는 하나의 덧셈을 임의로 고르지 않는다.
 
-패널 제목의 `snapshot` 번호는 현재 서버가 읽은 입력 묶음을 식별한다. 같은 번호에서 커서를 옮겨도 앞서 성공한 crate 정리 검사는 유효하다. 이때 새 연산의 목표와 `Crate theorem current`가 함께 보일 수 있다. 코드를 수정하면 검증 표시가 사라진다. 외부에서 의존성이나 BUILD 파일을 바꾼 경우 다음 검사 요청 때 변경을 확인한다. 서버를 다시 시작하면 번호가 처음부터 시작한다.
+**Check details**의 `snapshot` 번호는 현재 서버가 읽은 입력 묶음을 식별한다. 같은 번호에서 커서를 옮겨도 앞서 성공한 crate 정리 검사는 유효하다. 이때 새 연산의 목표와 `Crate theorem current`가 함께 보일 수 있다. 코드를 수정하면 검증 표시가 사라진다. 외부에서 의존성이나 BUILD 파일을 바꾼 경우 다음 검사 요청 때 변경을 확인한다. 서버를 다시 시작하면 번호가 처음부터 시작한다.
 
 왼쪽 막대는 테마의 진단 색을 따른다. 경고색은 검사 요청 중인 범위, 정보색은 목표가 생성된 줄, 오류색은 풀이를 적용해도 목표가 남은 줄이다. `src/main.rt` 또는 `src/lib.rt`에서 `\v`를 누르면 `:RattleVerify`가 새 정리 파일을 실제로 생성한 뒤에만 성공색이 나타난다. 이 표시는 해당 시점의 crate 전체에 대한 결과다. 외부 의존성의 계약을 가정하며, 계약이 없는 함수 등 컴파일러가 제외한 코드와 최종 실행 파일은 보증하지 않는다. 외부에서 파일을 바꿨다면 다시 검사한다. 신뢰한 작업 공간 밖의 `detached snapshot`은 BUILD 설정과 지역 의존성을 읽지 않으며 성공색도 표시하지 않는다. 지원하는 BUILD 규칙과 캐시는 [의존성 안내](trial-dependencies.md)에서 확인할 수 있다.
 

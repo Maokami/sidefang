@@ -1,22 +1,13 @@
 local api = vim.api
 local M = {}
 
-local driver_labels = {
-  responded = 'Typed driver responded',
-  reused = 'Typed result · cached or shared',
-  configured = 'Driver configured · no check',
-  disabled = 'No typed driver',
-  failed = 'Typed check failed',
-  unavailable = 'Typed driver unavailable',
-}
-
-function M.header(panel, result, add)
-  local driver = driver_labels[result.driver]
-  if driver then
-    local warn = result.driver == 'unavailable' or result.driver == 'failed'
-    add(driver, nil, warn and 'DiagnosticWarn' or 'Comment')
+function M.clip(text, width)
+  if vim.fn.strdisplaywidth(text) <= width then return text end
+  local kept = vim.fn.strcharpart(text, 0, width - 1)
+  while kept ~= '' and vim.fn.strdisplaywidth(kept) >= width do
+    kept = vim.fn.strcharpart(kept, 0, vim.fn.strchars(kept) - 1)
   end
-  if panel.stale then add('Stale view · refresh before using links', nil, 'DiagnosticWarn') end
+  return kept .. '…'
 end
 
 -- The selected item can be rendered first or be the only field in an answer.
@@ -33,7 +24,7 @@ function M.ordinal(result, goal)
       end
     end
   end
-  return index and ('  ·  %d / %d'):format(index, total) or ''
+  return index and ('%d / %d'):format(index, total) or ''
 end
 
 function M.owned(panel)
@@ -55,7 +46,6 @@ end
 function M.expire(panel, result)
   if not M.owned(panel) or panel.result ~= result or panel.stale then return end
   panel.stale = true
-  result.attempt, result.verification = nil, nil
   require('sidefang.progress').invalidate(result.origin.client)
   panel.redraw()
 end
@@ -185,20 +175,20 @@ local function tree(panel, goal, branch, add, width, trace)
   if branch.truncated then add('  More references omitted', nil, 'DiagnosticWarn') end
 end
 
-local function refs(add, title, items)
-  if #items == 0 then return end
-  add(title, nil, 'Statement')
+-- Written references. A helper is only a candidate, and neither kind claims
+-- that the kernel used it.
+local function refs(add, pair, items, note)
   for i, item in ipairs(items) do
     if i > 4 then
-      add(('  +%d more · D to explore'):format(#items - 4), nil, 'Comment')
+      add(('    +%d more · D to explore'):format(#items - 4), nil, 'SidefangMuted')
       break
     end
-    add('  ' .. item.label, item.declaration or item, 'Identifier')
+    pair('    ' .. item.label, note or '', item.declaration or item, 'SidefangLink')
   end
 end
 
 local function origin(trace, add)
-  add('Compiler origin · experimental', nil, 'Statement')
+  add('Compiler origin · experimental', nil, 'SidefangHeading')
   if trace.pending then
     add('  Comparing two fresh trials… · D to leave', nil, 'Comment')
     return
@@ -221,35 +211,67 @@ local function origin(trace, add)
     local span = last > first and ('%d–%d'):format(first, last) or tostring(first)
     local kind = r.expansion and 'Expansion site' or last > first and 'Enclosing span' or 'Statement span'
     local file = vim.fs.basename(vim.uri_to_fname(r.location.uri))
-    add(('  ↗ %s · %s:%s · Enter'):format(kind, file, span), r.location, 'Underlined')
+    add(('  ↗ %s · %s:%s · Enter'):format(kind, file, span), r.location, 'SidefangLink')
   else
     add('  No unique written location', nil, 'Comment')
   end
   add('  Answer route · ' .. r.route:gsub('%c', ' '), nil, 'Comment')
-  add(('  Claim #%d · %d term nodes'):format(r.root, r.nodes), nil, 'Statement')
-  add('  ⊢ ' .. r.claim:gsub('%c', ' '), nil, 'Special')
+  add(('  Claim #%d · %d term nodes'):format(r.root, r.nodes), nil, 'SidefangHeading')
+  add('  ⊢ ' .. r.claim:gsub('%c', ' '), nil, 'SidefangClaim')
   if type(r.context) ~= 'table' then
     add('  No recorded binder context', nil, 'Comment')
   else
-    add(('  Compiler binders (%d)'):format(#r.context), nil, 'Statement')
+    add(('  Compiler binders (%d)'):format(#r.context), nil, 'SidefangHeading')
     for _, b in ipairs(r.context) do
       add(('  #%d %s : %s'):format(b.binder, b.name:gsub('%c', ' '), (b.display:gsub('%c', ' '))), nil, 'Comment')
     end
   end
 end
 
-function M.render(panel, goal, width, add)
+-- The entry point is needed by the check, so the key is offered only with it.
+function M.entry(client)
+  local entry
+  for buf in pairs(client.attached_buffers or {}) do
+    if api.nvim_buf_is_loaded(buf) and require('sidefang.progress').entry(client, buf) then
+      if entry then return nil, 'ambiguous crate entry point' end
+      entry = buf
+    end
+  end
+  return entry, not entry and 'open src/main.rt or src/lib.rt first' or nil
+end
+
+function M.render(panel, goal, width, add, pair)
   local trace = panel.trace
+  if not goal.proof then
+    -- Without an observation the goal itself has no unique place to link from.
+    if goal.observation then add('  No unique linked field', nil, 'SidefangWarning') end
+    if trace and trace.action == 'origin' then origin(trace, add) end
+    return
+  end
+  pair('  Linked field', vim.fs.basename(vim.uri_to_fname(goal.proof.uri)) .. ':'
+    .. (goal.proof.range.start.line + 1), goal.proof, 'SidefangHeading', 'SidefangLink')
+  if goal.summary == nil and not panel.stale then
+    goal.summary = false
+    request(panel, goal, 'summary', nil, function(reply) goal.summary = reply and reply.summary or false end)
+  end
+  local summary = goal.summary
+  local text = summary and summary.preview or ''
+  if text ~= '' then
+    if vim.fn.strdisplaywidth(text) > width - 4 then
+      local tactic = text:match('^(%a+ only) %(')
+      text = tactic and tactic .. ' (…)' or M.clip(text, width - 4)
+    end
+    add('    ' .. text, goal.proof, 'String')
+  end
   if trace and trace.action == 'origin' then
     origin(trace, add)
     if trace.report or trace.pending then return true end
   end
-  if not goal.proof then return end
   require('sidefang.revisit').render(panel, goal, add)
   if trace and trace.tree then
     local reply = trace.tree
     local printed = reply.evidence == 'printed'
-    add(printed and 'Trace · source candidates + printed terms' or 'Trace · source candidates only', nil, 'Statement')
+    add(printed and 'Trace · source candidates + printed terms' or 'Trace · source candidates only', nil, 'SidefangHeading')
     add('  Counts only · no ordering or proof verdict', nil, 'Comment')
     if reply.note and reply.note ~= '' then
       add('  ' .. reply.note:gsub('%c', ' '), nil, printed and 'Comment' or 'DiagnosticWarn')
@@ -263,67 +285,29 @@ function M.render(panel, goal, width, add)
     add('  Trace unavailable · ' .. trace.error:gsub('%c', ' '), nil, 'DiagnosticWarn')
   end
   if goal.branch then
-    add('Dependencies · source candidates', nil, 'Statement')
+    add('Dependencies · source candidates', nil, 'SidefangHeading')
     add('  Space expand/collapse · Enter jump', nil, 'Comment')
     tree(panel, goal, goal.branch, add, width)
     return true
   end
-  if goal.summary == nil and not panel.stale then
-    goal.summary = false
-    request(panel, goal, 'summary', nil, function(reply) goal.summary = reply and reply.summary or false end)
-  end
-  local summary = goal.summary
   if not summary then return end
-  refs(add, 'Referenced fields · source', summary.projections)
-  refs(add, 'Helper candidates', summary.helpers)
-  if summary.truncated then add('  More references omitted', nil, 'DiagnosticWarn') end
-  local text = summary.preview
-  if text ~= '' then
-    if vim.fn.strdisplaywidth(text) > width then
-      local tactic = text:match('^(%a+ only) %(')
-      if tactic then
-        text = tactic .. ' (…)'
-      else
-        text = vim.fn.strcharpart(text, 0, width - 1)
-        while vim.fn.strdisplaywidth(text) >= width do
-          text = vim.fn.strcharpart(text, 0, vim.fn.strchars(text) - 1)
-        end
-        text = text .. '…'
-      end
-    end
-    add('Answer · source preview', nil, 'Statement')
-    add('  ' .. text, goal.proof, 'String')
-  end
-  return #summary.projections > 0 or #summary.helpers > 0
+  local found = #summary.projections + #summary.helpers
+  if found > 0 then add('  Source references', nil, 'SidefangHeading') end
+  refs(add, pair, summary.projections)
+  refs(add, pair, summary.helpers, 'helper candidate')
+  if summary.truncated then add('    More references omitted', nil, 'SidefangWarning') end
+  return found > 0
 end
 
 function M.verify(panel)
   local result = panel.result
   if not M.current(panel, result) or not result.revision then return vim.notify('Sidefang · refresh goals first') end
   local client = result.origin.client
-  local root = client.config.root_dir
-  local entry
-  for buf in pairs(client.attached_buffers) do
-    if api.nvim_buf_is_loaded(buf) and root then
-      local rel = vim.fs.relpath(root, api.nvim_buf_get_name(buf))
-      if rel == 'src/main.rt' or rel == 'src/lib.rt' then
-        if entry then return vim.notify('Sidefang · ambiguous crate entry point') end
-        entry = buf
-      end
-    end
-  end
-  if not entry then return vim.notify('Sidefang · open src/main.rt or src/lib.rt first') end
-  local attempt = {}
-  result.attempt, result.receipt = attempt, nil
-  result.verification = 'Checking crate theorem…'
-  panel.redraw()
-  require('sidefang.progress').verify(entry, client, function(status, stale, receipt)
-    if result.attempt ~= attempt then return end
-    if stale or not M.current(panel, result) then return M.expire(panel, result) end
-    result.receipt = receipt
-    result.verification = status:match('^[^\r\n]+') or 'No theorem result'
-    panel.redraw()
-  end, result.revision)
+  local entry, why = M.entry(client)
+  if not entry then return vim.notify('Sidefang · ' .. why) end
+  require('sidefang.progress').verify(entry, client, result.revision, function(stale)
+    if stale or not M.current(panel, result) then M.expire(panel, result) end
+  end)
 end
 
 return M

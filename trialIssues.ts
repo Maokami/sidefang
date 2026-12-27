@@ -114,6 +114,15 @@ function completeIssues(report: string, data: Map<string, string>) {
   return issues;
 }
 
+// Exit code 1 alone can also come from the runner or a container. A rejection
+// carries the compiler's own report, which ends with its count. The runner cuts
+// long reports, so there one whole located diagnostic has to be present.
+export function isRejection(report: string) {
+  if (/^error: .+$/m.test(report) && /\n\nfound [1-9]\d* errors?\n?$/.test(report)) return true;
+  return Buffer.byteLength(report) >= 262144 &&
+    /^error: .+\n +--> \/input\/[\w./-]+:[1-9]\d*:[1-9]\d*\n +\|\n *[1-9]\d* \| .*\n +\| *\^+\n/m.test(report);
+}
+
 export function candidateEvidence(
   report: string,
   data: Map<string, string>,

@@ -26,6 +26,8 @@ local function check()
     end), vim.inspect(result))
     last = result.revision
     assert(not result.reused and (result.held and result.held.check) == check_number, vim.inspect(result))
+    panel.folds.details = true
+    panel.redraw()
     local lines = table.concat(api.nvim_buf_get_lines(panel.buf, 0, -1, false), '\n')
     assert(lines:find(goal, 1, true) and not lines:find('Crate theorem current', 1, true), lines)
     assert((lines:find('rechecked in session', 1, true) ~= nil) == (check_number ~= nil), lines)
