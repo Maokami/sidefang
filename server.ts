@@ -256,10 +256,13 @@ const executable = process.env.PROOFLINE_DRIVER;
 const compiler = executable && path.isAbsolute(executable) ? new Compiler(executable) : undefined;
 const bench = new Workbench(trials, compiler);
 connection.onShutdown(() => {
-  trials.invalidate();
+  trials.stop();
   compiler?.stop();
 });
-process.on('exit', () => compiler?.stop());
+process.on('exit', () => {
+  trials.stop();
+  compiler?.stop();
+});
 
 connection.onRequest(
   'proofline/inspect',
