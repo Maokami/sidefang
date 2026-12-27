@@ -145,6 +145,13 @@ Use :RattleTry [term] at a reported hole to check a single-line term in a
 temporary copy. Omit the term for a prompt. This checks the crate theorem,
 so other errors can block it. :RattleTry! [term] checks again and replaces
 the hole in this buffer only on success. It leaves the edit unsaved.
+                                                              *sidefang-held*
+With SIDEFANG_WORKER_BUILD set to a build from research/worker, a
+:RattleGoals! result with one hole starts a private trial worker. Later edits
+of that hole's line reuse it. Every other change runs an ordinary trial. The
+worker ends after three idle minutes or 64 checks and can use 3 GiB until
+then. It repeats trial diagnostics and gives no verdict.
+
 A detached snapshot ignores BUILD settings and gets no green gutter mark.
 The snapshot number identifies the inputs within this server session. A
 current crate check can coexist with generated goals. Edits clear its mark.
