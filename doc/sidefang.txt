@@ -146,6 +146,14 @@ Use :RattleTry [term] at a reported hole to check a single-line term in a
 temporary copy. Omit the term for a prompt. This checks the crate theorem,
 so other errors can block it. :RattleTry! [term] checks again and replaces
 the hole in this buffer only on success. It leaves the edit unsaved.
+
+                                                       *sidefang-application*
+With SIDEFANG_APPLICATION_BUILD set to a build from research/application, a
+rejected preview adds the checker's answer about that term. It may say that a
+finished term fits, refuse it with both types, or list the goals inside an
+unfinished term. "Undecided" means the checker left something open. This is
+no theorem verdict and never enables an edit.
+
 A detached snapshot ignores BUILD settings and gets no green gutter mark.
 The snapshot number identifies the inputs within this server session. A
 current crate check can coexist with generated goals. Edits clear its mark.

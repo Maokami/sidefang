@@ -12,6 +12,7 @@ import { toolchainIdentity, TrialSession } from './trialSession';
 import { printTrace } from './fieldTrace';
 import { observeOrigin } from './compilerOrigin';
 import type { Observation } from './observations';
+import { application, observeApplication, observerBuild, type ApplicationEvidence } from './application';
 
 export type Goal = {
   name: string;
@@ -353,6 +354,21 @@ export class ProofGoals {
   origin(root: string, files: Source[], goal: Observation, bodyStart: number, bodyEnd: number) {
     return this.inspect(root, files, (toolchain, dir, args, data, signal) =>
       observeOrigin(toolchain, dir, { root, args, data, goal, bodyStart, bodyEnd }, signal));
+  }
+
+  // A separate observation of one term. It never changes the theorem result.
+  async application(
+    root: string, files: Source[], file: string, prefix: string, range: Range, term: string,
+  ): Promise<ApplicationEvidence | undefined> {
+    const build = observerBuild();
+    if (!build) return;
+    return this.inspect(root, files, async (toolchain, dir, args, data, signal) => {
+      const source = data.get('app/' + file);
+      const asked = source === undefined ? undefined : application(file, source, range, term);
+      if (!asked) return;
+      fs.writeFileSync(path.join(dir, 'app', file), asked.text);
+      return observeApplication(build, toolchain, dir, args, prefix, asked, signal);
+    });
   }
 
   async verify(root: string, files: Source[], file: string, candidate?: Candidate) {

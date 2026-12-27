@@ -3,6 +3,10 @@ local root = vim.fn.tempname()
 local function check()
   vim.env.SIDEFANG_WORKSPACE = root
   local tool = root .. '/tool'
+  local build = root .. '/checker'
+  vim.env.SIDEFANG_APPLICATION_BUILD = build
+  vim.fn.mkdir(build .. '/upstream/rattle/build/stage2', 'p')
+  vim.fn.mkdir(build .. '/profile', 'p')
   vim.env.SIDEFANG_DRIVER, vim.env.SIDEFANG_TOOLCHAIN = '', tool
   vim.fn.mkdir(tool .. '/bin', 'p')
   vim.fn.mkdir(tool .. '/toolchain/steps', 'p')
@@ -43,15 +47,19 @@ local function check()
     local next_revision = query(main)
     assert(next_revision > before and next_revision == query(proof), 'unstable compiler revision')
   end
-  for _, file in ipairs({ '/bin/rattle', '/toolchain/root/bazel-out/logic.hashes' }) do
+  for _, file in ipairs({
+    tool .. '/bin/rattle', tool .. '/toolchain/root/bazel-out/logic.hashes',
+    build .. '/upstream/rattle/build/stage2/rattle', build .. '/profile/compiler.sha256',
+    build .. '/profile/application.manifest',
+  }) do
     local old = query(main)
-    vim.fn.writefile({ 'new toolchain input' }, tool .. file)
+    vim.fn.writefile({ 'new toolchain input' }, file)
     rejectOld(old)
     old = query(main)
-    vim.fn.writefile({ 'changed again' }, tool .. file)
+    vim.fn.writefile({ 'changed again' }, file)
     rejectOld(old)
   end
-  print('Sidefang tracks source, compiler and logic changes across file opens')
+  print('Sidefang tracks source, compiler, logic and opt-in checker changes across file opens')
 end
 local ok, err = xpcall(check, debug.traceback)
 vim.fn.delete(root, 'rf')
