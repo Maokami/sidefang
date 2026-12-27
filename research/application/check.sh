@@ -24,8 +24,9 @@ bash research/application/prepare.sh "$export_dir"
 for unit in research/application/*.rs "$export_dir/rattle/compiler/antt-facade/src/check.rs"; do
   rustfmt --edition 2024 --config skip_children=true --emit stdout "$unit" >/dev/null
 done
-mkdir -p "$export_dir/antt/crates/antt/src/bin"
-cp research/application/native.rs "$export_dir/antt/crates/antt/src/bin/observe.rs"
+# The CLI crate exposes the checker libraries to its examples and tests.
+mkdir -p "$export_dir/antt/crates/antt/examples"
+cp research/application/native.rs "$export_dir/antt/crates/antt/examples/observe.rs"
 CARGO_PROFILE_DEV_OPT_LEVEL=0 CARGO_INCREMENTAL=0 cargo build --locked --manifest-path "$export_dir/antt/Cargo.toml" \
-  --target-dir "$export_dir/target" -p antt --bin observe
-ANTT_ROOT="$export_dir/antt" node dist/test/applications.js --standalone "$export_dir/target/debug/observe"
+  --target-dir "$export_dir/target" -p antt --example observe
+ANTT_ROOT="$export_dir/antt" node dist/test/applications.js --standalone "$export_dir/target/debug/examples/observe"
