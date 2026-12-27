@@ -1,6 +1,6 @@
 # 0011 · Hold one AnTT answer module for trial diagnostics
 
-**Status** Proposed
+**Status** Accepted
 
 **Date** 2026-12-27
 
@@ -17,6 +17,8 @@ The [phase probe](../research/incremental-checking.md) found that starting a the
 Offer a separate, opt-in [trial worker](../../research/worker/README.md) for a single authored proof. Start it in a private, read-only snapshot. Rebuild dependencies and run the ordinary selected trial. Keep its resolver and checker inputs only when the trial yields a single located hole in the requested answer. Check that answer again using AnTT's named-module session. The first session report must agree with the ordinary trial before any reply leaves the worker.
 
 The session retains the imported environment. For every edit it gives the checker a new text and releases the previous text's result. Use the same placement, error formatting and input integrity checks as the facade. Bind a reply to its request number, source digest and UTF-8 range. Return one diagnostic. Keep generated goals, application checks and explicit verification on their existing paths.
+
+Rattle trials without records export only an [empty library](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/compiler/proving/prover/src/theorem.rt#L661-L669). Accept that particular export and retain its interface settings. Refuse a general interface-producing build. Check the module's declaration names and statuses against the initial report before sending a diagnostic.
 
 Restrict reuse to a flat expression ending in a hole, in the same assignment with the same terminator. An opening block comment could hide an export on another line. Rattle also selects generated declarations from hyphenated words in the source, even when the words occur in a comment. Both the host and the checker exclude those edits.
 

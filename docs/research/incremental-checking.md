@@ -1,6 +1,6 @@
 # Can a proof checker stay alive between edits?
 
-[Issue #37](https://github.com/Maokami/sidefang/issues/37) has a one-second p95 target for **current diagnostics after an edit**. Two rounds on [Rattle `3237c1496`](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56) missed that target. The pinned release has no supported way to keep the Rattle proof environment in memory across edits. The [previous measurement](check-latency.md) already covered cached navigation and retaining a container with an AnTT disk cache.
+[Issue #37](https://github.com/Maokami/sidefang/issues/37) has a one-second p95 target for **current diagnostics after an edit**. On [Rattle `3237c1496`](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56) the original CLI took several seconds. The [optional trial worker](#edits-through-a-held-trial) reached 58.8 ms and 45.1 ms at p95 for a narrow class of edits after startup. It requires a private build. The [navigation experiment](check-latency.md) measured cursor movement and a container with an AnTT disk cache separately.
 
 ## Edit to diagnostic
 
@@ -114,7 +114,7 @@ The reinstallation test uses one release. [Installation identity](../../trialSes
 
 ## Edits through a held trial
 
-[The held trial](../../heldTrial.ts) starts the opt-in worker after an ordinary trial has reported one hole and nothing else. The worker must first repeat that diagnostic exactly. It then receives edits of the same line only. Its replies carry their own sequence number, so a benchmark can tell reuse from a fast fresh check.
+[The held trial](../../heldTrial.ts) starts an [optional worker](../../research/worker/README.md) after an ordinary trial has reported one hole and nothing else. The worker must repeat that diagnostic exactly. It checks edits to a flat expression ending in a hole in the same assignment. Both the host and the worker reject comments, changes to the field or terminator, and edits that could change which generated declarations Rattle selects. Each response carries its own sequence number and the digest of the exact source text.
 
 [The benchmark](../../tools/bench-held.ts) takes every expected diagnostic from an ordinary theorem process on the same text. It compares published diagnostics and trial issues in full, requires consecutive sequence numbers from one worker, and reports the first edit apart from the warm ones because it includes the worker's start.
 
@@ -124,7 +124,49 @@ node dist/tools/bench-held.js 30
 node dist/tools/bench-held.js --changes
 ```
 
-One text, `prior`, has the same hole range as `known` and a different message. The `--changes` run also replaces the worker binary, its manifest and the release compiler by identical copies at an unchanged document version, edits an earlier declaration, changes a dependency and supersedes a running request. Each must leave the worker, match its own control and publish nothing stale. It ends by checking that no worker container remains. `--controls` runs only the ordinary half.
+One text, `prior`, has the same hole range as `known` and a different message. The `--changes` run replaces the worker binary, worker manifest, release compiler and release logic manifest with identical copies at an unchanged document version. It also edits an earlier declaration, changes a dependency and supersedes a running request. Each replacement must advance the revision. Completed requests must agree with the corresponding control. The superseded request must publish nothing. The run ends by checking that no worker container remains. `--controls` runs only the ordinary half.
+
+### December 27 · current diagnostics after different edits
+
+On [this integration tree](https://github.com/Maokami/sidefang/tree/508923d0f42c694a07bddeedc5d2a2b9207d0d9e), the LSP client sent 32 distinct texts per fixture to an ordinary checker, then to a fresh server with the worker enabled. The first text establishes an ordinary diagnostic. The first edit changes only the binder and waits for the worker to start. The next 30 edits vary binders, including `π`, and hole spellings and lengths. The timer runs from `didChange` through the matching `publishDiagnostics` notification, excluding the Neovim display. Each measurement requires one hole publication for the current document version, a new workspace revision, matching source, a consecutive worker response and identical diagnostics and returned issues. Replaying a completed answer fails the run.
+
+The machine was an Apple M4 with 16 GiB, macOS 26.2, Node 26.0.0 and Docker 29.2.1 translating Linux amd64. Each container had two CPUs and a 3 GiB limit. No other Sidefang Docker test ran during measurement. The ordinary controls ran first, with the same 30 inputs as the warm sample. They start a new theorem process for each edit. The p95 is observation 29 after sorting each set of 30. Node memory covers the server only. Worker memory is Linux process RSS sampled from `/proc/self/status` at replies.
+
+| Fixture | Ordinary median / p95 (ms) | First edit (s) | Warm median / p95 (ms) | Warm max (ms) | Node peak (KiB) | Worker peak / last (KiB) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| vec/app | 5,416.5 / 7,055.7 | 30.3 | 41.9 / 58.8 | 69.8 | 75,696 | 1,006,712 / 1,006,712 |
+| separate/c | 5,191.3 / 6,445.3 | 37.6 | 34.1 / 45.1 | 48.9 | 71,168 | 1,009,004 / 1,008,976 |
+
+<details>
+<summary>Warm observations in edit order (ms)</summary>
+
+**vec/app**
+
+~~~text
+   58.79    44.85    55.52    69.83    50.10    43.96
+   41.09    41.77    42.55    44.32    41.08    40.37
+   43.91    41.74    40.46    40.52    40.90    42.02
+   43.40    43.17    41.40    41.25    40.59    40.13
+   41.67    42.32    40.71    40.97    42.63    47.09
+~~~
+
+**separate/c**
+
+~~~text
+   44.38    36.57    32.38    33.59    36.27    34.50
+   33.96    32.51    31.44    32.75    31.65    34.81
+   45.09    48.89    32.40    34.27    31.46    32.43
+   32.32    34.51    32.00    31.43    37.59    37.18
+   35.17    36.36    33.09    32.20    35.31    34.91
+~~~
+
+</details>
+
+All 60 warm edits matched. No request failed. These numbers cover one line with a single remaining hole. The first edit can be slower than the regular path and the worker retains about a GiB. Keep it opt-in. A full expression, edits elsewhere and explicit verification still take the ordinary path.
+
+Both projects also passed the invalidation run. At the same document version, each same-release replacement retired the old session. An earlier helper, a direct dependency (`vec`) and a transitive dependency (`a` in `separate/c`) all forced fresh checks. No superseded request published a result. The [raw comparison](../../research/worker/check.py) separately matched eight complete CLI diagnostics byte for byte. A fifth, out-of-scope edit in each stream got no reply. The [headless Neovim check](../../test/held.lua) observed fresh and held diagnostics in an unsaved buffer without a theorem sign.
+
+A second supported upstream compiler or logic revision was unavailable on December 27. The same-release replacements test invalidation only. [#37](https://github.com/Maokami/sidefang/issues/37) stays open for that comparison.
 
 ## Inside one fresh theorem process
 
@@ -141,7 +183,7 @@ Paths below are relative to the pinned Rattle checkout.
 - `rattle/compiler/antt-facade/src/check.rs:101,450–480,514–529` consumes a project and checks multiple roots with a custom resolver, checked logic, interfaces and host tables. Its `check_modules` entry uses `Road::Alone` in `antt/crates/antt-elab/src/session/checks.rs:944–949`. The installed toolchain's `bin` contains `rattle`, `rattle-run` and `rattle-bazel-setup`. It supplies no linkable Rust facade library.
 - AnTT's Rust IDE `Held` can reuse imports for texts of one module on its own thread. The custom resolver path in `antt/crates/antt-elab/src/ide.rs:867–887,964` gives no located project to pair with that session. Independently, `session/held.rs:138–158` requires mounted interfaces, no thread placement, empty `cache_below` and empty `passes`. Rattle's settings violate these requirements. Dropping those inputs to reach the fast path would change the check.
 
-The smallest useful upstream experiment would expose a trial-only session over the same project resolver and root set. Keep a bounded immutable import environment. For each revision rebuild the edited module and affected consumers with fresh generated pieces and host tables, releasing the previous request's arenas. Return the input digest, complete diagnostics and phase counters. Time Rattle parsing, dependency/interface loading, obligation generation, AnTT parsing, module reads, elaboration and reporting separately, including worker-thread work.
+The [private worker](../adr/0011-held-trial.md) keeps one named module and declines changes to the project around it. Supporting broader edits needs a trial-only session over the same project resolver and root set. For each revision rebuild the edited module and affected consumers with fresh generated pieces and host tables, releasing the previous request's arenas. Return the input digest, complete diagnostics and phase counters. Time Rattle parsing, dependency/interface loading, obligation generation, AnTT parsing, module reads, elaboration and reporting separately, including worker-thread work.
 
 Key the environment by compiler and logic contents, target, flags, graph, dependency artifacts and source identities. Discard it on a mismatch, cancellation without acknowledged cleanup, resource failure or protocol error. Check the current snapshot again before publishing. Compare every supported edit class with a fresh trial before enabling the worker. Explicit verification and candidate application must continue to use fresh theorem checks.
 
