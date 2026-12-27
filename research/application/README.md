@@ -11,11 +11,16 @@ This private checker is specific to [Rattle 3237c1496](https://github.com/anthro
 
 ## Build
 
-Start from an export of the pin in which [`objects.sh`](../checker/objects.sh) has already built the Rattle objects. Set `RUSTUP_HOME`, `CARGO_HOME` and `PATH` as for [the checker build](../checker/build.sh). `CHECKER_BUILD` holds `upstream/` and `assembly.nf`, and no profile yet.
+Use an empty absolute build directory, a checkout of the pin, a matching
+[toolchain](../../docs/adr/0003-build-inputs.md) and the AnTT binary built from it.
+The build needs a local Linux amd64 `debian:bookworm-slim` image, Python 3,
+Rust nightly 2026-08-15 with the `x86_64-unknown-linux-musl` target and an
+offline Cargo cache of the upstream dependencies.
 
 ```sh
-export PROOFLINE_TOOLCHAIN=/absolute/toolchain CHECKER_BUILD=/absolute/build
-bash research/application/build.sh
+export RATTLE_ROOT=/absolute/rattle-checkout ANTT_BIN=/absolute/bin/antt
+export PROOFLINE_TOOLCHAIN=/absolute/toolchain CHECKER_BUILD="$(mktemp -d)"
+bash research/checker/build.sh --application
 export SIDEFANG_APPLICATION_BUILD="$CHECKER_BUILD"
 ```
 
@@ -25,11 +30,18 @@ Rebuild in a new directory after a change to the patch, the observer, `tools/pro
 
 ```sh
 npm run build
-node dist/test/applications.js --rattle "$CHECKER_BUILD" /absolute/snapshot app impl-Node-sum vec
-ANTT_ROOT=/absolute/antt node dist/test/applications.js --standalone /absolute/observer
+bash research/application/check.sh --rattle
+RATTLE_ROOT=/absolute/rattle-checkout bash research/application/check.sh
+nvim --headless -n -i NONE -u nvim.lua -c 'luafile test/unfinished.lua'
 ```
 
-A snapshot has `app/`, `deps/` and `graph/`, as `goals.ts` writes them. Each row gives the verdict, the resolved names, the goals inside the term and whether a search for the hole's exact conclusion finds the declaration. The command fails on any difference from the expected verdicts.
+The Rattle check creates a private snapshot of `vec/app` from the compiler build
+and selects `impl-Node-sum`. The standalone check exports the pinned sources and builds an AnTT observer
+in a temporary directory and checks the same terms outside Rattle. It parses
+the Rattle facade patch but does not build or exercise that facade. The last
+command exercises the editor with two unfinished proofs and the opt-in checker.
+
+Each row gives the checker's answer, the resolved names, the goals inside the term and whether a search for the hole's exact conclusion finds the declaration. The command fails on any difference from the expected answers.
 
 ## Report
 

@@ -52,11 +52,18 @@ local function check()
 
   local show, preview = vim.lsp.util.open_floating_preview
   vim.lsp.util.open_floating_preview = function(lines) preview = table.concat(lines, '\n') end
-  local function candidate(expression, message)
+  local function candidate(expression, message, observation)
     preview = nil
     vim.cmd('RattleTry! ' .. expression)
     assert(vim.wait(310000, function() return preview ~= nil end), contents())
     assert(preview:find(message, 1, true) and not preview:find('Applied in this buffer'), preview)
+    if vim.env.SIDEFANG_APPLICATION_BUILD and vim.env.SIDEFANG_APPLICATION_BUILD:sub(1, 1) == '/' then
+      assert(preview:find('Checker · ' .. observation, 1, true), preview)
+      assert(preview:find('Before · known.loop-index.total + known.sum.result < 256', 1, true), preview)
+      if expression == '?inner' then assert(preview:find('After ?inner', 1, true), preview) end
+    else
+      assert(not preview:find('Checker · ', 1, true), preview)
+    end
     assert(vim.deep_equal(edits, api.nvim_buf_get_lines(buf, 69, 71, true)))
     assert(#diagnostics() == 2)
     assert(#api.nvim_buf_get_extmarks(buf, api.nvim_create_namespace('sidefang.theorem'), 0, -1, {}) == 0)
@@ -86,9 +93,9 @@ local function check()
   assert(preview:find('Diagnostic at candidate · proofs/Nodes.antt:70', 1, true), preview)
   assert(vim.deep_equal(edits, api.nvim_buf_get_lines(buf, 69, 71, true)))
   vim.ui.select, vim.ui.input = select, input
-  candidate('known.requires', 'Diagnostic at candidate · proofs/Nodes.antt:70')
-  candidate(term, 'Only other holes reported · proofs/Nodes.antt:71')
-  candidate('?inner', 'Candidate inconclusive')
+  candidate('known.requires', 'Diagnostic at candidate · proofs/Nodes.antt:70', 'this term is refused')
+  candidate(term, 'Only other holes reported · proofs/Nodes.antt:71', 'this term fits its hole')
+  candidate('?inner', 'Candidate inconclusive', 'unfinished term')
   vim.lsp.util.open_floating_preview = show
   assert(vim.deep_equal(disk, vim.fn.readfile(file)))
   print('Sidefang two-hole navigation, candidate attribution and unchanged theorem state passed')
