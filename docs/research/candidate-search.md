@@ -50,22 +50,28 @@ This comparison observes whole-module results for a standalone AnTT fixture. It 
 
 ## The checker's answer for one term
 
-The whole-module comparison above cannot separate a term from its neighbors. An [opt-in observer](../../research/application/README.md) asks AnTT about the term alone, by putting it between `{!` and `!}` at the hole and keeping the report that Rattle's facade drops. [A second corpus](../../research/application/Corpus.antt) has 26 terms in ten declarations. The table gives the ones where search and checker differ, or where one of them has nothing to say.
+The whole-module comparison above cannot separate a term from its neighbors. An [opt-in observer](../../research/application/README.md) asks AnTT about the term alone, by putting it between `{!` and `!}` at the hole and keeping the report that Rattle's facade drops. [A second corpus](../../research/application/Corpus.antt) asks 28 questions at eleven holes. Its modules `Left` and `Right` are files of their own, because Rattle refuses a named module written inside another file. Both export `shared`, at `ℕ` and at `Bool`. The table gives the ones where search and checker differ, or where one of them has nothing to say.
 
-| Term and hole | Declarations found by `Box on on` | Checker |
+| Term and hole | Search for the hole's exact conclusion | Checker |
 | --- | --- | --- |
 | `converted`, through `abbrev alias` | not found | Fits |
 | `implicit on` | not found | Fits |
 | `opaque`, then with `unfolding sealed` | not found | Refused, then fits |
-| `Left.hidden` and bare `shared` | found | Refused in scope |
+| `Left.shared` and `Right.shared` for `ℕ` | `Left` only | Fits, then refused |
+| The same two for `Bool` | `Right` only | Refused, then fits |
+| `Left.hidden` and bare `shared` for `ℕ` | found | Refused in scope |
 | `direct` under a binder of that name | found | Refused, and the name is a local |
 | `direct` beside `?neighbor` | found | Fits |
 | `direct` beside a field with a type error | found | Undecided, the checker judges nothing there |
-| `on` for a hole of type `Bit` | not applicable | Fits, though the scope checker still lists `Bit.on` and `Switch.on` |
+| `on` for a hole of type `Bit` | found | Fits, though the scope checker still lists `Bit.on` and `Switch.on` |
 | `held`, a constructor of `Switch` | not applicable | Refused |
 | `implicit ?rest` | not applicable | One goal observed inside, `Bit` |
 | `rw p ?rest` at `a + a ≡ b + b` | not applicable | One goal observed inside, `b + b ≡ b + b` |
 | `ap _ p` | not applicable | Undecided, `_` stays open although nothing is refused |
 | `omega` with and without `p : a ≡ b` | not applicable | Fits, then refused |
 
-These verdicts come from the patched AnTT library running over a plain AnTT project on macOS with the pin's sources. They do not test the linked Linux compiler. `applications.js --rattle` runs the same terms as an extra proof module of a real crate and fails on any difference. The observer reports neither solver assignments nor the constructor finally chosen.
+These verdicts come from the patched AnTT library running over a plain AnTT project on macOS with the pin's sources. `applications.js --rattle` adds the same files to a copy of a real crate, mounts `Corpus` in its proof root and asks the same questions of the linked Linux compiler. That comparison has not run yet.
+
+The unmodified release has read the corpus in a copy of `vec/app`. In four trials it reported every hole left open, accepted nine terms that fit, and refused ten others at their own holes with the expected kind of error. A trial like this shows errors only. It cannot say that a term fits beside another problem, and it does not test the observer.
+
+The observer reports neither solver assignments nor the constructor finally chosen.

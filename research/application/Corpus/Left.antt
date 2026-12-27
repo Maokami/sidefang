@@ -1,0 +1,7 @@
+from Prim.Native.Nat use ℕ
+
+pub shared : ℕ
+shared = 1
+
+hidden : ℕ
+hidden = 1

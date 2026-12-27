@@ -1,5 +1,9 @@
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌≤◌
-from std.Path use ap, refl, sym, ◌≡◌
+mod Left
+mod Right
+
+from Prim.Native.Nat use ℕ, ◌+◌
+from std.Bool use Bool
+from std.Path use ap, refl, ◌≡◌
 
 pub data Bit : Type 0 where
   on : Bit
@@ -33,17 +37,6 @@ implicit b = record { value = b }
 different : Box on off
 different = record { value = on }
 
-mod Left where
-  pub shared : Box on on
-  shared = direct
-
-  hidden : Box on on
-  hidden = direct
-
-mod Right where
-  pub shared : Bit
-  shared = off
-
 record Pair : Type 0 where
   selected : Box on on
   neighbor : Bit
@@ -66,6 +59,12 @@ broken = record { selected = ?broken; neighbor = direct }
 
 overloaded : Bit
 overloaded = ?overloaded
+
+counted : ℕ
+counted = ?counted
+
+flagged : Bool
+flagged = ?flagged
 
 double : (a b : ℕ) → a ≡ b → a + a ≡ b + b
 double a b p = ?double
