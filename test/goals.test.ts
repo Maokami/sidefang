@@ -310,3 +310,37 @@ test('checking a candidate leaves the original trial snapshot and diagnostics re
   assert.equal((await service.verify('/project', files, file, { file, text: '' })).verified, false);
   assert.deepEqual(calls, ['remaining:?hole', 'verify:refl', 'verify:refl']);
 });
+
+test('replacing the opt-in checker retires completed answers at the same document version', async (t) => {
+  toolchain(t);
+  const build = fs.mkdtempSync(path.join(os.tmpdir(), 'sidefang-build-'));
+  const previous = process.env.SIDEFANG_APPLICATION_BUILD;
+  t.after(() => {
+    if (previous === undefined) delete process.env.SIDEFANG_APPLICATION_BUILD;
+    else process.env.SIDEFANG_APPLICATION_BUILD = previous;
+    fs.rmSync(build, { recursive: true, force: true });
+  });
+  const names = ['upstream/rattle/build/stage2/rattle', 'profile/compiler.sha256', 'profile/application.manifest'];
+  for (const name of names) {
+    fs.mkdirSync(path.dirname(path.join(build, name)), { recursive: true });
+    fs.writeFileSync(path.join(build, name), 'same bytes');
+  }
+  let calls = 0;
+  const service = new ProofGoals(async () => ({ all: [], issues: [], calls: ++calls }));
+  const query = () => service.query('/project', sources(), file, 'f', true, 1);
+  await query();
+  process.env.SIDEFANG_APPLICATION_BUILD = 'relative/build';
+  assert.equal((await query()).reused, true);
+  process.env.SIDEFANG_APPLICATION_BUILD = build;
+  assert.equal((await query()).reused, false);
+  assert.equal((await query()).reused, true);
+  for (const name of names) {
+    const at = path.join(build, name);
+    fs.copyFileSync(at, at + '.next');
+    fs.renameSync(at + '.next', at);
+    const next = await query();
+    assert.equal(next.reused, false, name);
+    assert.equal((await query()).reused, true);
+  }
+  assert.equal(calls, 2 + names.length);
+});

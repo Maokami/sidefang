@@ -1,0 +1,114 @@
+--- a/antt/crates/antt-elab/src/lib.rs
++++ b/antt/crates/antt-elab/src/lib.rs
+@@ -83,6 +83,7 @@ pub mod scope;
+ pub mod second_reading;
+ pub mod session;
+ pub mod shared;
++pub mod sidefang;
+ mod sparse;
+ pub mod tactic;
+ pub mod token;
+--- a/antt/crates/antt-elab/src/scope.rs
++++ b/antt/crates/antt-elab/src/scope.rs
+@@ -2990,6 +2990,39 @@ impl Scoped {
+         roots
+     }
+ 
++    /// The names within these bytes, in it or below it, as they were read, and the declaration
++    /// around each term that is all of them ([`crate::sidefang`]).
++    pub(crate) fn names_within(&self, from: u32, to: u32) -> crate::sidefang::Within {
++        let (mut names, mut owners) = (Vec::new(), Vec::new());
++        let mut todo = vec![(self, self, false)];
++        while let Some((group, of, inside)) = todo.pop() {
++            let mut terms = group.roots();
++            while let Some(t) = terms.pop() {
++                let (tm, whole) = (group.ast.get(t), group.ast.span(t));
++                if (whole.start, whole.end) == (from, to) && matches!(tm, Tm::Head(Head::Hole { .. })) {
++                    owners.extend(of.declared_names().first().copied());
++                }
++                let at = match tm {
++                    Tm::Tactic { name_at, .. } => *name_at,
++                    Tm::OpApp { parts, .. } => parts.first().copied().unwrap_or(whole),
++                    _ => whole,
++                };
++                if at.start >= from
++                    && at.end <= to
++                    && let Some((kind, items)) = crate::sidefang::named(tm)
++                {
++                    names.push((at, kind, items));
++                }
++                group.ast.children(t, &mut terms);
++            }
++            todo.extend(group.below().map(|it| match group.kind {
++                ScopedKind::Mutual(_) if !inside => (it, it, false),
++                _ => (it, of, true),
++            }));
++        }
++        (names, owners)
++    }
++
+     /// Each call of a tactic in it or below it: the declaration, the tactic's row, [`crate::session::TacticCall::in_an_abstract_body`], and the place of the name.
+     pub(crate) fn tactic_calls(&self) -> Vec<(&Scoped, GlobalId, bool, Span)> {
+         let is_abstract = self.sealing.opaque && !self.sealing.unfoldable;
+--- a/antt/crates/antt-elab/src/session/admit.rs
++++ b/antt/crates/antt-elab/src/session/admit.rs
+@@ -970,6 +970,25 @@ impl Elaborating {
+         );
+     }
+ 
++    /// What the scope checker read each name of a watched term as ([`crate::sidefang`]).
++    fn note_the_names(&self, tk: Toks<'_>, group: &Scoped) {
++        let Some((from, to)) = crate::sidefang::watched(&self.kernel_prefix) else {
++            return;
++        };
++        let mut rows = Vec::new();
++        let (names, owners) = group.names_within(from, to);
++        for (at, kind, items) in names {
++            #[expect(
++                clippy::disallowed_methods,
++                reason = "printed for an observer, and never read back"
++            )]
++            let stable = |g| self.table.stable_name(&self.globals, g).to_string();
++            let items = items.into_iter().map(stable).collect();
++            rows.push(crate::sidefang::Row { at, kind, items });
++        }
++        crate::sidefang::note(rows, owners.into_iter().map(|it| tk.span(it)));
++    }
++
+     /// [`Self::tactic_calls`] gains those of `group`.
+     fn list_the_tactics(&mut self, tk: Toks<'_>, group: &Scoped) {
+         let Some(all) = &mut self.tactic_calls else {
+@@ -1053,6 +1072,7 @@ impl Elaborating {
+         if self.units.is_empty() {
+             self.table.holes_of_the_group = group.holes(tk);
+             self.list_the_tactics(tk, group);
++            self.note_the_names(tk, group);
+         }
+         // every definition is compiled inside some group's admission: whatever rows came in
+         // since the last one (a group's, a loaded module's) are indexed before this one starts
+--- a/rattle/compiler/antt-facade/src/check.rs
++++ b/rattle/compiler/antt-facade/src/check.rs
+@@ -3,6 +3,7 @@
+ 
+ //! Runs antt on a project.
+ 
++mod application;
+ mod filed;
+ pub(crate) mod hashed;
+ mod in_place;
+@@ -268,6 +269,7 @@ fn run(
+         }
+         errors.extend(found);
+     }
++    application::finish(checked);
+     if !alone.is_empty() {
+         return Err(alone);
+     }
+@@ -525,6 +527,7 @@ impl Attempt {
+         }
+ 
+         let (libraries, mut resolver) = resolver(project)?;
++        application::begin(&modules);
+         let checked = check_modules(&roots, &mut resolver, options).map_err(|it| it.to_string())?;
+         Ok(Attempt {
+             leaves,

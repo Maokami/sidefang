@@ -17,6 +17,13 @@ export function toolchainIdentity(toolchain: string) {
   if (process.env.ANTT_BIN && path.isAbsolute(process.env.ANTT_BIN)) stamp(process.env.ANTT_BIN);
   for (const script of ['proof-trial.sh', 'run-proof-trial.sh', 'read-fields.sh'])
     stamp(path.join(__dirname, '../tools', script));
+  // Replacing an opt-in checker retires completed answers as a new release does.
+  const build = process.env.SIDEFANG_APPLICATION_BUILD;
+  if (build && path.isAbsolute(build)) {
+    for (const file of ['upstream/rattle/build/stage2/rattle', 'profile/compiler.sha256', 'profile/application.manifest'])
+      stamp(path.join(build, file));
+    stamp(path.join(__dirname, '../tools/run-application.sh'));
+  }
   stamp(args);
   if (fs.existsSync(args)) {
     for (const line of fs.readFileSync(args, 'utf8').split('\n')) {
