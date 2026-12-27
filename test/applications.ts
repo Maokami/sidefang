@@ -2,18 +2,21 @@
 // Usage: applications.js --standalone OBSERVER | --rattle BUILD FIXTURE CRATE OWNER [DEPENDENCIES...]
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { TextDocument } from 'vscode-languageserver-textdocument';
 import { application, observeApplication, readApplication, type ApplicationEvidence } from '../application';
 import { scan } from '../language';
 import { index } from '../navigation';
 import { proofSearch } from '../proofSearch';
 
-const corpus = readFileSync('research/application/Corpus.antt', 'utf8');
+// Rattle refuses a named module written inside another file, so the homonyms have files of their own.
+const files = ['Corpus.antt', 'Corpus/Left.antt', 'Corpus/Right.antt'].map((name) =>
+  ({ name, text: readFileSync(join('research/application', name), 'utf8') }));
+const corpus = files[0].text;
 type Kind = ApplicationEvidence['kind'];
-// Hole, term, verdict, and the kind and last component of the name that heads it.
+// Hole, term, verdict, and the kind and last components of the name that heads it.
 const cases: [string, string, Kind, string?][] = [
   ['target', 'direct', 'fits', 'item direct'],
   ['target', 'converted', 'fits', 'item converted'],
@@ -22,10 +25,12 @@ const cases: [string, string, Kind, string?][] = [
   ['target', 'implicit on', 'fits', 'item implicit'],
   ['target', 'implicit {x = off} on', 'refused', 'item implicit'],
   ['target', 'different', 'refused', 'item different'],
-  ['target', 'Left.shared', 'fits', 'item shared'],
-  ['target', 'Right.shared', 'refused', 'item shared'],
-  ['target', 'shared', 'refused', 'refused'],
-  ['target', 'Left.hidden', 'refused', 'refused'],
+  ['counted', 'Left.shared', 'fits', 'item Left.shared'],
+  ['counted', 'Right.shared', 'refused', 'item Right.shared'],
+  ['flagged', 'Left.shared', 'refused', 'item Left.shared'],
+  ['flagged', 'Right.shared', 'fits', 'item Right.shared'],
+  ['counted', 'shared', 'refused', 'refused'],
+  ['counted', 'Left.hidden', 'refused', 'refused'],
   ['shadowed', 'direct', 'refused', 'local'],
   ['shadowed', 'implicit direct', 'fits', 'item implicit'],
   ['beside', 'direct', 'fits', 'item direct'],
@@ -43,17 +48,25 @@ const cases: [string, string, Kind, string?][] = [
   ['double', 'ap _ p', 'undecided', 'item ap'],
 ];
 
-const graph = index([scan(TextDocument.create('file:///corpus/proofs/Corpus.antt', 'antt', 1, corpus))]);
+const graph = index(files.map(({ name, text }) =>
+  scan(TextDocument.create('file:///corpus/proofs/' + name, 'antt', 1, text))));
 // Search the hole's exact conclusion, then the same head with a repeated and with free arguments.
+// A qualified name must lead to its own file. A bare one stands for its first declaration anywhere.
 function structural(name: string, claim: string) {
   const path = name.split('.');
-  const rows = corpus.split('\n');
-  const block = path.length > 1 ? rows.indexOf('mod ' + path[0] + ' where') : 0;
-  const line = rows.findIndex((row, i) => i >= block && row.trim().replace(/^pub /, '').startsWith(path.at(-1)! + ' :'));
+  const at = files.filter((it) => path.length === 1 || it.name === 'Corpus/' + path[0] + '.antt').map((it) => ({
+    uri: 'file:///corpus/proofs/' + it.name,
+    line: it.text.split('\n').findIndex((row) => row.trim().replace(/^pub /, '').startsWith(path.at(-1)! + ' :')),
+  })).find((it) => it.line >= 0);
   const [head, ...args] = claim.split(' ');
   const queries = head === 'Box' && args.length === 2 ? [claim, 'Box ?x ?x', 'Box _ _'] : [claim];
   return queries.filter((query) => proofSearch(graph, claim, 'conclusion: ' + query)
-    .some((it) => it.label === path.at(-1) && it.range.start.line === line));
+    .some((it) => it.label === path.at(-1) && it.uri === at?.uri && it.range.start.line === at.line));
+}
+
+function write(file: string, text: string) {
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, text);
 }
 
 async function main() {
@@ -69,9 +82,9 @@ async function main() {
       writeFileSync(join(dir, 'antt-project.json'), JSON.stringify({
         name: 'corpus', mounts: { std: lib, native: join(lib, 'native') }, 'native-extensions': ['nat'],
       }));
-      execFileSync('mkdir', [join(dir, 'src')]);
+      for (const { name, text } of files.slice(1)) write(join(dir, 'src', name.replace('Corpus/', '')), text);
       ask = async (asked) => {
-        writeFileSync(join(dir, 'src/Lib.antt'), asked.text);
+        write(join(dir, 'src/Lib.antt'), asked.text);
         const json = execFileSync(resolve(tool),
           [join(dir, 'antt-project.json'), 'corpus', String(asked.from), String(asked.to)],
           { encoding: 'utf8', timeout: 60000, maxBuffer: 2 ** 21 });
@@ -82,6 +95,13 @@ async function main() {
       const { PROOFLINE_TOOLCHAIN } = process.env;
       assert.ok(fixture && crate && owner && PROOFLINE_TOOLCHAIN);
       cpSync(fixture, dir, { recursive: true });
+      for (const { name, text } of files) write(join(dir, 'app/proofs', name), text);
+      // Mount the corpus beside the crate's own proof modules.
+      const lib = join(dir, 'app/proofs/Lib.antt');
+      const root = readFileSync(lib, 'utf8');
+      const mounted = root.replace(/^(?:pub )?mod [A-Z]\w*$/m, 'mod Corpus\n$&');
+      assert.notEqual(mounted, root);
+      writeFileSync(lib, mounted);
       ask = async (asked) => {
         writeFileSync(join(dir, 'app', asked.file), asked.text);
         return observeApplication(resolve(tool), PROOFLINE_TOOLCHAIN, dir, [crate, ...deps], owner, asked,
@@ -102,7 +122,7 @@ async function main() {
       const claim = found.before[0]?.claim;
       const ok = found.kind === expected && (!head || names.some((it) => {
         const [kind, last] = head.split(' ');
-        return it.kind === kind && (!last || it.items.length === 1 && it.items[0].split('.').at(-1) === last);
+        return it.kind === kind && (!last || it.items.length === 1 && it.items[0].endsWith('.' + last));
       }));
       if (!ok) wrong++;
       console.log(JSON.stringify({
