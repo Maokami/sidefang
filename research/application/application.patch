@@ -13,7 +13,7 @@
 @@ -2990,6 +2990,39 @@ impl Scoped {
          roots
      }
- 
+
 +    /// The names within these bytes, in it or below it, as they were read, and the declaration
 +    /// around each term that is all of them ([`crate::sidefang`]).
 +    pub(crate) fn names_within(&self, from: u32, to: u32) -> crate::sidefang::Within {
@@ -55,7 +55,7 @@
 @@ -970,6 +970,25 @@ impl Elaborating {
          );
      }
- 
+
 +    /// What the scope checker read each name of a watched term as ([`crate::sidefang`]).
 +    fn note_the_names(&self, tk: Toks<'_>, group: &Scoped) {
 +        let Some((from, to)) = crate::sidefang::watched(&self.kernel_prefix) else {
@@ -89,9 +89,9 @@
 --- a/rattle/compiler/antt-facade/src/check.rs
 +++ b/rattle/compiler/antt-facade/src/check.rs
 @@ -3,6 +3,7 @@
- 
+
  //! Runs antt on a project.
- 
+
 +mod application;
  mod filed;
  pub(crate) mod hashed;
@@ -106,7 +106,7 @@
      }
 @@ -525,6 +527,7 @@ impl Attempt {
          }
- 
+
          let (libraries, mut resolver) = resolver(project)?;
 +        application::begin(&modules);
          let checked = check_modules(&roots, &mut resolver, options).map_err(|it| it.to_string())?;
