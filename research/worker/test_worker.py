@@ -1,5 +1,6 @@
 """Exercise the worker gate and the comparison harness without a private compiler."""
 from hashlib import sha256
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -50,25 +51,53 @@ class Trials(unittest.TestCase):
             with self.assertRaises(ValueError):
                 read(bad)
 
+    def make_profile(self, build):
+        profile = build / "profile"
+        release = build / "release"
+        binary = build / manifest.COMPILER
+        for path in (binary, release / "bin/rattle", release / "toolchain/steps/theorem.args",
+                     release / "toolchain/root/bazel-out/k8-fastbuild/bin/bazel/logic.hashes",
+                     profile / "toolchain/root/checked", profile / "bin/rattle"):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if path != profile / "bin/rattle":
+                path.write_bytes(b"pinned")
+        (profile / "bin/rattle").symlink_to("/work/" + str(manifest.COMPILER))
+        (release / "UPSTREAM_COMMIT").write_text(manifest.PIN)
+        (profile / "compiler.sha256").write_text(
+            f"{manifest.digest(binary)}  /work/{manifest.COMPILER}\n")
+        cmd = [sys.executable, "-B", manifest.__file__, build, release]
+        subprocess.run([*cmd, "--create"], check=True)
+        subprocess.run(cmd, check=True)
+        return release, cmd
+
+    def test_runner_starts_with_and_without_debug(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            release, _ = self.make_profile(root)
+            proof = root / "app/proofs/Nodes.antt"
+            proof.parent.mkdir(parents=True)
+            proof.write_text("?goal")
+            docker = root / "docker"
+            docker.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+            docker.chmod(0o700)
+            cmd = [check.TOOLS / "run-trial-worker.sh", root, release, root,
+                   "proofs/Nodes.antt", "app", "sum", "remaining"]
+            for debug in [False, True]:
+                env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ["PATH"])
+                env.pop("SIDEFANG_TRIAL_DEBUG", None)
+                if debug:
+                    env["SIDEFANG_TRIAL_DEBUG"] = "1"
+                result = subprocess.run(cmd, env=env, text=True, capture_output=True, check=True)
+                args = result.stdout.splitlines()
+                self.assertIn("SIDEFANG_TRIAL_MODULE=Rattle-app-crate-proofs.Nodes", args)
+                self.assertEqual("SIDEFANG_TRIAL_DEBUG=1" in args, debug)
+                self.assertEqual(result.stderr, "")
+
     def test_mismatched_profile_and_release_are_rejected(self):
         with tempfile.TemporaryDirectory() as folder:
             build = Path(folder)
-            profile = build / "profile"
-            release = build / "release"
-            binary = build / manifest.COMPILER
-            for path in (binary, release / "bin/rattle", release / "toolchain/steps/theorem.args",
-                         release / "toolchain/root/bazel-out/k8-fastbuild/bin/bazel/logic.hashes",
-                         profile / "toolchain/root/checked", profile / "bin/rattle"):
-                path.parent.mkdir(parents=True, exist_ok=True)
-                if path != profile / "bin/rattle":
-                    path.write_bytes(b"pinned")
-            (profile / "bin/rattle").symlink_to("/work/" + str(manifest.COMPILER))
-            (release / "UPSTREAM_COMMIT").write_text(manifest.PIN)
-            (profile / "compiler.sha256").write_text(
-                f"{manifest.digest(binary)}  /work/{manifest.COMPILER}\n")
-            cmd = [sys.executable, "-B", manifest.__file__, build, release]
-            subprocess.run([*cmd, "--create"], check=True)
-            subprocess.run(cmd, check=True)
+            release, cmd = self.make_profile(build)
+            profile, binary = build / "profile", build / manifest.COMPILER
             for path in [release / "toolchain/steps/theorem.args", profile / "toolchain/root/checked",
                          release / "bin/rattle", binary]:
                 path.write_bytes(b"changed")
