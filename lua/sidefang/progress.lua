@@ -5,6 +5,8 @@ local trial = api.nvim_create_namespace('sidefang.trial')
 local operation = api.nvim_create_namespace('sidefang.operation')
 local theorem = api.nvim_create_namespace('sidefang.theorem')
 local locations, verified = {}, {}
+-- The latest crate check asked from each buffer. Trials never write here.
+local checks, asked = {}, 0
 local latest = setmetatable({}, { __mode = 'k' })
 local active = { [trial] = {}, [theorem] = {} }
 
@@ -16,20 +18,40 @@ local function colors()
     api.nvim_set_hl(0, 'Proofline' .. name, { default = true, link = group })
     api.nvim_set_hl(0, 'Sidefang' .. name, { default = true, link = 'Proofline' .. name })
   end
+  -- Themes often draw Statement and Special in red, so headings avoid both.
+  for name, group in pairs({
+    Title = 'Title', Heading = 'Normal', Link = 'Identifier', Muted = 'Comment',
+    Warning = 'DiagnosticWarn', Problem = 'DiagnosticError',
+  }) do
+    api.nvim_set_hl(0, 'Sidefang' .. name, { default = true, link = group })
+  end
+  api.nvim_set_hl(0, 'SidefangClaim', { default = true, bold = true })
 end
 colors()
 local group = api.nvim_create_augroup('SidefangProgress', { clear = true })
 api.nvim_create_autocmd('ColorScheme', { group = group, callback = colors })
 
+local function refresh(client, revision)
+  require('sidefang.info').refresh_evidence(client, revision)
+end
+
 local function clear(ns, buf, finished)
-  if ns == theorem then verified[buf] = nil end
+  if ns == theorem then
+    verified[buf] = nil
+    local check = checks[buf]
+    checks[buf] = nil
+    if check and not finished then
+      if check.state == 'checking' and check.revision then
+        checks[buf] = { state = 'superseded', revision = check.revision, order = check.order, client = check.client }
+      end
+      refresh(check.client)
+    end
+  end
   if ns == trial then
     locations[buf] = nil
     if api.nvim_buf_is_loaded(buf) then api.nvim_buf_clear_namespace(buf, operation, 0, -1) end
   end
-  local old = active[ns][buf]
   active[ns][buf] = nil
-  if not finished and old and old.cancel then old.cancel() end
   if api.nvim_buf_is_loaded(buf) then api.nvim_buf_clear_namespace(buf, ns, 0, -1) end
 end
 
@@ -40,7 +62,7 @@ function M.invalidate(client)
     clear(trial, buf)
     clear(theorem, buf)
   end
-  require('sidefang.info').refresh_evidence(client)
+  refresh(client)
 end
 
 local function mark(ns, buf, first, last, kind)
@@ -54,10 +76,10 @@ local function mark(ns, buf, first, last, kind)
   end
 end
 
-local function begin(ns, buf, cancel)
+local function begin(ns, buf)
   clear(ns, buf)
   local tick = api.nvim_buf_get_changedtick(buf)
-  local token = { cancel = cancel }
+  local token = {}
   active[ns][buf] = token
   return function()
     return active[ns][buf] == token and api.nvim_buf_is_loaded(buf)
@@ -147,12 +169,6 @@ function M.jump(buf, direction)
   vim.notify('Sidefang · no further goal lines in this function')
 end
 
-function M.receipt(client, revision)
-  for _, receipt in pairs(verified) do
-    if receipt.client == client.id and receipt.revision == revision then return receipt end
-  end
-end
-
 -- Only incoming replies can advance the workspace revision. A pinned tab may
 -- render an older result many times after another tab has checked new inputs.
 function M.observe(client, result)
@@ -169,30 +185,92 @@ function M.observe(client, result)
       changed = true
     end
   end
-  if changed then require('sidefang.info').refresh_evidence(client, revision) end
+  if changed then refresh(client, revision) end
   return true
 end
 
-function M.verify(buf, client, report, revision)
-  local previous = verified[buf]
-  local current = begin(theorem, buf, report and function() report('Check superseded · verify again') end)
-  if previous then require('sidefang.info').refresh_evidence(client) end
+-- The theorem check needs a crate root. Other files get an explanation.
+function M.entry(client, buf)
+  local root = client.config and client.config.root_dir
+  local rel = root and vim.fs.relpath(root, api.nvim_buf_get_name(buf))
+  return rel == 'src/main.rt' or rel == 'src/lib.rt'
+end
+
+-- What crate checks say about exactly these inputs. Requests from two buffers
+-- can overlap. A check that could not run says nothing against a theorem that
+-- another one established.
+local weight = { checking = 3, verified = 2, rejected = 2 }
+function M.crate(client, revision)
+  local best
+  for _, check in pairs(checks) do
+    -- A direct request learns its revision from the reply.
+    local matches = check.revision == revision or check.state == 'checking' and not check.revision
+    if check.client.id == client.id and matches then
+      local a, b = weight[check.state] or 1, best and (weight[best.state] or 1) or 0
+      if a > b or a == b and check.order > best.order then best = check end
+    end
+  end
+  return best
+end
+
+local function outcome(result)
+  if result.detached == true then return 'detached' end
+  if result.verified and result.proofState == 'crate' and result.detached == false
+    and type(result.revision) == 'number' then return 'verified' end
+  return result.rejected == true and 'rejected' or 'unavailable'
+end
+
+-- Two entry buffers may reach opposite conclusions about the same inputs. The
+-- later request stands, and the other record is gone for good, with its sign.
+local function settle(client, revision, order, state)
+  local opposite = ({ verified = 'rejected', rejected = 'verified' })[state]
+  for buf, check in pairs(checks) do
+    if opposite and check.state == opposite and check.client.id == client.id and check.revision == revision then
+      if check.order > order then return false end
+      checks[buf], verified[buf] = nil, nil
+      if api.nvim_buf_is_loaded(buf) then api.nvim_buf_clear_namespace(buf, theorem, 0, -1) end
+    end
+  end
+  return true
+end
+
+-- A panel passes its revision and a callback. Without them this is the direct
+-- command, which reports in a popup.
+function M.verify(buf, client, revision, report)
+  local current = begin(theorem, buf)
+  asked = asked + 1
+  local order = asked
+  local function record(state, at, status)
+    checks[buf] = { state = state, revision = at, status = status, order = order, client = client }
+  end
+  if revision or M.entry(client, buf) then record('checking', revision) end
   mark(theorem, buf, 1, api.nvim_buf_line_count(buf), 'Pending')
+  refresh(client)
   local function finish(err, result)
     if not current() then return end
     clear(theorem, buf, true)
-    if not err and result and ((revision and result.revision and result.revision ~= revision)
-        or not M.observe(client, result)) then
-      result = { stale = true, status = 'Sources changed, retry' }
+    if type(result) ~= 'table' then result = {} end
+    local changed = result.stale or revision and result.revision and result.revision ~= revision
+    local stale = changed or not err and not M.observe(client, result)
+    local status = err and err.message or result.status or 'No theorem result'
+    if changed then
+      -- The server no longer has the inputs that any open panel shows.
+      M.invalidate(client)
+      refresh(client, math.huge)
+    elseif not stale then
+      local state = err and 'unavailable' or outcome(result)
+      local at = result.revision or revision
+      -- A request that never became a check leaves other evidence alone.
+      if (revision or result.proofState) and settle(client, at, order, state) then
+        record(state, at, status)
+        if state == 'verified' then
+          verified[buf] = { client = client.id, revision = at }
+          mark(theorem, buf, 1, api.nvim_buf_line_count(buf), 'Theorem')
+        end
+      end
+      refresh(client)
     end
-    if not err and result and result.verified and result.proofState == 'crate'
-      and result.detached == false and not result.stale and type(result.revision) == 'number' then
-      verified[buf] = { client = client.id, revision = result.revision }
-      mark(theorem, buf, 1, api.nvim_buf_line_count(buf), 'Theorem')
-      require('sidefang.info').refresh_evidence(client)
-    end
-    local status = err and err.message or result and result.status or 'No theorem result'
-    if report then report(status, result and result.stale, verified[buf]) end
+    if report then report(stale) end
     if not report and api.nvim_get_current_buf() == buf then
       vim.lsp.util.open_floating_preview(vim.split(status, '\n'), 'rattle', { border = 'rounded' })
     end

@@ -76,9 +76,27 @@ Infoview                                    *sidefang-panel* *proofline-panel*
   gd         Find local AnTT declarations by name
   s / S      Search by goal / by text, type: or conclusion:
 
+The first rows name the function and its source, the kind of trial and the
+state of the crate check. The selected goal and its linked field follow. A
+linked field is the one written field that matches the goal. It can still be
+unfinished, and "Crate · no current check" stays until v or :RattleVerify
+succeeds for these inputs. A rejected check, one that could not run and a
+detached one read differently. A trial by itself never changes that state.
+
 The goal fraction counts compiler reports on that line before moving the
-focused item to the top. Referenced fields and helper candidates come from
-the written answer. Enter opens a unique declaration or source occurrence.
+focused item to the top. Source references and helper candidates come from
+the written answer. Enter on the claim visits its source. Enter elsewhere
+opens a unique declaration or source occurrence.
+
+Press Enter on "Check details" for the trial status, snapshot, driver and
+exact column, and on "Related source" for inferred links. Both stay as you
+left them while you move. Warnings, holes and diagnostics are never folded.
+The last rows list the keys that work on the current selection.
+
+Colors come from Sidefang groups such as SidefangTitle, SidefangHeading,
+SidefangClaim, SidefangLink, SidefangMuted, SidefangWarning, SidefangProblem
+and SidefangTheorem. Define any of them to override the default.
+
 A cached typed result cannot establish whether the driver is still running.
 Place the cursor in a requires clause or an invariant field and use
 :RattleRevisit. The picker lists one shortest written path per local answer.

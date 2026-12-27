@@ -8,7 +8,7 @@ With the [goal toolchain](#compiler-goals) and [matching driver](design.md#compi
 
 | Question | In Neovim |
 | --- | --- |
-| Why is the addition safe? | Read goal **4 / 4**, the referenced fields and the helper candidate. Press `D`, then Space on `with_this_child` to reveal the next level. |
+| Why is the addition safe? | Read goal **4 / 4**, the source references and the helper candidate. Press `D`, then Space on `with_this_child` to reveal the next level. |
 | What changed after the call? | Compare `sum-requires` with `overflow_add-total` using `d` and `]g`. The extra `sum` record supplies the result and postcondition. |
 | What can I use here? | In an answer, load generated goals with `\g` and complete `known.` or `known.sum.ensures.`. Hover a field for its type. |
 | Which lemmas might help? | In the panel, press `S` and enter `conclusion: _ ≡ sum _`. Select a candidate to read it. |
@@ -48,7 +48,7 @@ The prefix follows `<LocalLeader>` (default `\`). Existing mappings take precede
 | `\R` | Pick a proof to revisit from a precondition or loop invariant |
 | `\c` · `\t` · `\m` · `\s` | Compiler check, calls, macro expansion, status |
 
-The panel numbers goals in the compiler's order on one line, even when the focused answer comes first. The preview separates explicit fields from possible helpers. Press Enter to visit a link, Space to expand a branch, and `v` to request a fresh theorem for the open crate entry point. A pinned panel marks edits as stale. Refresh before following old links.
+The panel starts with the function, the kind of trial and the state of the crate check. The selected goal and its linked field come next. A linked field is a unique written match and may still be unfinished. Only a successful check of the current inputs shows **Crate theorem current**. The panel numbers goals in the compiler's order on one line, even when the focused answer comes first. The preview separates explicit fields from possible helpers. Open **Check details** or **Related source** with Enter for the trial's status and inferred links. Warnings, holes and diagnostics stay visible. Press Enter to visit a link, Space to expand a branch, and `v` to request a fresh theorem for the open crate entry point. A pinned panel marks edits as stale. Refresh before following old links.
 
 Inside the panel, use `[g` and `]g` to select goals. Press `d` to compare the expanded goal with the next one, then cycle through other goals or press `d` again to clear. Enter expands a term, opens a group or follows a link. Press `?` for help. The source gutter uses your theme's diagnostic colors. A warning bar marks a pending function or crate. Info marks generated obligations and Error marks remaining ones. An Ok bar records a successful crate theorem for the current attached snapshot, requested with `:RattleVerify` or the panel's `v`. It makes no claim about individual lines. Higher priority signs can obscure the bars.
 
@@ -173,7 +173,7 @@ Run `:RattleGoals` on the addition. The panel shows four obligations on that lin
 
 The paired pane tracks the selected obligation within the same trial. Choose `sum-smaller` on the recursive call and return from its answer to the same goal. Two macro expansions may point to the same invocation. In that case Sidefang keeps the goals on their source line and omits the exact operator jump. See the [19-case comparison](research/operation-links.md).
 
-The snapshot number identifies the inputs for this server session. After an explicit successful verification, the panel can show **Crate theorem current** alongside the generated goals. Editing clears the mark. The [checked Rattle rules](design.md#snapshot-and-verification-state) distinguish that result from an empty trial, preview or detached check.
+The snapshot number under **Check details** identifies the inputs for this server session. After an explicit successful verification, the panel can show **Crate theorem current** alongside the generated goals. Editing clears the mark. The [checked Rattle rules](design.md#snapshot-and-verification-state) distinguish that result from an empty trial, preview or detached check.
 
 To compare the recursive call with the addition, expand `sum-requires` and press `d`. Select `overflow_add-total` with `]g`. The two goals share 12 assumptions. Only the addition has the `sum` record with its result, postcondition and range. Enter expands shared entries and long terms. Comparison matches exact text within each group, including duplicates. It shows what is available, without tracing proof dependencies. A new goal response clears the comparison. Pinning with `p` freezes the whole view.
 
