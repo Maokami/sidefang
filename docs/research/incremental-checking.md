@@ -112,6 +112,20 @@ Both fixtures passed all four controls. For each project, the dependency edit, c
 
 The reinstallation test uses one release. [Installation identity](../../trialSession.ts) stamps the hash manifest and selected paths, relying on the installed release staying intact. Independent changes inside a logic source directory with unchanged manifests are outside this test. Cross-release diagnostic parity and the one-second goal remain open.
 
+## Edits through a held trial
+
+[The held trial](../../heldTrial.ts) starts the opt-in worker after an ordinary trial has reported one hole and nothing else. The worker must first repeat that diagnostic exactly. It then receives edits of the same line only. Its replies carry their own sequence number, so a benchmark can tell reuse from a fast fresh check.
+
+[The benchmark](../../tools/bench-held.ts) takes every expected diagnostic from an ordinary theorem process on the same text. It compares published diagnostics and trial issues in full, requires consecutive sequence numbers from one worker, and reports the first edit apart from the warm ones because it includes the worker's start.
+
+```sh
+export SIDEFANG_WORKER_BUILD=/absolute/private/build
+node dist/tools/bench-held.js 30
+node dist/tools/bench-held.js --changes
+```
+
+One text, `prior`, has the same hole range as `known` and a different message. The `--changes` run also replaces the worker binary, its manifest and the release compiler by identical copies at an unchanged document version, edits an earlier declaration, changes a dependency and supersedes a running request. Each must leave the worker, match its own control and publish nothing stale. It ends by checking that no worker container remains. `--controls` runs only the ordinary half.
+
 ## Inside one fresh theorem process
 
 A [per-thread experiment](worker-phases.md) separates module parsing, cache access and admission from work in the Rattle CLI. Both fixtures produced identical diagnostic bytes across the release and development controls. These single observations guide where to investigate next. Only the end-to-end samples above measure the p95 release target.

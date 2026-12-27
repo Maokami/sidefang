@@ -12,6 +12,7 @@ import { toolchainIdentity, TrialSession } from './trialSession';
 import { printTrace } from './fieldTrace';
 import { observeOrigin } from './compilerOrigin';
 import type { Observation } from './observations';
+import { HeldTrial, type Held } from './heldTrial';
 
 export type Goal = {
   name: string;
@@ -23,7 +24,7 @@ export type Goal = {
   hints: string[];
 };
 type Candidate = { file: string; text: string; range?: Range };
-type Report = { all: Goal[]; issues?: TrialIssue[]; failure?: string };
+type Report = { all: Goal[]; issues?: TrialIssue[]; failure?: string; held?: Held };
 type Result = {
   issues?: TrialIssue[];
   status: string;
@@ -32,6 +33,7 @@ type Result = {
   unlocated?: number;
   reused?: boolean;
   detached?: boolean;
+  held?: Held;
   crate?: string;
   timeline?: ReturnType<typeof timeline>;
 };
@@ -198,7 +200,12 @@ export class ProofGoals {
   // Each live panel follows only its latest function. Explicit callers stay subscribed.
   private waiting = new Map<string, Set<number | undefined>>();
 
-  constructor(private readonly trial = run) {}
+  constructor(private readonly trial = run, private readonly held = new HeldTrial(writeSnapshot)) {}
+
+  stop() {
+    this.invalidate();
+    this.held.stop();
+  }
 
   invalidate(keepGenerated = false) {
     this.snapshot?.controller.abort();
@@ -273,14 +280,15 @@ export class ProofGoals {
         if (!subscribers.size) throw Error('Cursor moved before trial started');
         if (snapshot !== this.snapshot || (mode !== 'verify' && this.cache.get(key) !== trial))
           throw Error('Trial superseded');
-        return this.trial(
-          toolchain,
-          trialData,
-          options,
-          file,
-          prefix,
-          snapshot.controller.signal,
-        );
+        const { signal } = snapshot.controller;
+        const cold = () => {
+          if (signal.aborted) throw Error('Trial superseded');
+          return this.trial(toolchain, trialData, options, file, prefix, signal);
+        };
+        if (mode !== 'remaining' || detached)
+          return this.held.booting ? this.held.yield().then(cold) : cold();
+        const toolchainId = toolchainIdentity(toolchain);
+        return this.held.run({ root, toolchain, toolchainId, data: trialData, args: options, signal }, cold);
       });
       this.queue = trial.then(
         () => {},
@@ -328,6 +336,7 @@ export class ProofGoals {
           sameSnapshot(snapshot.data, data)) return args;
     };
     const task = this.queue.then(async () => {
+      await this.held.yield();
       const args = current();
       if (!args) return;
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sidefang-inspect-'));
@@ -428,6 +437,7 @@ export class ProofGoals {
         detached: response.detached,
         crate: response.crate,
         issues,
+        held: response.held,
         reused,
         unlocated: unlocated.length,
         timeline: timeline(all),
