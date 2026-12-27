@@ -162,7 +162,8 @@ export function plan(
   const owner = declared.path.slice(0, -name.length - 2);
   if (found.items.some((it) => it.kind === 'trait' && it.path === owner) || /-for-/.test(last(owner)))
     return 'A trait member needs matching changes in every implementation';
-  if (declared.kind === 'function' && /^src\/(main|lib)\.rt$/.test(declared.module) && name === 'main')
+  if (declared.kind === 'function' && /^src\/(main|lib)\.rt$/.test(declared.module) &&
+    name === 'main' && !owner.includes('::'))
     return 'main is the entry point';
 
   const result: Plan = { target: declared, name, text, edits: [], kept: 0, blocks: [] };

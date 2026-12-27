@@ -241,7 +241,33 @@ async function bare() {
   assert.equal(visible(found, root, 0, ''), undefined);
 }
 
-const all = { associated, values, expansions, indirect, generated, rename, capture, external, bare };
+async function entryPoint() {
+  const text = [
+    'pub fn main() {}',
+    'pub mod util { pub fn main() {} }',
+    'pub struct Runner {}',
+    'impl Runner { pub fn main() {} }',
+  ].join('\n') + '\n';
+  const { found } = await names(text);
+  const source = [{ name: root, file: scan(TextDocument.create('file:///app/' + root, 'rattle', 1, text)) }];
+  for (let n = 0; n < 3; n++) {
+    const hit = lookup(found, root, byte(text, 'fn main', 'main', n));
+    assert.ok(hit.state === 'exact', JSON.stringify(hit));
+    const edit = plan(found, source, hit.target, 'run');
+    if (!n) {
+      assert.equal(edit, 'main is the entry point');
+      continue;
+    }
+    assert.ok(typeof edit !== 'string', String(edit));
+    assert.deepEqual(edit.blocks, []);
+    assert.equal(edit.edits.length, 1);
+    const copy = apply(input(text), edit.edits);
+    const after = await names(Object.fromEntries(copy));
+    assert.equal(changedMeaning(found, after.found, edit), undefined);
+  }
+}
+
+const all = { associated, values, expansions, indirect, generated, rename, capture, external, bare, entryPoint };
 const only = process.env.CASES?.split(',');
 const cases = Object.fromEntries(Object.entries(all).filter(([name]) => !only || only.includes(name)));
 (async () => {
