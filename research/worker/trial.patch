@@ -1,0 +1,155 @@
+--- a/antt/crates/antt-elab/src/session.rs
++++ b/antt/crates/antt-elab/src/session.rs
+@@ -91,7 +91,7 @@
+ pub(crate) use functions::*;
+ pub(crate) use graph::*;
+ use groups::*;
+-pub use held::Held;
++pub use held::{Held, sidefang_trials};
+ pub use options::*;
+ pub use prelude::*;
+ use recorded::*;
+--- a/antt/crates/antt-elab/src/session/held.rs
++++ b/antt/crates/antt-elab/src/session/held.rs
+@@ -50,6 +50,7 @@
+
+ /// The session thread's end of the two channels.
+ pub(super) struct More {
++    trial: Option<std::sync::mpsc::SyncSender<Vec<ModuleReport>>>,
+     asks: Receiver<Ask>,
+     made: Sender<Made>,
+     opts: crate::appended::Appended<CheckOptions>,
+@@ -85,6 +86,19 @@
+         let nodes = made.globals.terms().final_lengths()[0];
+         let first = self.nodes.get().unwrap_or(nodes);
+         self.nodes.set(Some(first));
++        if let Some(to_trial) = &self.trial {
++            if nodes > first.saturating_mul(2) || !made.all_caught().is_empty()
++                || !made.unusable.is_empty() || made.packs_unwritten.is_some() {
++                return None;
++            }
++            let mut made = made;
++            let reports = std::mem::take(&mut made.modules);
++            drop(made);
++            to_trial.send(reports).ok()?;
++            let (src, (opts, _, _)) = self.asks.recv().ok()?;
++            told.text.replace(Arc::clone(&src));
++            return Some((src, self.opts.push(of_the_text(all, opts))));
++        }
+         let seen = told.for_the_editor.take()?;
+         let made = of_the_root(made, module).for_the_editor(&told.text.borrow(), seen);
+         let serves = nodes <= 2 * first && made.all_caught().is_empty();
+@@ -165,6 +179,48 @@
+     format!("{module} {interfaces:?} {:?}", plugins.absent())
+ }
+
++/// One named, authored module in an immutable Rattle trial. Only reports leave
++/// this session. Keep the kernel on the caller's stack and drop each hand
++/// before waiting for another edit.
++pub fn sidefang_trials(
++    resolve: &mut Resolve<'_>,
++    module: &str,
++    src: &str,
++    mut opts: CheckOptions,
++    mut visit: impl FnMut(Vec<ModuleReport>) -> Option<Arc<str>> + Send,
++) -> Result<(), SessionRefused> {
++    if opts.carry.is_some() || opts.session_wanted || opts.record_info {
++        return Ok(());
++    }
++    opts.places = None;
++    std::thread::scope(|scope| {
++        let (requests, asks) = channel();
++        let (trial, replies) = std::sync::mpsc::sync_channel(0);
++        let next = opts.clone();
++        scope.spawn(move || {
++            while let Ok(rows) = replies.recv() {
++                let Some(src) = visit(rows) else { break };
++                if requests.send((src, (next.clone(), false, Gather::Nothing))).is_err() {
++                    break;
++                }
++            }
++        });
++        let more = More {
++            trial: Some(trial),
++            asks,
++            made: channel().0,
++            opts: Default::default(),
++            may: false.into(),
++            watches: false,
++            built_in: Default::default(),
++            nodes: None.into(),
++        };
++        let asked = (opts, (None, false), Gather::Nothing);
++        check_and_hold((Path::new(module), src), module, resolve, asked, Some(more))?;
++        Ok(())
++    })
++}
++
+ impl Held {
+     /// `watches`: files may change between two checks, so all that the session has read is read again before each.
+     pub fn new(watches: bool) -> Held {
+@@ -226,6 +282,7 @@
+             let stack = bytes.map_or(like, antt_terms::StackBudget::at_thread_entry);
+             let limits = opts.limits.with_stack(stack);
+             let more = More {
++                trial: None,
+                 asks: asked,
+                 made: answers.clone(),
+                 opts: Default::default(),
+--- a/rattle/compiler/antt-facade/src/check.rs
++++ b/rattle/compiler/antt-facade/src/check.rs
+@@ -7,6 +7,7 @@
+ pub(crate) mod hashed;
+ mod in_place;
+ mod renames;
++mod sidefang;
+
+ use std::collections::BTreeMap;
+ use std::collections::BTreeSet;
+@@ -268,6 +269,14 @@
+         }
+         errors.extend(found);
+     }
++    if let Some(mut trial) = attempt.trial.take()
++        && attempts.get() == 1
++        && checked.all_caught().is_empty()
++        && checked.unusable.is_empty()
++    {
++        let observed = if alone.is_empty() { &errors } else { &alone };
++        let _ = trial.serve(checked, observed, &modules, &names, &handles, intact);
++    }
+     if !alone.is_empty() {
+         return Err(alone);
+     }
+@@ -506,6 +515,7 @@
+     modules: BTreeMap<String, u32>,
+     names: Paths,
+     checked: FreedAside<LibraryChecked>,
++    trial: Option<sidefang::Trial>,
+     libraries: Libraries,
+ }
+
+@@ -525,12 +535,15 @@
+         }
+
+         let (libraries, mut resolver) = resolver(project)?;
++        let request = sidefang::Trial::requested(&modules).map(|name| (name, options.clone()));
+         let checked = check_modules(&roots, &mut resolver, options).map_err(|it| it.to_string())?;
++        let trial = request.map(|(name, options)| sidefang::Trial { name, options, resolver });
+         Ok(Attempt {
+             leaves,
+             modules,
+             names,
+             checked: FreedAside(Some(checked)),
++            trial,
+             libraries,
+         })
+     }
+@@ -568,6 +581,7 @@
+     }
+
+     fn into_libraries(mut self) -> Result<Vec<Library>, String> {
++        drop(self.trial.take());
+         drop(self.checked.0.take());
+         let shared = self.libraries.0.take().into_iter().flatten();
+         let shared = shared.filter(|it| it.name != ABOVE_ALL);
