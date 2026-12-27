@@ -30,7 +30,7 @@ A tactic step is the whole submitted term: the goal at the hole, the checker's r
 
 Names come from the scope checker's own reading. One item is an identity. Several constructors sharing a spelling stay a set, because the elaborator chooses later and the observer does not see that choice.
 
-An observation never offers an edit, changes a verification sign or enters a cache. Only the theorem command does what it did before. Without the build, search and preview behave as they did.
+An observation never offers an edit, changes a verification sign or enters a cache. The theorem command does what it did before. Without the build, search and preview behave as they did.
 
 We rejected inferring fit from a missing diagnostic, a second unifier in Sidefang, and AnTT's editor session. The last would check the proof outside the environment that Rattle generates.
 
