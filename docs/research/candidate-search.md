@@ -47,3 +47,25 @@ The index also finds the `selected` field itself. Name lookup for `Right.shared`
 **19 fresh reports** cover four holes, thirteen replacements and two controls. Five replacements passed with the target admitted and kernel-checked. Five produced a type mismatch at the candidate and two a scope error there. The remaining replacement produced only the neighbor error. The runner checks each error's exact field span. It then puts `{! direct !}` and `{! different !}` beside the broken neighbor. Both report `probe-not-judged` with a null probe. Silence at the candidate cannot establish local fit.
 
 This comparison observes whole-module results for a standalone AnTT fixture. It does not measure normalization steps, solver assignments, tactic effects or application in generated Rattle modules. It grants no editor action. [ADR 0004](../adr/0004-candidate-evidence.md) still governs candidate previews.
+
+## The checker's answer for one term
+
+The whole-module comparison above cannot separate a term from its neighbors. An [opt-in observer](../../research/application/README.md) asks AnTT about the term alone, by putting it between `{!` and `!}` at the hole and keeping the report that Rattle's facade drops. [A second corpus](../../research/application/Corpus.antt) has 26 terms in ten declarations. The table gives the ones where search and checker differ, or where one of them has nothing to say.
+
+| Term and hole | Declarations found by `Box on on` | Checker |
+| --- | --- | --- |
+| `converted`, through `abbrev alias` | not found | Fits |
+| `implicit on` | not found | Fits |
+| `opaque`, then with `unfolding sealed` | not found | Refused, then fits |
+| `Left.hidden` and bare `shared` | found | Refused in scope |
+| `direct` under a binder of that name | found | Refused, and the name is a local |
+| `direct` beside `?neighbor` | found | Fits |
+| `direct` beside a field with a type error | found | Undecided, the checker judges nothing there |
+| `on` for a hole of type `Bit` | not applicable | Fits, though the scope checker still lists `Bit.on` and `Switch.on` |
+| `held`, a constructor of `Switch` | not applicable | Refused |
+| `implicit ?rest` | not applicable | One goal observed inside, `Bit` |
+| `rw p ?rest` at `a + a ≡ b + b` | not applicable | One goal observed inside, `b + b ≡ b + b` |
+| `ap _ p` | not applicable | Undecided, `_` stays open although nothing is refused |
+| `omega` with and without `p : a ≡ b` | not applicable | Fits, then refused |
+
+These verdicts come from the patched AnTT library running over a plain AnTT project on macOS with the pin's sources. They do not test the linked Linux compiler. `applications.js --rattle` runs the same terms as an extra proof module of a real crate and fails on any difference. The observer reports neither solver assignments nor the constructor finally chosen.
