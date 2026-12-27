@@ -125,6 +125,10 @@ local function check()
   press('<CR>', '▾ Related source')
   press('<CR>', '▾ Check details')
   assert(not has('snapshot 7') and not has('HELPER'))
+  press('<CR>', '▸ at-requires')
+  assert(api.nvim_win_get_cursor(p.win)[1] == row('▾ at-requires'), text())
+  press('<CR>', '▸ overflow_add-total')
+  assert(api.nvim_win_get_cursor(p.win)[1] == row('▾ overflow_add-total'), text())
 
   -- Ordinary headings do not borrow the groups that light themes draw in red.
   local ns = api.nvim_get_namespaces().SidefangInfo
@@ -337,6 +341,15 @@ local function check()
   verify(nil, { stale = true, revision = 9, verified = false })
   assert(not p.stale and not has('Checking crate theorem') and has('⊢ ' .. total), text())
 
+  -- Even a successful old reply without a stale flag must not present a verdict.
+  progress.verify(buf, client)
+  local newest = trial()
+  newest.revision = 10
+  refresh(newest)
+  verify(nil, vim.tbl_extend('force', good, { revision = 9 }))
+  assert(not has('Checking crate theorem') and has('Crate · no current check'), text())
+  assert(popup:find('Sources changed') and not popup:find('Crate theorem checked'), popup)
+
   -- A buffer reload may advance changedtick without firing TextChanged.
   progress.verify(buf, client)
   local prior = verify
@@ -345,7 +358,7 @@ local function check()
   assert(has('Checking crate theorem'), text())
   api.nvim_buf_set_lines(buf, 0, 1, false, { '' })
   verify(nil, eight)
-  assert(not progress.crate(client, 9) and not has('Checking crate theorem'), text())
+  assert(not progress.crate(client, 10) and not has('Checking crate theorem'), text())
   assert(#api.nvim_buf_get_extmarks(buf, api.nvim_create_namespace('sidefang.theorem'), 0, -1, {}) == 0)
 
   -- The entry point is closed: the key is not offered and pressing it explains.

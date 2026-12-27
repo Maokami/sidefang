@@ -259,15 +259,17 @@ function M.verify(buf, client, revision, report)
     local changed = result.stale or revision and result.revision and result.revision ~= revision
     local stale = changed or not err and not M.observe(client, result)
     local status = err and err.message or result.status or 'No theorem result'
-    if changed and latest[client] and issued and latest[client] > issued
-        and (not result.revision or result.revision <= latest[client]) then
-      -- A later trial has already replaced the inputs of this check.
-      refresh(client, latest[client])
-    elseif changed then
-      -- The server no longer has the inputs that any open panel shows.
-      M.invalidate(client)
-      refresh(client, math.huge)
-    elseif not stale then
+    if stale then
+      status = 'Sources changed, retry'
+      local seen = latest[client]
+      if not changed or seen and issued and seen > issued and (not result.revision or result.revision <= seen) then
+        -- A newer trial is already visible. Only retire the pending check.
+        refresh(client, seen)
+      else
+        M.invalidate(client)
+        refresh(client, math.huge)
+      end
+    else
       local state = err and 'unavailable' or outcome(result)
       local at = result.revision or revision
       -- A request that never became a check leaves other evidence alone.
