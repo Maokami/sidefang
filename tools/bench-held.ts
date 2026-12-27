@@ -1,0 +1,295 @@
+// Explicit benchmark of the opt-in held trial, through the production LSP over stdio.
+// bench-held.js [EDITS] times warm edits. bench-held.js --changes runs the invalidation controls.
+// bench-held.js --controls runs only the ordinary half and needs no worker build.
+import assert from 'node:assert/strict';
+import childProcess from 'node:child_process';
+import { once } from 'node:events';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {
+  createMessageConnection, StreamMessageReader, StreamMessageWriter, type PublishDiagnosticsParams,
+} from 'vscode-languageserver/node';
+import { URI } from 'vscode-uri';
+import { digest, type Held } from '../heldTrial';
+import { examples, fixtures, pin, reinstall } from './bench-incremental';
+
+type Reply = { status: string; revision: number; reused?: boolean; held?: Held; issues?: unknown[] };
+type Fixture = { project: string; root: string; uri: string; original: string; dependency: string; texts: Map<string, string> };
+
+function load(workspace: string, [project, file, field, helper, dep]: string[]): Fixture {
+  const root = path.join(workspace, 'tests/programs', project);
+  const proof = path.join(root, 'proofs', file);
+  const original = fs.readFileSync(proof, 'utf8');
+  const answer = new RegExp('(' + field + ' = λ )known\\.[^;]+;');
+  assert.match(original, answer);
+  const put = (body: string, source = original) => source.replace(answer, '$1' + body + ';');
+  const moved = original.replaceAll(helper, helper + '_edited').replace(helper + '_edited', '\n' + helper + '_edited');
+  return {
+    project, root, uri: URI.file(proof).toString(), original,
+    dependency: path.resolve(root, '..', dep, 'src/lib.rt'),
+    // The second text keeps the hole's byte range and changes only the binder in the message.
+    texts: new Map([
+      ['known', put('known. ?short')], ['prior', put('prior. ?short')],
+      ['utf8', put('π. ?wide')], ['longer', put('known. ?a_longer_hole')],
+      ['earlier', put('known. ?short', moved)],
+    ]),
+  };
+}
+
+async function connect(fixture: Fixture, workspace: string, toolchain: string, build: string, minutes: number) {
+  const { uri } = fixture;
+  const server = childProcess.fork(__filename, ['--server'], {
+    silent: true, env: { ...process.env, SIDEFANG_WORKSPACE: workspace, SIDEFANG_DRIVER: '',
+      SIDEFANG_TOOLCHAIN: toolchain, SIDEFANG_WORKER_BUILD: build },
+  });
+  const watchdog = setTimeout(() => server.kill(), minutes * 60000);
+  server.stderr!.pipe(process.stderr);
+  const rpc = createMessageConnection(new StreamMessageReader(server.stdout!), new StreamMessageWriter(server.stdin!));
+  let version = 1, elapsed = 0, start = 0;
+  let published: PublishDiagnosticsParams | undefined;
+  const seen: PublishDiagnosticsParams[] = [];
+  rpc.onNotification('textDocument/publishDiagnostics', (params: PublishDiagnosticsParams) => {
+    if (params.uri !== uri || !params.diagnostics.some((d) => d.code === 'hole')) return;
+    elapsed = performance.now() - start;
+    published = params;
+    seen.push(params);
+  });
+  rpc.listen();
+  await rpc.sendRequest('initialize', { processId: process.pid, rootUri: URI.file(fixture.root).toString(), capabilities: {} });
+  await rpc.sendNotification('initialized', {});
+  await rpc.sendNotification('textDocument/didOpen', { textDocument: { uri, languageId: 'antt', version, text: fixture.original } });
+  const change = (text: string) => rpc.sendNotification('textDocument/didChange', {
+    textDocument: { uri, version: ++version }, contentChanges: [{ text }],
+  });
+  const request = (text: string) => {
+    const before = text.slice(0, text.indexOf('?')).split('\n');
+    const position = { line: before.length - 1, character: before.at(-1)!.length };
+    return rpc.sendRequest<Reply>('proofline/goals', { textDocument: { uri }, position, remaining: true });
+  };
+  return {
+    seen, change, request, version: () => version,
+    // Time from sending the edit to receiving its versioned diagnostic.
+    async ask(text: string, edit = true) {
+      published = undefined;
+      const count = seen.length;
+      start = performance.now();
+      if (edit) await change(text);
+      const reply = await request(text);
+      const current = published as PublishDiagnosticsParams | undefined;
+      assert(current && current.version === version, reply.status);
+      assert.equal(seen.length - count, 1, 'expected just one publication for this edit');
+      assert.equal(current.diagnostics.length, 1);
+      return { reply, ms: elapsed, evidence: JSON.stringify([current.diagnostics, reply.issues]) };
+    },
+    async serverPeak() {
+      const result = once(server, 'message');
+      server.send('peak');
+      const [peak] = await result;
+      assert(Number.isSafeInteger(peak) && peak > 0);
+      return peak as number;
+    },
+    async close() {
+      clearTimeout(watchdog);
+      const exit = once(server, 'exit');
+      await rpc.sendRequest('shutdown');
+      await rpc.sendNotification('exit');
+      assert.equal((await exit)[0], 0);
+      rpc.dispose();
+    },
+    kill() {
+      clearTimeout(watchdog);
+      if (server.exitCode === null) server.kill();
+    },
+  };
+}
+
+type Client = Awaited<ReturnType<typeof connect>>;
+async function using<T>(client: Client, body: (client: Client) => Promise<T>) {
+  try {
+    const result = await body(client);
+    await client.close();
+    return result;
+  } finally {
+    client.kill();
+  }
+}
+
+const extra = '\npub fn extra() {}\n';
+
+// Every expected diagnostic comes from its own theorem process on the ordinary path.
+async function controls(fixture: Fixture, workspace: string, toolchain: string, names: string[]) {
+  const library = fs.readFileSync(fixture.dependency, 'utf8');
+  const rows = new Map<string, string>();
+  await using(await connect(fixture, workspace, toolchain, '', Math.max(15, 2 * names.length)), async (client) => {
+    for (const name of names) {
+      if (name === 'dependency') fs.writeFileSync(fixture.dependency, library + extra);
+      const source = fixture.texts.get(name === 'dependency' ? 'known' : name)!;
+      const { reply, evidence, ms } = await client.ask(source);
+      assert.equal(reply.held, undefined);
+      assert.equal(reply.reused, false);
+      rows.set(name, evidence);
+      console.log(JSON.stringify({ project: fixture.project, control: name, source: digest(Buffer.from(source)), ms: +ms.toFixed(1) }));
+    }
+  }).finally(() => fs.writeFileSync(fixture.dependency, library));
+  assert.notEqual(rows.get('known'), rows.get('prior'), 'the binder must change the message');
+  return rows;
+}
+
+async function gone(build: string) {
+  for (let i = 0; i < 40; i++) {
+    const ids = childProcess.execFileSync('docker', ['ps', '-q', '--filter', 'volume=' + path.join(build, 'profile')]);
+    if (!ids.length) return;
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  assert.fail('a worker container outlived its session');
+}
+
+async function timing(fixture: Fixture, workspace: string, toolchain: string, build: string, n: number) {
+  const names = ['known', 'prior'];
+  const choices = ['utf8', 'longer', 'known', 'prior'];
+  for (let i = 0; i < n; i++) {
+    const base = choices[i % choices.length];
+    const name = base + i;
+    fixture.texts.set(name, fixture.texts.get(base)!.replace(/\?\w+/, (hole) => hole + Math.floor(i / 4)));
+    names.push(name);
+  }
+  assert.equal(new Set(names.map((name) => fixture.texts.get(name))).size, n + 2);
+  const expected = await controls(fixture, workspace, toolchain, names);
+  const ms: number[] = [];
+  let first = 0, peak = 0, retained = 0, serverPeakKiB = 0;
+  await using(await connect(fixture, workspace, toolchain, build, 10 + n / 4), async (client) => {
+    const cold = await client.ask(fixture.texts.get('known')!);
+    assert.equal(cold.reply.held, undefined);
+    assert.equal(cold.evidence, expected.get('known'));
+    let revision = cold.reply.revision;
+    // The first edit also waits for the worker to start. Report it, and keep it out of the warm samples.
+    for (let i = 0; i <= n; i++) {
+      const name = names[i + 1];
+      const source = fixture.texts.get(name)!;
+      const { reply, evidence, ms: elapsed } = await client.ask(source);
+      assert.equal(evidence, expected.get(name), name);
+      assert.equal(reply.held?.check, i + 2, 'the same worker must answer edit ' + i);
+      assert.equal(reply.reused, false);
+      assert(reply.revision > revision);
+      revision = reply.revision;
+      peak = Math.max(peak, reply.held.peak);
+      retained = reply.held.rss;
+      if (i) ms.push(elapsed);
+      else first = elapsed;
+      console.log(JSON.stringify({ project: fixture.project, edit: i, name, version: client.version(), revision,
+        source: digest(Buffer.from(source)), ms: +elapsed.toFixed(2), ...reply.held }));
+    }
+    serverPeakKiB = await client.serverPeak();
+  });
+  await gone(build);
+  ms.sort((a, b) => a - b);
+  const median = (ms[Math.floor((n - 1) / 2)] + ms[Math.floor(n / 2)]) / 2;
+  console.log(JSON.stringify({
+    project: fixture.project, n, first, median, p95: ms[Math.ceil(0.95 * n) - 1], max: ms[n - 1],
+    serverPeakKiB, workerPeakKiB: peak, workerLastKiB: retained,
+  }));
+}
+
+function replace(file: string) {
+  fs.copyFileSync(file, file + '.next', fs.constants.COPYFILE_FICLONE | fs.constants.COPYFILE_EXCL);
+  fs.renameSync(file + '.next', file);
+}
+
+async function changes(fixture: Fixture, workspace: string, toolchain: string, build: string) {
+  const expected = await controls(fixture, workspace, toolchain, ['known', 'prior', 'earlier', 'dependency']);
+  const library = fs.readFileSync(fixture.dependency, 'utf8');
+  const text = (name: string) => fixture.texts.get(name)!;
+  await using(await connect(fixture, workspace, toolchain, build, 30), async (client) => {
+    const step = async (label: string, name: string, held: boolean, edit = true, control = name) => {
+      const version = client.version();
+      const { reply, evidence, ms } = await client.ask(text(name), edit);
+      assert.equal(evidence, expected.get(control), label);
+      assert.equal(!!reply.held, held, label);
+      assert.equal(reply.reused, false, label);
+      if (!edit) assert.equal(client.version(), version);
+      console.log(JSON.stringify({ project: fixture.project, step: label, held: reply.held ?? null, revision: reply.revision, ms: +ms.toFixed(1) }));
+      return reply.revision;
+    };
+    await step('cold', 'known', false);
+    let revision = await step('same range, new binder', 'prior', true);
+    // Identical bytes in place of the installed ones. The document keeps its version.
+    for (const [label, install] of [
+      ['worker binary', () => replace(path.join(build, 'upstream/rattle/build/stage2/rattle'))],
+      ['worker manifest', () => replace(path.join(build, 'profile/worker.manifest'))],
+      ['release compiler', () => reinstall(toolchain, 'bin/rattle')],
+      ['release logic', () => reinstall(toolchain, 'toolchain/root/bazel-out/k8-fastbuild/bin/bazel/logic.hashes')],
+    ] as const) {
+      install();
+      const next = await step(label + ' replaced', 'prior', false, false);
+      assert(next > revision, 'stale revision after ' + label);
+      await step('after ' + label, 'known', true);
+      revision = await step('back after ' + label, 'prior', true);
+    }
+    await step('earlier declaration', 'earlier', false);
+    await step('restored declaration', 'known', false);
+    await step('held again', 'prior', true);
+    fs.writeFileSync(fixture.dependency, library + extra);
+    await step('dependency', 'known', false, true, 'dependency');
+    fs.writeFileSync(fixture.dependency, library);
+    await step('restored dependency', 'known', false, false);
+    await step('held after dependency', 'prior', true);
+    // Supersede a request on the held session before its answer can be used.
+    client.seen.length = 0;
+    await client.change(text('longer'));
+    const stale = client.request(text('longer'));
+    await client.change(text('known'));
+    assert.match((await stale).status, /Sources changed|superseded/);
+    assert.deepEqual(client.seen, []);
+    const { evidence } = await client.ask(text('prior'));
+    assert.equal(evidence, expected.get('prior'));
+    console.log(JSON.stringify({ project: fixture.project, step: 'superseded request withheld' }));
+  }).finally(() => fs.writeFileSync(fixture.dependency, library));
+  await gone(build);
+}
+
+async function main() {
+  const { RATTLE_ROOT, PROOFLINE_TOOLCHAIN, SIDEFANG_WORKER_BUILD } = process.env;
+  const [mode = '30', only] = process.argv.slice(2);
+  assert(RATTLE_ROOT && PROOFLINE_TOOLCHAIN);
+  assert(mode === '--controls' || SIDEFANG_WORKER_BUILD && path.isAbsolute(SIDEFANG_WORKER_BUILD));
+  assert.equal(fs.readFileSync(path.join(PROOFLINE_TOOLCHAIN, 'UPSTREAM_COMMIT'), 'utf8').trim(), pin);
+  const n = mode.startsWith('--') ? 0 : Number(mode);
+  // One worker answers at most 64 texts, including the control and the first edit.
+  assert(mode === '--controls' || mode === '--changes' || (Number.isSafeInteger(n) && n > 0 && n <= 60));
+  const chosen = examples.filter(([project]) => !only || project === only);
+  assert(chosen.length);
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sidefang-held-bench-')));
+  try {
+    const workspace = fixtures(dir, RATTLE_ROOT);
+    const copy = (from: string, to: string) => {
+      fs.cpSync(fs.realpathSync(from), path.join(dir, to), {
+        recursive: true, verbatimSymlinks: true, mode: fs.constants.COPYFILE_FICLONE,
+      });
+      return path.join(dir, to);
+    };
+    for (const row of chosen) {
+      const fixture = load(workspace, row);
+      if (mode === '--controls')
+        await controls(fixture, workspace, PROOFLINE_TOOLCHAIN, ['known', 'prior', 'utf8', 'longer', 'earlier', 'dependency']);
+      else if (n) await timing(fixture, workspace, PROOFLINE_TOOLCHAIN, SIDEFANG_WORKER_BUILD!, n);
+      else {
+        const suffix = row[0].replace('/', '-');
+        const compiler = 'upstream/rattle/build/stage2/rattle';
+        const build = path.join(dir, 'build-' + suffix);
+        fs.mkdirSync(path.dirname(path.join(build, compiler)), { recursive: true });
+        fs.copyFileSync(path.join(SIDEFANG_WORKER_BUILD!, compiler), path.join(build, compiler), fs.constants.COPYFILE_FICLONE);
+        copy(path.join(SIDEFANG_WORKER_BUILD!, 'profile'), 'build-' + suffix + '/profile');
+        await changes(fixture, workspace, copy(PROOFLINE_TOOLCHAIN, 'toolchain-' + suffix), build);
+      }
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+if (process.argv[2] === '--server') {
+  process.once('message', () => process.send!(process.resourceUsage().maxRSS));
+  require('../server');
+} else {
+  void main().catch((error) => { console.error(error); process.exitCode = 1; });
+}

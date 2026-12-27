@@ -146,6 +146,14 @@ Use :RattleTry [term] at a reported hole to check a single-line term in a
 temporary copy. Omit the term for a prompt. This checks the crate theorem,
 so other errors can block it. :RattleTry! [term] checks again and replaces
 the hole in this buffer only on success. It leaves the edit unsaved.
+                                                              *sidefang-held*
+With SIDEFANG_WORKER_BUILD set to a build from research/worker, a
+:RattleGoals! result with one hole in a simple assignment can start a
+private trial worker. For example, change "field = λ known. ?answer;" to
+"field = λ prior. ?answer;". The panel says "rechecked in session" when
+the worker checks the new text. A change outside the expression, a comment
+or a filled hole runs an ordinary trial. The worker ends after three idle
+minutes or 64 checks and can use 3 GiB. A trial gives no theorem verdict.
 
                                                        *sidefang-application*
 With SIDEFANG_APPLICATION_BUILD set to a build from research/application, a

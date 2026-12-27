@@ -188,6 +188,14 @@ overflow_add-total = λ known. ?goal;
 
 `:RattleTry rw known.sum.ensures.value ?inner`를 실행하면 **Before**에 원래 목표가, **After ?inner**에 `known.sum.result`를 `sum known.at.result.now`로 바꾼 뒤 남은 목표가 나온다. AnTT 보고서의 `2 ^ 8`과 일반 진단의 `256`은 같은 상한이다. 이 예제에서 `?inner`만 넣으면 검사기가 안쪽 목표를 따로 보내지 않아 **undecided**로 표시한다. 이 추가 정보만으로 버퍼를 고치거나 검증 완료 표시를 켜지 않는다. [ADR 0010](adr/0010-application-evidence.md)에 판정 조건을 정리했다.
 
+### 같은 답안을 여러 번 고칠 때
+
+[실험용 검사 세션](../research/worker/README.md)을 빌드하고 `SIDEFANG_WORKER_BUILD`에 경로를 지정한 경우 다음 순서로 시험할 수 있다.
+
+1. 원본 `proofs/Nodes.antt`에서 70행 한 곳만 `overflow_add-total = λ known. ?answer;`로 바꾸고 `?answer`에서 `\G`를 누른다. 첫 진단을 보낸 뒤 별도 프로세스가 같은 목표와 가정을 재현한다. 이 준비에는 수십 초가 걸릴 수 있다.
+2. 같은 줄의 `known`을 `prior`로 바꾼다. **rechecked in session**과 `prior.loop-index.total + prior.sum.result < 256`이 나타나면 검사기가 수정한 코드를 다시 읽은 것이다. **reused**는 같은 입력에서 이미 요청한 결과를 다시 보여준다는 의미다.
+3. 다른 줄이나 의존 파일이 바뀌면 새로 검사한다. 이 실험은 단순한 식 끝에 구멍이 하나 남은 경우에만 작동한다. 구멍을 채웠다면 `:RattleVerify`로 현재 크레이트 전체를 확인한다.
+
 ### 패널에서 증명 근거 찾기
 
 47행에서 `:RattleGoals`를 다시 실행하고 `Ctrl-w l`로 패널에 들어간다. 아래 키는 패널 안에서만 동작한다.
@@ -270,6 +278,8 @@ Rattle의 너비 우선 탐색이 같은 함수 안에서 찾은 최단 경로�
 4. 현재 crate의 편집 내용은 저장 전에도 전송된다. 편집하면 기존 컴파일러 결과가 무효화된다. 다시 `:RattleCheck`를 실행한다. 다른 crate의 변경은 저장한 뒤 검사한다.
 
 검사에 실패하면 오류 위치에서 `:lua vim.diagnostic.open_float()`로 진단을 읽는다. `configured`는 실행 경로 설정을 뜻한다. Docker 데몬과 바이너리의 실제 동작은 `:RattleCheck`로 확인한다.
+
+결과에 `17 names`처럼 이름 수가 나오면 드라이버가 직접 확인한 선언과 참조를 이용할 수 있다. 현재 크레이트에서 선언한 함수의 이름 위에서 `:RattleRenamePreview assist`를 실행하면 바뀔 위치를 임시 복사본에서 다시 검사한다. 증명이나 매크로 때문에 안전하게 추적할 수 없다면 이유가 나온다. 미리보기는 버퍼와 디스크를 그대로 둔다.
 
 ## Sidefang 자체의 계약 검사하기
 

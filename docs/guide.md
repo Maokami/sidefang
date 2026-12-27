@@ -97,7 +97,7 @@ The Node server supports incremental LSP sync, completion, document/workspace sy
 
 Use **Node.js 20+** and **Neovim 0.11+**. The source index works without a compiler. Choose one installation method.
 
-The [v0.8.0 beta](https://github.com/Maokami/sidefang/releases/tag/v0.8.0-beta.2) includes snapshot-scoped goal links and checked context comparison. Fresh proof diagnostics after an edit can still take several seconds. See [measurements and limits](research/incremental-checking.md).
+The [v0.8.0 beta](https://github.com/Maokami/sidefang/releases/tag/v0.8.0-beta.3) includes a [matching compiler driver](design.md#compiler-session) for checked names and read-only rename previews. The [application observer](../research/application/README.md) and [trial worker](../research/worker/README.md) require separate private builds. Both are off by default. Fresh proof diagnostics can still take several seconds. See [measurements and limits](research/incremental-checking.md#edits-through-a-held-trial).
 
 ### lazy.nvim
 
@@ -106,7 +106,7 @@ Add this plugin spec to your [lazy.nvim](https://github.com/folke/lazy.nvim) con
 ```lua
 {
   "Maokami/sidefang",
-  tag = "v0.8.0-beta.2",
+  tag = "v0.8.0-beta.3",
   ft = { "rattle", "antt" },
   build = "npm ci --ignore-scripts --include=dev && npm run build",
 }
@@ -117,7 +117,7 @@ Filetype detection loads before the plugin, so opening a `.rt` or `.antt` file s
 ### Manual installation
 
 ```sh
-git clone --branch v0.8.0-beta.2 https://github.com/Maokami/sidefang.git ~/projects/sidefang
+git clone --branch v0.8.0-beta.3 https://github.com/Maokami/sidefang.git ~/projects/sidefang
 cd ~/projects/sidefang
 npm ci --ignore-scripts --include=dev && npm run build
 ```
@@ -228,6 +228,7 @@ With a private [application observer](../research/application/README.md) in `SID
 
 - `:RattleGoals` runs a trial with specs and invariant definitions, omitting ordinary proof answers.
 - `:RattleGoals!` includes the project's answers. An empty line result says only that the trial reported no goals there. It cannot certify the function or its callees.
+- With a [private trial worker](../research/worker/README.md) in `SIDEFANG_WORKER_BUILD`, `:RattleGoals!` can retain a single hole in a simple assignment. Change `field = λ known. ?answer;` to `field = λ prior. ?answer;` and look for **rechecked in session**. The new goal should refer to `prior`. Comments, a filled hole, another field, a cancelled request, a replaced installation or an unexpected reply need an ordinary trial. The worker ends after three idle minutes or 64 checks and can use up to 3 GiB. Trial diagnostics give no theorem verdict.
 - The first request can take tens of seconds. A read-only Docker container with networking disabled runs `theorem --trial --only … --no-callees` on a temporary copy. The server caches up to eight function and mode combinations and reuses a bounded [dependency bundle](trial-dependencies.md) between trials. A reused label marks a shared or cached trial. Completed generated goals can survive edits to ordinary proof answers. Changes to Invariants, Impls, specs, lemmas, Rattle inputs or dependencies invalidate them. Explicit crate verification always runs afresh. Only saved dependency files and literal local BUILD labels under the trusted workspace are supported. Save external AnTT edits before requesting a new trial.
 
 Run `:RattleVerify` from `src/main.rt` or `src/lib.rt` to request a fresh theorem for compiler-selected obligations under dependency contracts. Save external edits first. This command requires successful completion and a nonempty theorem artifact. The pinned compiler can exclude functions without contracts. Use the upstream build for dependency proofs and a final executable verdict. See [evidence boundaries](design.md#compiler-evidence).

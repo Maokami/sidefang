@@ -4,6 +4,7 @@ local function check()
   vim.env.SIDEFANG_WORKSPACE = root
   local tool = root .. '/tool'
   local build = root .. '/checker'
+  vim.env.SIDEFANG_WORKER_BUILD = build
   vim.env.SIDEFANG_APPLICATION_BUILD = build
   vim.fn.mkdir(build .. '/upstream/rattle/build/stage2', 'p')
   vim.fn.mkdir(build .. '/profile', 'p')
@@ -50,6 +51,7 @@ local function check()
   for _, file in ipairs({
     tool .. '/bin/rattle', tool .. '/toolchain/root/bazel-out/logic.hashes',
     build .. '/upstream/rattle/build/stage2/rattle', build .. '/profile/compiler.sha256',
+    build .. '/profile/worker.manifest',
     build .. '/profile/application.manifest',
   }) do
     local old = query(main)

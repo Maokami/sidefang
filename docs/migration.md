@@ -7,12 +7,12 @@ Sidefang is the new name of Proofline. The repository briefly used `rattletrace`
 - **lazy.nvim** users should replace the old plugin entry with [the Sidefang spec](guide.md#lazynvim) and run `:Lazy sync`. Keep one copy in the runtime path.
 - **Manual installs** can keep the checkout directory and `dofile` path. Start with a clean working tree and use the instructions for your installation.
 
-If you installed a release with `git clone --branch v0.8.0-beta.1`, the checkout has a detached HEAD. To stay on a release, fetch and select the new tag.
+If you cloned an earlier release tag, the checkout has a detached HEAD. To stay on a release, fetch and select the new tag.
 
 ```sh
 git remote set-url origin https://github.com/Maokami/sidefang.git
 git fetch origin --tags
-git switch --detach v0.8.0-beta.2
+git switch --detach v0.8.0-beta.3
 ```
 
 If you already track `main`, update the remote and pull the changes.
@@ -29,6 +29,8 @@ npm ci --ignore-scripts --include=dev
 npm run build
 nvim --headless -u NONE -i NONE -c 'helptags doc' -c 'qa!'
 ```
+
+To use checked name references and `:RattleRenamePreview`, update the [compiler driver](design.md#compiler-session) and its bundled standard library together. With an older driver, `:RattleCheck` reports that name evidence is unavailable. Existing source navigation still works.
 
 For SSH use `git@github.com:Maokami/sidefang.git`. Restart Neovim, then open a Rattle buffer and run `:RattleStatus`. Existing `:Rattle*` commands, keys and the `rattle_lsp` client name are unchanged. Try `:help sidefang`.
 

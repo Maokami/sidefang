@@ -13,8 +13,8 @@ import {
 import { URI } from 'vscode-uri';
 import { toolchainIdentity } from '../trialSession';
 
-const pin = '3237c1496bb7566637d2bacf51c67d8c984d4e56';
-const examples = [
+export const pin = '3237c1496bb7566637d2bacf51c67d8c984d4e56';
+export const examples = [
   ['vec/app', 'Nodes.antt', 'overflow_add-total', 'with_this_child', 'vec'],
   ['separate/c', 'Lib.antt', 'overflow_add-result', 'halves_are_smaller', 'a'],
 ];
@@ -68,7 +68,7 @@ const replacements = new Map([
   ['logic', 'toolchain/root/bazel-out/k8-fastbuild/bin/bazel/logic.hashes'],
 ]);
 
-function reinstall(copy: string, relative: string) {
+export function reinstall(copy: string, relative: string) {
   const target = path.join(copy, relative);
   assert.equal(fs.realpathSync(target), target);
   const before = toolchainIdentity(copy);
@@ -201,6 +201,21 @@ async function measure(workspace: string, fixture: string[], n: number, copy?: s
   console.log(JSON.stringify({project, n, median, p95: ms[Math.ceil(0.95 * n) - 1], max: ms[n - 1], maxRSSKiB: peak}));
 }
 
+// A disposable copy of both fixtures at the pin, with ordinary files only.
+export function fixtures(dir: string, root: string) {
+  const archive = childProcess.execFileSync('git', [
+    '-C', root, 'archive', pin, 'rattle/tests/programs/vec', 'rattle/tests/programs/separate',
+    'rattle/third_party/nomicon/tests/programs/vec/vec/src/lib.rt',
+  ]);
+  childProcess.execFileSync('tar', ['-xf', '-', '-C', dir], { input: archive });
+  const workspace = path.join(dir, 'rattle');
+  const link = path.join(workspace, 'tests/programs/vec/vec/src/lib.rt');
+  const source = fs.readFileSync(link);
+  fs.unlinkSync(link);
+  fs.writeFileSync(link, source);
+  return workspace;
+}
+
 async function main() {
   const { RATTLE_ROOT, PROOFLINE_TOOLCHAIN } = process.env;
   assert(RATTLE_ROOT && PROOFLINE_TOOLCHAIN);
@@ -214,20 +229,13 @@ async function main() {
     if (copy) fs.cpSync(fs.realpathSync(PROOFLINE_TOOLCHAIN), copy, {
       recursive: true, verbatimSymlinks: true, mode: fs.constants.COPYFILE_FICLONE,
     });
-    const archive = childProcess.execFileSync('git', [
-      '-C', RATTLE_ROOT, 'archive', pin, 'rattle/tests/programs/vec', 'rattle/tests/programs/separate',
-      'rattle/third_party/nomicon/tests/programs/vec/vec/src/lib.rt',
-    ]);
-    childProcess.execFileSync('tar', ['-xf', '-', '-C', dir], { input: archive });
-    const workspace = path.join(dir, 'rattle');
-    const link = path.join(workspace, 'tests/programs/vec/vec/src/lib.rt');
-    const source = fs.readFileSync(link);
-    fs.unlinkSync(link);
-    fs.writeFileSync(link, source);
+    const workspace = fixtures(dir, RATTLE_ROOT);
     for (const fixture of examples) await measure(workspace, fixture, n, copy);
   } finally {
     fs.rmSync(dir, {recursive: true, force: true});
   }
 }
-if (process.argv[2] === '--server') observe();
-else void main();
+if (require.main === module) {
+  if (process.argv[2] === '--server') observe();
+  else void main();
+}

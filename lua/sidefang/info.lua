@@ -69,7 +69,8 @@ local function draw(panel, rows, diagnostics, native, result)
     local mode = panel.remaining and 'remaining goals' or 'generated goals'
     local count = #result.goals > 0 and (' (%d)'):format(#result.goals) or ''
     local snapshot = result.proofState and result.revision and ('  ·  snapshot %d'):format(result.revision) or ''
-    add('Rattle  ·  ' .. mode .. count .. (result.reused and '  ·  reused' or '') .. snapshot, nil, 'Title')
+    local source = result.reused and '  ·  reused' or result.held and '  ·  rechecked in session' or ''
+    add('Rattle  ·  ' .. mode .. count .. source .. snapshot, nil, 'Title')
     for _, line in ipairs(vim.split(result.status, '\n', { plain = true })) do add(line, nil, 'Comment') end
     focus.header(panel, result, add)
     local receipt = result.origin and not panel.stale
@@ -341,7 +342,10 @@ local function ask(panel, win)
     panel.progress_buf = source
     finish_progress = require('sidefang.progress').start(source, cursor[1], panel.remaining, params)
   end
+  local pending = { serial = serial, win = win, buf = source, tick = tick, cursor = cursor }
+  panel.pending = pending
   local function finish(err, reply)
+    if panel.pending == pending then panel.pending = nil end
     if not err and not require('sidefang.progress').observe(client, reply) then
       err = { message = 'Sources changed, refresh goals' }
     end
@@ -520,6 +524,13 @@ api.nvim_create_autocmd({ 'CursorMoved', 'BufEnter', 'LspAttach', 'DiagnosticCha
   callback = function(event)
     local panel = M.panel()
     if not panel or panel.pinned or event.buf == panel.buf or event.buf ~= api.nvim_get_current_buf() then return end
+    -- The server publishes diagnostics before replying. The pending request
+    -- already reads them at render time. Reissuing it would hide its origin.
+    local pending = panel.pending
+    if event.event == 'DiagnosticChanged' and pending and pending.serial == panel.serial
+      and pending.buf == event.buf and pending.win == api.nvim_get_current_win()
+      and pending.tick == api.nvim_buf_get_changedtick(event.buf)
+      and vim.deep_equal(pending.cursor, api.nvim_win_get_cursor(0)) then return end
     -- Only shorten a pure cursor burst inside the completed trial's function.
     -- A trailing CursorMoved must not accelerate a pending edit or diagnostic.
     local result = panel.result

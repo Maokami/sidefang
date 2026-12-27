@@ -24,12 +24,17 @@ local function run()
     return { line = 1, name = name, given = {}, facts = {}, claim = 'True', proof = loc,
       observation = { name = name, revision = 7 } }
   end
-  local driver, revision = 'unavailable', 7
+  local driver, revision, published = 'unavailable', 7, false
   local traces, origins, children = {}, {}, 0
   function client:request(method, params, callback, request_buf)
     if method == 'proofline/info' then callback(nil, {})
     elseif method == 'proofline/goals' then
       assert(request_buf == nil, 'flush pending source and proof edits')
+      if not published then
+        published = true
+        -- A diagnostic can arrive immediately before the answer that issued it.
+        api.nvim_exec_autocmds('DiagnosticChanged', { buffer = buf, group = 'SidefangInfo' })
+      end
       callback(nil, { goals = { mockGoal('x'), mockGoal('y') }, timeline = timeline, preferred = 'y',
         status = 'no proof verdict', revision = revision, driver = driver, proofState = 'generated' })
     elseif method == 'proofline/explore' then

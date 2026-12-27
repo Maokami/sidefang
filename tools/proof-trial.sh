@@ -160,6 +160,11 @@ selection=()
 if [[ $mode != verify ]]; then
   selection=(--trial --only "$prefix" --no-callees)
 fi
+if [[ -n ${SIDEFANG_TRIAL_MODULE:-} ]]; then
+  [[ $mode == remaining && ! -e $snapshot/artifacts && ${PROOFLINE_EXPORT:-0} == 0 ]] ||
+    fail "a live trial needs fresh dependencies"
+  exec >&3
+fi
 if [[ $mode == trace || $mode == application ]]; then
   suffix=${proof#proofs/}
   suffix=.${suffix%.antt}
