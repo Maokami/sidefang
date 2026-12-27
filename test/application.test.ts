@@ -43,15 +43,24 @@ test('the source digest follows the AnTT envelope', () => {
 });
 
 test('only a finished term on every branch fits', () => {
-  const found = read();
+  const closed = application('proofs/Lib.antt', original, hole, 'g value')!;
+  assert.equal(closed.to, asked.to);
+  const checked = (...rows: object[]) => readApplication(JSON.stringify(report({
+    source: sourceDigest(Buffer.from(closed.text)), decls: [decl({ goals: rows })],
+  })), closed, own);
+  const found = checked(goal());
   assert.equal(found.kind, 'fits');
   assert.deepEqual(found.before, [{ id: 'f/?1', claim: 'A ≡ B', context: ['é : A'] }]);
   assert.deepEqual(found.names, [{ text: 'g', kind: 'item', items: ['lib.M.g'] }]);
-  assert.equal(goals(goal(), goal({ id: 'f/?1.1' })).kind, 'fits');
-  assert.equal(goals(goal(), goal({ id: 'f/?1.1', probe: null })).kind, 'undecided');
+  assert.equal(checked(goal(), goal({ id: 'f/?1.1' })).kind, 'fits');
+  assert.equal(checked(goal(), goal({ id: 'f/?1.1', probe: null })).kind, 'undecided');
+  assert.equal(checked(goal({ probe: { fits: true, error: 'conflicting error' } })).kind, 'undecided');
+  assert.equal(checked(goal({ probe: { fits: true, error: null, refusal: {} } })).kind, 'undecided');
 });
 
 test('a term with open goals lists them and never says it fits', () => {
+  assert.equal(read().kind, 'undecided', 'the checker omitted the written ?rest');
+  assert.equal(goals(goal(), later({ span: at('g') })).kind, 'undecided');
   const found = goals(goal(), later());
   assert.equal(found.kind, 'goals');
   assert.deepEqual(found.after.map((it) => [it.name, it.claim]), [['rest', 'A']]);

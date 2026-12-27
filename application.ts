@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import type { Range } from 'vscode-languageserver/node';
+import { anttBoundary } from './language';
 import { replacementRange } from './trialIssues';
 
 const integer = (n: unknown): n is number => Number.isSafeInteger(n) && Number(n) >= 0 && Number(n) < 2 ** 32;
@@ -158,6 +159,8 @@ export function readApplication(json: string, asked: Application, module: string
     };
   }
   for (const probe of probes) {
+    if (probe.error !== null || probe.refusal !== undefined)
+      return undecided('the checker returned inconsistent evidence', only);
     if (probe.unchecked !== undefined)
       return undecided(text(probe.unchecked) ? probe.unchecked : 'part of the term was not checked', only);
     if (probe.owed !== undefined) return undecided('a comparison waits for another hole', only);
@@ -168,6 +171,17 @@ export function readApplication(json: string, asked: Application, module: string
   // A judged hole leaves its declaration open. Any other state contradicts the probe.
   if (decl.status !== 'has-holes' || decl.errors.length || decl.obligations)
     return undecided('the declaration around this term has another problem', only);
+  // A probe can fit a type while an argument is still a hole. Require the
+  // checker to account for every written hole before displaying its effect.
+  for (const { index } of asked.term.matchAll(/\?/g)) {
+    if (!anttBoundary(asked.term[index - 1])) continue;
+    let end = index + 1;
+    while (!anttBoundary(asked.term[end])) end++;
+    const start = inner[0] + Buffer.byteLength(asked.term.slice(0, index));
+    const stop = start + Buffer.byteLength(asked.term.slice(index, end));
+    if (!nested.some((goal) => same(span(goal.span), start, stop)))
+      return undecided('the checker omitted an inner hole', only);
+  }
   if (!nested.length) return { ...none, ...only, kind: 'fits' };
   if (after.includes(undefined)) return undecided('the checker left a goal out or stopped at a limit', only);
   // The report has no link from a later goal back to one of several branches.

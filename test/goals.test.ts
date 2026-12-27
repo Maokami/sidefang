@@ -315,6 +315,7 @@ test('replacing the opt-in checker retires completed answers at the same documen
   toolchain(t);
   const build = fs.mkdtempSync(path.join(os.tmpdir(), 'sidefang-build-'));
   const previous = process.env.SIDEFANG_APPLICATION_BUILD;
+  delete process.env.SIDEFANG_APPLICATION_BUILD;
   t.after(() => {
     if (previous === undefined) delete process.env.SIDEFANG_APPLICATION_BUILD;
     else process.env.SIDEFANG_APPLICATION_BUILD = previous;
