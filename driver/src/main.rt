@@ -1,5 +1,8 @@
 #![targets("x86_64-linux")]
 
+mod references;
+
+use base::{ItemId, Span};
 use body::{Callee, Point, Statement};
 use driver::Session;
 use engine::Mode;
@@ -10,10 +13,19 @@ use mir_library::{Layouts, StoredUnit};
 use resolve::Interface;
 use std::sync::Arc;
 use pool::Pool;
+use references::{Place, Site, Walker};
+use resolve::{BodyScope, Definitions, Expansion};
+use std::cell::RefCell;
 use std::io;
 use syntax::ItemKind;
+use types::Head;
 
-fn inspect(session: &mut Session, files: &Memory, pool: &Pool, root: &str) {
+/// Rows that a client may ignore: `expansion`, `indirect` and, for a `refs` request, those of `names`.
+const SCHEMA: u32 = 2;
+
+fn inspect(session: &mut Session, names: Option<Names>, files: &Memory, pool: &Pool, root: &str) {
+    println!("schema\t{SCHEMA}");
+    let mut sites = Vec::new();
     if session.load(files, root, pool).is_err() || session.load_asked(files, root, pool).is_err() {
         println!("load-error");
         return;
@@ -100,7 +112,15 @@ fn inspect(session: &mut Session, files: &Memory, pool: &Pool, root: &str) {
                                 }
                                 selected
                             }
-                            Callee::Indirect(_) => continue,
+                            Callee::Indirect(_) => {
+                                let raw = view.site(point).span();
+                                let site = match &expanded {
+                                    Some(expansion) => expansion.place(raw),
+                                    None => raw,
+                                };
+                                println!("indirect\t{}\t{}\t{}", module.path(), site.start(), site.len());
+                                continue;
+                            }
                         };
                         if let Some(item) = session.items().find(target) {
                             let raw = view.site(point).span();
@@ -109,6 +129,15 @@ fn inspect(session: &mut Session, files: &Memory, pool: &Pool, root: &str) {
                                 None => raw,
                             };
                             println!("site\t{}\t{}\t{}\t{}", module.path(), site.start(), site.len(), item.path().as_str());
+                            if let Some(expansion) = &expanded {
+                                let own = references::in_source(expansion, raw);
+                                println!("expansion\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", module.path(), span.start(),
+                                    own.start(), own.len(), raw.start(), raw.len(), site.start(), site.len(),
+                                    item.path().as_str(), chain(session, expansion, raw));
+                            }
+                            sites.push((module.id(), Site {
+                                start: site.start(), len: site.len(), target: String::from(item.path().as_str()),
+                            }));
                             println!("call\t{}\t{}\t{}\t{} {}", module.path(), span.start(), span.len(), dispatch, item.path().as_str());
                         }
                     }
@@ -121,8 +150,242 @@ fn inspect(session: &mut Session, files: &Memory, pool: &Pool, root: &str) {
             }
         }
     }
+    if let Some(names) = names { report(session, names, &sites, files, pool, root); }
     println!("ok");
 }
+
+/// The rules that wrote a part of an expansion, from the innermost macro out, or `?` for one that isn't
+/// written in a module of this crate.
+fn chain(session: &Session, expansion: &Expansion, raw: Span) -> String {
+    let mut out = String::new();
+    for (home, span) in &expansion.origins.trace(expansion.file.file().input(), raw).in_rules {
+        let mut starts = Vec::new();
+        let mut path = "";
+        for module in session.modules() {
+            if module.id() != home.file() { continue; }
+            path = module.path();
+            references::rules_at(module.file().file().items(), &|name, rules| home.is_of(name, rules), &mut starts);
+        }
+        if !out.is_empty() { out.push(' '); }
+        match starts.as_slice() {
+            &[start] => out.push_str(&format!("{}:{}:{}", path, start + span.start(), span.len())),
+            _ => out.push('?'),
+        }
+    }
+    out
+}
+
+/// What a second session needs. Handing out its definitions ends a session, and the first is retained.
+#[derive(Clone, Drop)]
+struct Names {
+    krate: String,
+    types: Vec<Interface>,
+    code: Vec<Layouts>,
+}
+
+fn report(session: &Session, names: Names, sites: &[(ItemId, Site)], files: &Memory, pool: &Pool, root: &str) {
+    let mut other = Session::new(Mode::OneShot, &names.krate, CompilationConfig::default(),
+        EffortConfig::default(), names.types, &[]);
+    other.set_layouts(&names.code);
+    other.set_may_be_library(false);
+    if other.load(files, root, pool).is_err() || other.load_asked(files, root, pool).is_err()
+        || other.check(pool).is_err()
+    {
+        println!("unresolved\tsession");
+        return;
+    }
+    let definitions = other.take_definitions();
+    let mut aliases = references::aliases(definitions.items());
+    for module in session.modules() { references::renamed(module.file().file().items(), &mut aliases); }
+    let rows = RefCell::new(Vec::new());
+    let mut scopes = Vec::new();
+    for module in session.modules() {
+        let mut own = Vec::new();
+        for (id, site) in sites {
+            if *id == module.id() { own.push(site.clone()); }
+        }
+        let source = module.source().as_str();
+        for (id, written) in session.items_in(module.id()) {
+            let item = written.item();
+            declared(session, &rows, module.path(), id, item);
+            let place = Place { module: module.path(), source, offset: 0, expansion: None };
+            walk(&definitions, &rows, id, place, &own, &aliases, item, session, source);
+        }
+        let whole = Span::new(0, source.len() as u32);
+        inside(&definitions, &rows, module.path(), module.id(), whole, module.file().file().items(), &mut scopes);
+    }
+    visible(&definitions, &rows, &scopes);
+    let rows = rows.into_inner();
+    for row in &rows { println!("{row}"); }
+    // The count lets a client reject a report that lost a row.
+    println!("resolved\t{}", rows.len());
+}
+
+/// One of the crate's modules, inline or not, and an item whose scope is that module's own.
+#[derive(Clone, Drop)]
+struct Scoped { path: String, span: Span, home: ItemId }
+
+fn inside(
+    definitions: &Definitions, rows: &RefCell<Vec<String>>, path: &str, id: ItemId, span: Span,
+    items: syntax::List<'_, syntax::Item<'_>>, scopes: &mut Vec<Scoped>,
+) {
+    let mut home = None;
+    for item in definitions.items().all() {
+        // A parameter could hide a module's name, so only an item without any will do.
+        if definitions.is_local(item.id()) && item.is_child(id, item.name())
+            && item.generics().parameters().is_empty() && !matches!(item.kind(), types::ItemKind::Impl(_))
+        {
+            home = Some(item.id());
+            break;
+        }
+    }
+    if let Some(home) = home { scopes.push(Scoped { path: String::from(path), span, home }); }
+    for index in 0..items.len() {
+        let item = items.element(index);
+        match item.kind() {
+            ItemKind::Use(import) => imported(definitions, rows, home, path, import),
+            ItemKind::Module { name, items: Some(inner) } => {
+                inside(definitions, rows, path, id.child(name.as_str()), item.span(), inner, scopes);
+            }
+            _ => {}
+        }
+    }
+}
+
+fn declared(session: &Session, rows: &RefCell<Vec<String>>, module: &str, id: ItemId, item: syntax::Item<'_>) {
+    let Some(known) = session.items().find(id) else { return; };
+    let path = known.path().as_str();
+    let (name, kind) = match item.kind() {
+        ItemKind::Function(it) => (it.name(), "function"),
+        ItemKind::Struct(it) => (it.name(), "type"),
+        ItemKind::Enum(it) => {
+            let variants = it.variants();
+            for index in 0..variants.len() {
+                let name = variants.element(index).name();
+                rows.borrow_mut().push(format!("item\t{}\t{}\t{}\tvariant\t{}#{}", module, name.span().start(), name.span().len(), path, index));
+            }
+            (it.name(), "type")
+        }
+        ItemKind::Trait(it) => {
+            let members = it.members();
+            for index in 0..members.len() {
+                if let ItemKind::TypeAlias { name, .. } = members.element(index).kind() {
+                    rows.borrow_mut().push(format!("item\t{}\t{}\t{}\tassociated\t{}::{}", module, name.span().start(), name.span().len(), path, name.as_str()));
+                }
+            }
+            (it.name(), "trait")
+        }
+        ItemKind::Const { name, .. } => (name, "const"),
+        ItemKind::Static { name, .. } => (name, "static"),
+        ItemKind::TypeAlias { name, .. } => (name, "alias"),
+        _ => return,
+    };
+    // An inherited method is listed under its impl, but is written in the trait.
+    if known.name() != name.as_str() { return; }
+    rows.borrow_mut().push(format!("item\t{}\t{}\t{}\t{}\t{}", module, name.span().start(), name.span().len(), kind, path));
+}
+
+fn walk(
+    definitions: &Definitions, rows: &RefCell<Vec<String>>, id: ItemId, place: Place<'_>, sites: &[Site],
+    aliases: &std::collections::HashSet<String>, item: syntax::Item<'_>, session: &Session, source: &str,
+) {
+    let mut types = types::proved::Inference::new();
+    let Some(scope) = BodyScope::new(definitions, id, &mut types) else { return; };
+    let module = place.module;
+    let mut walker = Walker {
+        rows, home: id, scope, types, goals: Vec::new(), items: definitions.items(), place, sites, aliases,
+        bounds: references::bounds(definitions.items(), id), locals: Vec::new(),
+    };
+    walker.header(item);
+    let ItemKind::Function(function) = item.kind() else { return; };
+    let Some(text) = function.body() else { return; };
+    let locals = walker.locals.clone();
+    let expanded: Option<Expansion> = match session.try_typed_bodies(id) {
+        Ok(Some((_, expanded))) => expanded,
+        _ => None,
+    };
+    if let Some(expansion) = &expanded {
+        let items = expansion.file.file().items();
+        if items.len() != 1 { return; }
+        let ItemKind::Function(inner) = items.element(0).kind() else { return; };
+        let Some(text) = inner.body() else { return; };
+        body(definitions, rows, id, Place { module, source, offset: text.span().start(), expansion: Some(expansion) },
+            sites, aliases, text, locals);
+    } else {
+        body(definitions, rows, id, Place { module, source, offset: text.span().start(), expansion: None },
+            sites, aliases, text, locals);
+    }
+}
+
+fn body(
+    definitions: &Definitions, rows: &RefCell<Vec<String>>, id: ItemId, place: Place<'_>, sites: &[Site],
+    aliases: &std::collections::HashSet<String>, text: syntax::BodyText<'_>, locals: Vec<(String, bool)>,
+) {
+    let Ok(parsed) = syntax::parse_body_text(text, &mut syntax::Scratch::new()) else { return; };
+    let mut types = types::proved::Inference::new();
+    let Some(scope) = BodyScope::new(definitions, id, &mut types) else { return; };
+    let mut walker = Walker {
+        rows, home: id, scope, types, goals: Vec::new(), items: definitions.items(), place, sites, aliases,
+        bounds: references::bounds(definitions.items(), id), locals,
+    };
+    walker.block(parsed.block());
+}
+
+/// The names that a `use` writes, resolved where it stands.
+fn imported(definitions: &Definitions, rows: &RefCell<Vec<String>>, home: Option<ItemId>, module: &str, import: syntax::Import<'_>) {
+    let mut paths = Vec::new();
+    references::imports(import, "", &mut paths);
+    for (path, name) in &paths {
+        let at = name.span();
+        let found = match home { Some(home) => references::probe(definitions, home, path), None => Vec::new() };
+        if found.is_empty() {
+            rows.borrow_mut().push(format!("gap\t{}\t{}\t{}\timport", module, at.start(), at.len()));
+        }
+        for (kind, target) in &found {
+            rows.borrow_mut().push(format!("ref\t{}\t{}\t{}\t{}\t{}", module, at.start(), at.len(), kind, target));
+        }
+    }
+}
+
+/// What the crate's own names mean in each module. The resolver decides, so a private or a shadowed
+/// name isn't offered.
+fn visible(definitions: &Definitions, rows: &RefCell<Vec<String>>, scopes: &[Scoped]) {
+    let mut names = std::collections::BTreeSet::new();
+    for item in definitions.items().all() {
+        if !definitions.is_local(item.id()) { continue; }
+        if let types::ItemKind::Impl(owner) = item.kind() {
+            let Head::Named(id) = item.table().head_at(owner.self_ty()) else { continue; };
+            let Some(ty) = definitions.items().find(id) else { continue; };
+            for member in owner.members() {
+                if let Some(member) = definitions.items().find(*member) {
+                    names.insert(format!("{}::{}", ty.name(), member.name()));
+                }
+            }
+            continue;
+        }
+        if let types::ItemKind::Type(definition) = item.kind() && definition.is_enum() {
+            for variant in definition.variants() { names.insert(format!("{}::{}", item.name(), variant.name())); }
+        }
+        // `probe` parses each name, so an impl's or an expansion's own path is no candidate.
+        names.insert(String::from(item.name()));
+        if let Some((_, rest)) = item.path().as_str().split_once("::") { names.insert(format!("crate::{rest}")); }
+    }
+    let mut left = MAX_PROBES;
+    for scope in scopes {
+        // A client only offers names in a scope that was finished.
+        if names.len() > left { continue; }
+        left -= names.len();
+        let place = format!("{}\t{}\t{}", scope.path, scope.span.start(), scope.span.len());
+        rows.borrow_mut().push(format!("scope\t{place}"));
+        for name in &names {
+            for (kind, target) in &references::probe(definitions, scope.home, name) {
+                rows.borrow_mut().push(format!("name\t{place}\t{name}\t{kind}\t{target}"));
+            }
+        }
+    }
+}
+
+const MAX_PROBES: usize = 20000;
 
 fn header(bytes: &[u8], kind: &[u8]) -> Option<(Versions, usize)> {
     let (header, rest) = file_header::Header::split(bytes)?;
@@ -173,7 +436,7 @@ fn selected(
     Some((types, code))
 }
 
-fn open(pool: &Pool, files: &Memory, declarations: &mut Vec<String>) -> Option<Session> {
+fn open(pool: &Pool, files: &Memory, declarations: &mut Vec<String>) -> Option<(Session, Names)> {
     let mut names = Vec::new();
     let mut interfaces = Vec::new();
     let mut layouts = Vec::new();
@@ -232,11 +495,12 @@ fn open(pool: &Pool, files: &Memory, declarations: &mut Vec<String>) -> Option<S
         None => None,
     };
     let (types, code) = selected(&names, &interfaces, &layouts, direct)?;
+    let own = Names { krate: krate.clone(), types: types.clone(), code: code.clone() };
     let mut session = Session::new(Mode::Incremental, &krate, CompilationConfig::default(),
         EffortConfig::default(), types, &[]);
     session.set_layouts(&code);
     session.set_may_be_library(false);
-    Some(session)
+    Some((session, own))
 }
 
 fn main() {
@@ -247,14 +511,15 @@ fn main() {
     let mut lines = io::stdin().lines();
     while let Some(Ok(line)) = lines.next() {
         let Some((key, path)) = line.split_once('\t') else { return; };
-        if key == "check" {
+        if key == "check" || key == "refs" {
             if session.is_none() { session = open(&pool, &files, &mut declarations); }
-            let Some(active) = session.as_mut() else {
+            let Some((active, names)) = session.as_mut() else {
                 println!("dependency-error");
                 return;
             };
             for row in &declarations { println!("{row}"); }
-            inspect(active, &files, &pool, path);
+            let names = if key == "refs" { Some(names.clone()) } else { None };
+            inspect(active, names, &files, &pool, path);
         } else if key == "remove" {
             files.remove(path);
         } else {
