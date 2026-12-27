@@ -1,6 +1,6 @@
 # 0010 · Ask the checker about one term, and keep its answer apart from the theorem
 
-**Status** Proposed
+**Status** Accepted
 
 **Date** 2026-12-27
 

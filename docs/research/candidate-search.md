@@ -70,7 +70,18 @@ The whole-module comparison above cannot separate a term from its neighbors. An 
 | `ap _ p` | not applicable | Undecided, `_` stays open although nothing is refused |
 | `omega` with and without `p : a ≡ b` | not applicable | Fits, then refused |
 
-These verdicts come from the patched AnTT library running over a plain AnTT project on macOS with the pin's sources. `applications.js --rattle` adds the same files to a copy of a real crate, mounts `Corpus` in its proof root and asks the same questions of the linked Linux compiler. That comparison has not run yet.
+On 2026-12-27 the [comparison](../../test/applications.ts) ran twice at [3237c1496](https://github.com/anthropics/rattle/commit/3237c1496bb7566637d2bacf51c67d8c984d4e56). One run used the patched AnTT library in a standalone macOS project. The other mounted the same three files in the proof root of `vec/app` and selected `impl-Node-sum` in the linked Linux compiler. Each run found 13 fits, 11 refusals, two terms with a goal inside and two undecided terms. All 28 rows matched after replacing the module prefix `corpus.` with `Rattle-app-crate-proofs.Corpus.`. The rows include the goal, remaining goals, name candidates, search hits and the reason for each refusal or undecided result.
+
+We also replaced the actual proof of `overflow_add-total` in `vec/app/proofs/Nodes.antt` and `overflow_add-result` in `separate/c/proofs/Lib.antt` in private snapshots. Both original `omega only` terms fit. Both trials refused `sidefang_unavailable_item` during scope checking and rejected a visible name of the wrong type (`known.requires` and `known.score.result`, respectively). The report preserved the upper bound `2 ^ 8` where the CLI printed `256`. The comparison keeps each renderer's output. These six observations concern the selected terms only.
+
+In [the two-hole editor check](../../test/unfinished.lua), try `rw known.sum.ensures.value ?inner` in `overflow_add-total`. The observer reports the following transition.
+
+```text
+Before         known.loop-index.total + known.sum.result < 2 ^ 8
+After ?inner   suc (known.loop-index.total + sum known.at.result.now) ≤ 2 ^ 8
+```
+
+Reversing the equality with `sym` produces `RewriteNoOccurrence`. Submitting just `?inner` leaves the outer probe marked as fitting but provides no inner goal. The editor withholds a fit in that case. Neither preview supplies a theorem verdict.
 
 The unmodified release has read the corpus in a copy of `vec/app`. In four trials it reported every hole left open, accepted nine terms that fit, and refused ten others at their own holes with the expected kind of error. A trial like this shows errors only. It cannot say that a term fits beside another problem, and it does not test the observer.
 

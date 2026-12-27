@@ -13,7 +13,7 @@ A decision record explains a choice future maintainers will need to understand. 
 | [0007](0007-field-evidence.md) | Accepted | Attribute dependencies to source occurrences, group reads or printed field terms |
 | [0008](0008-origin-producer.md) | Accepted | Inspect a generator observation in a separate, opt-in trial |
 | [0009](0009-name-identities.md) | Accepted | Use resolved identities for navigation and rename previews |
-| [0010](0010-application-evidence.md) | Proposed | Ask the checker about one term, and keep its answer apart from the theorem |
+| [0010](0010-application-evidence.md) | Accepted | Ask the checker about one term, and keep its answer apart from the theorem |
 
 ## When a record helps
 

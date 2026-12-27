@@ -51,16 +51,23 @@ local function check()
   jump('[h', 70)
 
   local show, preview = vim.lsp.util.open_floating_preview
+  local observer = vim.env.SIDEFANG_APPLICATION_BUILD
+  local observing = observer and observer:sub(1, 1) == '/'
   vim.lsp.util.open_floating_preview = function(lines) preview = table.concat(lines, '\n') end
   local function candidate(expression, message, observation)
     preview = nil
     vim.cmd('RattleTry! ' .. expression)
     assert(vim.wait(310000, function() return preview ~= nil end), contents())
     assert(preview:find(message, 1, true) and not preview:find('Applied in this buffer'), preview)
-    if vim.env.SIDEFANG_APPLICATION_BUILD and vim.env.SIDEFANG_APPLICATION_BUILD:sub(1, 1) == '/' then
+    if observing then
       assert(preview:find('Checker · ' .. observation, 1, true), preview)
-      assert(preview:find('Before · known.loop-index.total + known.sum.result < 256', 1, true), preview)
-      if expression == '?inner' then assert(preview:find('After ?inner', 1, true), preview) end
+      -- The report preserves the power of two. The CLI prints its value above.
+      assert(preview:find('Before · known.loop-index.total + known.sum.result < 2 ^ 8', 1, true), preview)
+      if observation == 'unfinished term' then
+        assert(preview:find('After ?inner · suc (known.loop-index.total + sum known.at.result.now) ≤ 2 ^ 8', 1, true), preview)
+      else
+        assert(not preview:find('After ?inner', 1, true), preview)
+      end
     else
       assert(not preview:find('Checker · ', 1, true), preview)
     end
@@ -95,7 +102,10 @@ local function check()
   vim.ui.select, vim.ui.input = select, input
   candidate('known.requires', 'Diagnostic at candidate · proofs/Nodes.antt:70', 'this term is refused')
   candidate(term, 'Only other holes reported · proofs/Nodes.antt:71', 'this term fits its hole')
-  candidate('?inner', 'Candidate inconclusive', 'unfinished term')
+  candidate('?inner', 'Candidate inconclusive', 'undecided · the checker omitted an inner hole')
+  if observing then
+    candidate('rw known.sum.ensures.value ?inner', 'Candidate inconclusive', 'unfinished term')
+  end
   vim.lsp.util.open_floating_preview = show
   assert(vim.deep_equal(disk, vim.fn.readfile(file)))
   print('Sidefang two-hole navigation, candidate attribution and unchanged theorem state passed')
