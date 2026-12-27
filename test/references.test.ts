@@ -46,6 +46,30 @@ test('a rename edits exact UTF-8 spans and nothing else', () => {
   assert.match(changedMeaning(found, evidence(after.slice(0, -1)), result)!, /incomplete/);
 });
 
+test('preserve every direct and indirect call when rechecking the renamed copy', () => {
+  const source = file('src/lib.rt', text);
+  const span = Buffer.byteLength(text.slice(0, text.indexOf('old();')));
+  const site = 'site\tsrc/lib.rt\t' + span + '\t5\tapp::old';
+  const found = evidence([site, site, ...rows]);
+  const result = plan(found, [source], found.items[0], 'fresh');
+  assert.ok(typeof result !== 'string' && !result.blocks.length);
+  const next = text.replaceAll('old', 'fresh');
+  const refs = seal(mark(next, 'fresh', ['item function app::fresh', 'ref function app::fresh', 'ref function app::fresh']));
+  const changed = 'site\tsrc/lib.rt\t' + (span + 2) + '\t7\tapp::fresh';
+  const reason = (...calls: string[]) => changedMeaning(found, evidence([...calls, ...refs]), result);
+  assert.equal(reason(changed, changed), undefined);
+  assert.match(reason(changed)!, /call/);
+  assert.match(reason(changed, changed.replace('app::fresh', 'other::fresh'))!, /call/);
+  assert.match(reason(changed, changed, 'indirect\tsrc/lib.rt\t0\t1')!, /call/);
+  assert.equal(evidence([site + '\textra', ...rows]).complete, false);
+  assert.equal(evidence(['indirect\tsrc/lib.rt\tNaN\t7', ...rows]).complete, false);
+  assert.equal(fits(evidence([site.replace('src/lib.rt', 'missing.rt'), ...rows]),
+    new Map([['src/lib.rt', text]])), false);
+  const conflict = evidence([site, site.replace('app::old', 'other::old'), ...rows]);
+  const ambiguous = plan(conflict, [source], conflict.items[0], 'fresh');
+  assert.ok(typeof ambiguous !== 'string' && ambiguous.blocks.some((block) => block.reason.includes('typed call')));
+});
+
 test('a spelling without an identity refuses the whole preview', () => {
   const target = { module: '', start: 0, length: 0, kind: 'function' as const, path: 'app::old' };
   const blocks = (found: string[], files: ReturnType<typeof file>[], name = 'fresh') => {
@@ -130,6 +154,8 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
       driver.stop();
     }
     assert.equal(schema(['ok']), 1);
+    assert.equal(schema(['schema\t3', 'ok']), 0);
+    assert.equal(schema(['schema\t2', 'schema\t2', 'ok']), 0);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

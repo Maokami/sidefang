@@ -39,27 +39,32 @@ export function evidence(rows: string[]): Evidence {
     const [tag, module, a, b, c, d, e] = cells;
     if (tag === 'unresolved') broken = true;
     if (tag === 'resolved') {
-      broken ||= sealed !== undefined;
+      broken ||= sealed !== undefined || cells.length !== 2;
       sealed = module;
     }
-    if (!(tag in width) && tag !== 'indirect' && tag !== 'site') continue;
+    const named = Object.hasOwn(width, tag);
+    if (!named && tag !== 'indirect' && tag !== 'site') continue;
     const mark = { module, start: Number(a), length: Number(b) };
     const kind = tag === 'name' ? d : c;
     const sound = /^\d+$/.test(a) && /^\d+$/.test(b) && Number.isSafeInteger(mark.start + mark.length) && !!module;
-    if (tag in width) {
-      count++;
-      if (sealed !== undefined || !sound || cells.length !== width[tag] ||
-        (['item', 'ref', 'made', 'name'].includes(tag) && !kinds.has(kind))) {
+    if (!named) {
+      // Expansion sites may repeat at one invocation. Preserve multiplicity for the recheck.
+      if (!sound || sealed !== undefined || (tag === 'site' ? cells.length !== 5 || !c : cells.length !== 4))
         broken = true;
-        continue;
-      }
-    } else if (!sound) continue;
+      else if (tag === 'indirect') found.indirect.push(mark);
+      else found.sites.push({ ...mark, path: c });
+      continue;
+    }
+    count++;
+    if (sealed !== undefined || !sound || cells.length !== width[tag] ||
+      (['item', 'ref', 'made', 'name'].includes(tag) && !kinds.has(kind))) {
+      broken = true;
+      continue;
+    }
     if (seen.has(row)) continue;
     seen.add(row);
     if (tag === 'gap') found.gaps.push({ ...mark, reason: c });
     else if (tag === 'lost') found.lost.push({ ...mark, reason: c });
-    else if (tag === 'indirect') found.indirect.push(mark);
-    else if (tag === 'site') found.sites.push({ ...mark, path: c });
     else if (tag === 'scope') found.scopes.push(mark);
     else if (tag === 'name') found.visible.push({ ...mark, name: c, kind: d as Kind, path: e });
     else found[tag === 'item' ? 'items' : tag === 'ref' ? 'refs' : 'made'].push({ ...mark, kind: c as Kind, path: d });
@@ -78,7 +83,7 @@ export function fits(found: Evidence, input: Map<string, string>) {
   const { items, refs, made, gaps, lost, scopes, visible } = found;
   // `delta` ends each text with one more line break, which a whole file's scope then includes.
   const scoped = (it: Mark) => inside({ ...it, length: Math.max(it.length - 1, 0) });
-  return [items, refs, made, gaps, lost].every((list) => (list as Mark[]).every(inside)) &&
+  return [items, refs, made, gaps, lost, found.sites, found.indirect].every((list) => list.every(inside)) &&
     [scopes, visible].every((list) => (list as Mark[]).every(scoped)) &&
     items.every((it) => it.path !== '' && (it.kind === 'variant' ? /#\d+$/.test(it.path) : text(it) === last(it.path))) &&
     refs.every((it) => /^[\p{L}_][\p{L}\p{N}_]*$/u.test(text(it)));
@@ -170,10 +175,11 @@ export function plan(
     marks.set(key(it.module, it.start), list);
   }
   // The smallest typed call that covers a name and spells it. It comes from the checked body.
-  const called = (module: string, start: number) => {
+  const disagrees = (module: string, start: number) => {
     const [first, ...rest] = found.sites.filter((it) => at(it, module, start) && last(it.path) === name)
       .sort((a, b) => a.length - b.length);
-    return first && rest.every((it) => it.length !== first.length || it.path === first.path) ? first.path : undefined;
+    return first && (first.path !== declared.path ||
+      rest.some((it) => it.length === first.length && it.path !== declared.path));
   };
   const gaps = new Map(found.gaps.map((it) => [key(it.module, it.start), it.reason]));
   for (const { name: path, file } of files) {
@@ -200,7 +206,7 @@ export function plan(
       else if (!hits.length) block(token, 'no compiler identity');
       else if (ours && ours !== hits.length) block(token, 'several targets');
       else if (ours && /^\s*(?:\(|::\s*<)/.test(file.text.slice(token.at + name.length)) &&
-        (called(path, start) ?? declared.path) !== declared.path) block(token, 'disagrees with the typed call');
+        disagrees(path, start)) block(token, 'disagrees with the typed call');
       else if (ours && isGenerated) block(token, 'generated file');
       else if (ours) result.edits.push({ module: path, start, length: hits[0].length, text });
       else result.kept++;
@@ -254,6 +260,11 @@ export function changedMeaning(before: Evidence, after: Evidence, { edits }: Pic
     paths.set(it.path, path);
   }
   if (new Set(paths.values()).size !== paths.size) return 'declarations merged';
+  const calls = (report: Evidence, where: (mark: Mark) => string, renamed: (path: string) => string) =>
+    [...report.sites.map((it) => [where(it), renamed(it.path)].join('\t')),
+      ...report.indirect.map((it) => where(it))].sort().join('\n');
+  if (calls(before, move, (path) => paths.get(path) ?? path) !== calls(after, place, (path) => path))
+    return 'a typed call changed target or position';
   const rows = (list: Named[], where: (mark: Mark) => string, path: (path: string) => string) =>
     list.map((it) => [where(it), it.kind, path(it.path)].join('\t')).sort();
   for (const list of ['refs', 'made'] as const) {

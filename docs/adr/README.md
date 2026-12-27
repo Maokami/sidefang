@@ -12,7 +12,7 @@ A decision record explains a choice future maintainers will need to understand. 
 | [0006](0006-checker-lifetime.md) | Accepted | Keep proof checks fresh across edits and compiler replacements |
 | [0007](0007-field-evidence.md) | Accepted | Attribute dependencies to source occurrences, group reads or printed field terms |
 | [0008](0008-origin-producer.md) | Accepted | Inspect a generator observation in a separate, opt-in trial |
-| [0009](0009-name-identities.md) | Proposed | Name targets only where the resolver settles them, and preview renames from those |
+| [0009](0009-name-identities.md) | Accepted | Use resolved identities for navigation and rename previews |
 
 ## When a record helps
 

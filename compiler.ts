@@ -26,8 +26,11 @@ export function snapshot(root: string, files: Source[]) {
 export type Request = 'check' | 'refs';
 
 // Drivers before the `schema` row emit version 1 and exit on a `refs` request.
-export const schema = (rows: string[]) =>
-  Number(rows.find((row) => row.startsWith('schema\t'))?.split('\t')[1] ?? 1);
+export function schema(rows: string[]) {
+  const versions = rows.filter((row) => row.startsWith('schema\t'));
+  if (!versions.length) return 1;
+  return versions.length === 1 && versions[0] === 'schema\t2' ? 2 : 0;
+}
 
 export function delta(old: Map<string, string>, next: Map<string, string>, root: string, request: Request = 'check') {
   const rows = [];
@@ -98,7 +101,7 @@ export class Compiler {
   async references(files: Map<string, string>, input?: DriverProject) {
     if (!this.names) {
       const rows = await this.check(files, input);
-      this.names = schema(rows) >= 2;
+      this.names = schema(rows) === 2;
       if (!this.names || rows.at(-1) !== 'ok') return rows;
     }
     return this.check(files, input, 'refs');

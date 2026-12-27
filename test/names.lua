@@ -99,7 +99,10 @@ local function check()
     assert(vim.deep_equal(vim.fn.readfile(root .. '/src/util.rt'), util))
   end
   at(4, 'helper(x)')
+  vim.api.nvim_buf_delete(other, { unload = true })
+  assert(not vim.api.nvim_buf_is_loaded(other))
   local diff = run('RattleRenamePreview assist')
+  assert(not vim.api.nvim_buf_is_loaded(other), 'a preview should not load unopened sources')
   assert(diff:find('Rechecked 4 edits', 1, true) and diff:find('+pub fn assist(x: &Item) -> usize { x.n }', 1, true)
     and diff:find('+use crate::util::{assist, Item};', 1, true), diff)
   untouched()
@@ -113,14 +116,22 @@ local function check()
   untouched()
 
   -- Another file's unsaved text changes while the compiler works.
+  vim.fn.bufload(other)
+  assert(vim.wait(5000, function() return vim.lsp.buf_is_attached(other, client.id) end))
+  local function edit_other(text)
+    vim.api.nvim_buf_set_lines(other, 0, 1, false, { text })
+    -- Requesting from the changed buffer flushes Neovim's debounced didChange.
+    client:request('textDocument/hover', {
+      textDocument = { uri = vim.uri_from_bufnr(other) }, position = { line = 1, character = 12 },
+    }, function() end, other)
+  end
   at(4, 'helper(x)')
   local notified
   local notify = vim.notify
   vim.notify = function(text) notified = text end
   seen = nil
   vim.cmd('RattleRenamePreview assist')
-  vim.wait(300)
-  vim.api.nvim_buf_set_lines(other, 0, 1, false, { '// changed' })
+  edit_other('// changed')
   assert(vim.wait(30000, function() return seen or notified end))
   vim.notify = notify
   assert(not seen and notified:find('source changed', 1, true), vim.inspect({ seen, notified }))
@@ -128,8 +139,7 @@ local function check()
   params.name = 'assist'
   local answer
   client:request('proofline/rename', params, function(_, result) answer = result end, 0)
-  vim.wait(300)
-  vim.api.nvim_buf_set_lines(other, 0, 1, false, { '// again' })
+  edit_other('// again')
   assert(vim.wait(30000, function() return answer end))
   assert(#answer.edits == 0 and answer.status:find('Source changed', 1, true), vim.inspect(answer))
 

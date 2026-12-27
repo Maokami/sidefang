@@ -303,7 +303,7 @@ connection.onRequest(
       }
       if (outcome !== 'ok') return [outcome, ...rows.filter((row) => !row.startsWith('schema\t'))].join('\n');
       const found = known ?? names.evidence(rows);
-      crate = { graph: before, target, rows, input, names: found.complete && names.fits(found, input) ? found : undefined };
+      crate = { graph: before, target, rows, input, names: schema(rows) === 2 && found.complete && names.fits(found, input) ? found : undefined };
       if (p.action === 'check')
         return (
           'Compiler check passed · ' +
@@ -377,7 +377,7 @@ connection.onRequest<ProofReply, never>('proofline/rename', async (p: TextDocume
       sameProject(target, driverProject(base, input));
     const rows = await compiler.references(input, target);
     if (!fresh()) return refuse('Source changed · retry');
-    if (schema(rows) < 2) return refuse('This compiler driver has no name evidence · update it to preview a rename');
+    if (schema(rows) !== 2) return refuse('This compiler driver has no name evidence · update it to preview a rename');
     if (rows.at(-1) !== 'ok') return refuse('The crate must pass a compiler check first');
     const found = names.evidence(rows);
     if (!names.fits(found, input)) return refuse('The compiler report does not match the sources');
@@ -391,23 +391,35 @@ connection.onRequest<ProofReply, never>('proofline/rename', async (p: TextDocume
     if (typeof plan === 'string') return refuse(plan);
     if (plan.blocks.length) return refuse('Not every use of ' + plan.name + ' has an identity', plan.blocks.map((it) => {
       const source = own.find((f) => f.name === it.file)!.file.doc.getText().replaceAll('\r\n', '\n');
-      return { uri: uri(it.file), range: byteRange(source, it.start, it.start), reason: it.reason };
+      const range = byteRange(source, it.start, it.start);
+      return { uri: uri(it.file), range, reason: it.reason, lineText: source.split('\n')[range.start.line] };
     }));
     // A process of its own, so nothing that the live session retained can vouch for the edited copy.
     trial = new Compiler(executable!);
     const copy = names.apply(input, plan.edits);
     const after = await trial.references(copy, target);
+    if (schema(after) !== 2) return refuse('The driver changed during the recheck');
     if (after.at(-1) !== 'ok') return refuse('The edited copy does not compile');
     const again = names.evidence(after);
     const changed = names.fits(again, copy) ? names.changedMeaning(found, again, plan) : 'invalid recheck report';
     if (changed) return refuse('The edited copy differs · ' + changed);
     if (!fresh()) return refuse('Source changed · retry');
+    // Send the checked lines once. The client must not open a file, or read a later version, to draw a diff.
+    const lines = new Map<string, { uri: string; row: number; before: string; after: string }>();
+    const edits = plan.edits.map((it) => {
+      const source = input.get(it.module)!;
+      const range = byteRange(source, it.start, it.start + it.length);
+      const row = range.start.line;
+      const key = it.module + '\t' + row;
+      if (!lines.has(key)) lines.set(key, {
+        uri: uri(it.module), row, before: source.split('\n')[row], after: copy.get(it.module)!.split('\n')[row],
+      });
+      return { uri: uri(it.module), range, newText: it.text };
+    });
     return {
       status: 'Rechecked ' + plan.edits.length + ' edits in a separate copy · nothing was applied',
       target: plan.target.path,
-      edits: plan.edits.map((it) => ({
-        uri: uri(it.module), range: byteRange(input.get(it.module)!, it.start, it.start + it.length), newText: it.text,
-      })),
+      edits, lines: [...lines.values()],
       blocks: [],
       notes: ['Proofs were not checked again', 'Crates that depend on this one were not checked'],
     };

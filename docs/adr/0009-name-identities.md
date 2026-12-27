@@ -1,6 +1,6 @@
 # 0009 · Name targets only where the resolver settles them
 
-**Status** Proposed
+**Status** Accepted
 
 **Date** 2026-12-27
 
@@ -28,7 +28,7 @@ For `refs`, a second, one-shot session checks the same files and hands over its 
 
 An associated type takes its trait from the witness of the projection: the solver's `Holds` goal for it, the impl that provides it or the bound among the item's own parameters. With none of these it is a `gap`, even if just one trait has a member of that name. An impl's or a bound's trait comes from the resolved header.
 
-The last row states the number of rows. The host rejects the report if the count differs, a row is malformed, a range is outside its file or a declaration doesn't spell its own name.
+The final name row counts the name records. The host rejects unknown protocol versions, mismatched counts, malformed name or call rows, ranges outside a file and declarations that do not spell their own names.
 
 ### Rename preview
 
@@ -40,7 +40,7 @@ The last row states the number of rows. The host rejects the report if the count
 - a declaration from a macro, a file marked as generated or another crate
 - a name whose identity disagrees with the typed call at the same place
 
-The edits are then checked in a separate copy by a new driver process. Each declaration and name must keep its meaning under the one renaming. A change to any input meanwhile, on disk or in an unsaved buffer, discards the result.
+The edits are checked in a separate copy by a new driver process. Each declaration, name and typed call must keep its meaning under the one renaming. Repeated calls at one macro invocation must survive with the same multiplicity. A change to any source input during the check discards the result. Neovim displays the lines from the two checked snapshots without opening any extra buffers.
 
 We considered matching the unresolved names by spelling when only one candidate exists. That is right until someone adds a second one, and the user can't see the difference. Patching the compiler to record names was unnecessary for these cases.
 
