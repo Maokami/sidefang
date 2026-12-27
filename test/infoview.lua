@@ -138,6 +138,12 @@ local function check()
   api.nvim_exec_autocmds('ColorScheme', {})
   assert(api.nvim_get_hl(0, { name = 'SidefangClaim' }).bold and api.nvim_get_hl(0, { name = 'SidefangLink' }).link)
   assert(not api.nvim_get_hl(0, { name = 'SidefangHeading', link = false }).bg)
+  -- The built-in vim scheme leaves Normal's foreground to the terminal.
+  vim.cmd.colorscheme('vim')
+  assert(not api.nvim_get_hl(0, { name = 'SidefangHeading', link = false }).bg)
+  vim.cmd.colorscheme('default')
+  assert(api.nvim_get_hl(0, { name = 'SidefangHeading', link = false }).fg ==
+    api.nvim_get_hl(0, { name = 'Normal', link = false }).fg)
 
   -- Each outcome of a crate check reads differently and none outlives its inputs.
   assert(checks == 0, 'drawing asked for a theorem check')

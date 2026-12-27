@@ -25,7 +25,8 @@ local function colors()
   }) do
     api.nvim_set_hl(0, 'Sidefang' .. name, { default = true, link = group })
   end
-  api.nvim_set_hl(0, 'SidefangHeading', { default = true, fg = 'fg' })
+  local normal = api.nvim_get_hl(0, { name = 'Normal', link = false })
+  api.nvim_set_hl(0, 'SidefangHeading', { default = true, fg = normal.fg, ctermfg = normal.ctermfg })
   api.nvim_set_hl(0, 'SidefangClaim', { default = true, bold = true })
 end
 colors()
