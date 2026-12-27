@@ -26,6 +26,6 @@ for unit in research/application/*.rs "$export_dir/rattle/compiler/antt-facade/s
 done
 mkdir -p "$export_dir/antt/crates/antt/src/bin"
 cp research/application/native.rs "$export_dir/antt/crates/antt/src/bin/observe.rs"
-cargo build --locked --manifest-path "$export_dir/antt/Cargo.toml" \
+CARGO_PROFILE_DEV_OPT_LEVEL=0 CARGO_INCREMENTAL=0 cargo build --locked --manifest-path "$export_dir/antt/Cargo.toml" \
   --target-dir "$export_dir/target" -p antt --bin observe
 ANTT_ROOT="$export_dir/antt" node dist/test/applications.js --standalone "$export_dir/target/debug/observe"

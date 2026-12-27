@@ -50,6 +50,13 @@ const cases: [string, string, Kind, string?][] = [
 
 const graph = index(files.map(({ name, text }) =>
   scan(TextDocument.create('file:///corpus/proofs/' + name, 'antt', 1, text))));
+
+const claims = new Map([
+  ['counted', 'ℕ'], ['flagged', 'Bool'], ['overloaded', 'Bit'],
+  ['double', 'a + a ≡ b + b'], ['apart', 'a ≡ b'],
+]);
+const subgoals = new Map([['implicit ?rest', 'Bit'], ['rw p ?rest', 'b + b ≡ b + b']]);
+
 // Search the hole's exact conclusion, then the same head with a repeated and with free arguments.
 // A qualified name must lead to its own file. A bare one stands for its first declaration anywhere.
 function structural(name: string, claim: string) {
@@ -120,15 +127,24 @@ async function main() {
       const names = found.names.filter((it) => it.text === name || it.kind === 'refused');
       const identity = names.map((it) => it.kind + ' ' + it.items.join('|'));
       const claim = found.before[0]?.claim;
-      const ok = found.kind === expected && (!head || names.some((it) => {
+      const before = claims.get(hole) ?? 'Box on on';
+      const after = subgoals.get(term);
+      const hits = claim === undefined ? [] : structural(name, claim);
+      const qualified = name === 'Left.shared' || name === 'Right.shared';
+      const resolved = !head || names.some((it) => {
         const [kind, last] = head.split(' ');
         return it.kind === kind && (!last || it.items.length === 1 && it.items[0].endsWith('.' + last));
-      }));
+      });
+      const overloaded = name !== 'on' || names.some((it) => it.items.length === 2 &&
+        ['Bit', 'Switch'].every((type) => it.items.some((item) => item.includes('.' + type + ' '))));
+      const ok = found.kind === expected && found.before.length === 1 && claim === before &&
+        found.after.length === (after === undefined ? 0 : 1) && found.after[0]?.claim === after &&
+        (!qualified || hits.includes(before) === (expected === 'fits')) && resolved && overloaded;
       if (!ok) wrong++;
       console.log(JSON.stringify({
         ok, hole, term, kind: found.kind, reason: found.reason, claim, after: found.after.map((it) => it.claim),
-        identity, structural: claim === undefined ? null : structural(name, claim),
-        ...(ok ? {} : { expected, head, found }),
+        identity, structural: claim === undefined ? null : hits,
+        ...(ok ? {} : { expected, before, expectedAfter: after, head, found }),
       }));
     }
     console.log(JSON.stringify({ cases: cases.length, wrong }));

@@ -96,7 +96,8 @@ jobs:
             python3 research/fields/probe.py
             ANTT_SHA256="$(sha256sum "$ANTT_BIN" | cut -d ' ' -f 1)" \
               node dist/test/searchCorpus.js > "$RUNNER_TEMP/candidate-search.json"
-            bash research/application/check.sh > "$RUNNER_TEMP/applications.jsonl"
+            set -o pipefail
+            bash research/application/check.sh | tee "$RUNNER_TEMP/applications.jsonl"
             export PROOFLINE_DRIVER="$RUNNER_TEMP/build/sidefang-driver"
             export PROOFLINE_STDLIB="$RUNNER_TEMP/build/stdlib"
             export PROOFLINE_WORKSPACE="$RATTLE_ROOT/rattle"
