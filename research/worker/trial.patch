@@ -19,13 +19,18 @@
      asks: Receiver<Ask>,
      made: Sender<Made>,
      opts: crate::appended::Appended<CheckOptions>,
-@@ -85,6 +86,19 @@
+@@ -85,6 +86,24 @@
          let nodes = made.globals.terms().final_lengths()[0];
          let first = self.nodes.get().unwrap_or(nodes);
          self.nodes.set(Some(first));
 +        if let Some(to_trial) = &self.trial {
 +            if nodes > first.saturating_mul(2) || !made.all_caught().is_empty()
 +                || !made.unusable.is_empty() || made.packs_unwritten.is_some() {
++                if std::env::var_os("SIDEFANG_TRIAL_DEBUG").is_some() {
++                    eprintln!("trial: session refused hand (growth={}, caught={}, unusable={}, unwritten={})",
++                        nodes > first.saturating_mul(2), !made.all_caught().is_empty(),
++                        !made.unusable.is_empty(), made.packs_unwritten.is_some());
++                }
 +                return None;
 +            }
 +            let mut made = made;
@@ -39,7 +44,7 @@
          let seen = told.for_the_editor.take()?;
          let made = of_the_root(made, module).for_the_editor(&told.text.borrow(), seen);
          let serves = nodes <= 2 * first && made.all_caught().is_empty();
-@@ -165,6 +179,48 @@
+@@ -165,6 +184,67 @@
      format!("{module} {interfaces:?} {:?}", plugins.absent())
  }
 
@@ -53,7 +58,26 @@
 +    mut opts: CheckOptions,
 +    mut visit: impl FnMut(Vec<ModuleReport>) -> Option<Arc<str>> + Send,
 +) -> Result<(), SessionRefused> {
-+    if opts.carry.is_some() || opts.session_wanted || opts.record_info {
++    let debug = std::env::var_os("SIDEFANG_TRIAL_DEBUG").is_some();
++    if opts.session_wanted || opts.record_info {
++        if debug { eprintln!("trial: incompatible session options"); }
++        return Ok(());
++    }
++    // Rattle trials without records export just the empty Link.nothing library.
++    // Preserve both the carry policy and the interface check on every hand.
++    if let Some(own) = &opts.carry {
++        let library = module.split('.').next().unwrap_or_default();
++        let Some(base) = library.strip_suffix("-crate-proofs") else { return Ok(()) };
++        if !base.starts_with("Rattle-")
++            || !matches!(opts.interfaces, crate::interface::Taken::Unlinked)
++            || !own.interface || !own.hands_back || !own.modules.is_empty()
++            || !own.under.is_empty() || !own.shows_if_filed.is_empty()
++            || own.shows.len() != 1 || !own.shows.contains(&format!("{base}-crate-link-nothing"))
++        {
++            if debug { eprintln!("trial: unsupported interface request"); }
++            return Ok(());
++        }
++    } else if !matches!(opts.interfaces, crate::interface::Taken::LinkedBy(_)) {
 +        return Ok(());
 +    }
 +    opts.places = None;
@@ -88,7 +112,7 @@
  impl Held {
      /// `watches`: files may change between two checks, so all that the session has read is read again before each.
      pub fn new(watches: bool) -> Held {
-@@ -226,6 +282,7 @@
+@@ -226,6 +306,7 @@
              let stack = bytes.map_or(like, antt_terms::StackBudget::at_thread_entry);
              let limits = opts.limits.with_stack(stack);
              let more = More {

@@ -18,7 +18,9 @@ Offer a separate, opt-in [trial worker](../../research/worker/README.md) for a s
 
 The session retains the imported environment. For every edit it gives the checker a new text and releases the previous text's result. Use the same placement, error formatting and input integrity checks as the facade. Bind a reply to its request number, source digest and UTF-8 range. Return one diagnostic. Keep generated goals, application checks and explicit verification on their existing paths.
 
-Only edits on the active hole line can reuse this session. A change to another line, source, module graph, dependency, target, installation or checker profile needs a new cold check. Retire the worker on cancellation, expiry, a bad reply or any uncertainty. Never reuse a request after losing its place in the stream. Follow [ADR 0006](0006-checker-lifetime.md) for the fresh fallback and all claims of verification.
+Restrict reuse to a flat expression ending in a hole, in the same assignment with the same terminator. An opening block comment could hide an export on another line. Rattle also selects generated declarations from hyphenated words in the source, even when the words occur in a comment. Both the host and the checker exclude those edits.
+
+A change to another line, source, module graph, dependency, target, installation or checker profile needs a new cold check. Retire the worker on cancellation, expiry, a bad reply or any uncertainty. Never reuse a request after losing its place in the stream. Follow [ADR 0006](0006-checker-lifetime.md) for the fresh fallback and all claims of verification.
 
 ## Consequences
 

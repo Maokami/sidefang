@@ -180,7 +180,10 @@ class Session {
     const before = base.data.get(key)!.split('\n'), after = text.split('\n');
     if (before.length !== after.length || before.some((row, i) => i !== line && row !== after[i])) return 'other';
     if (this.sequence >= this.limits.checks) return 'other';
-    return holes(after[line]).length === 1 && Buffer.byteLength(text) <= maxText ? 'yes' : 'unsupported';
+    const changed = answer(after[line]);
+    const initial = answer(before[line]);
+    return changed && initial && changed.head === initial.head && changed.tail === initial.tail &&
+      Buffer.byteLength(text) <= maxText ? 'yes' : 'unsupported';
   }
 
   check(text: string, signal?: AbortSignal): Promise<HeldReply> {
@@ -205,12 +208,14 @@ class Session {
   }
 }
 
-function holes(line: string) {
-  return [...line.matchAll(/\?/g)].flatMap(({ index }) => {
-    let end = index + 1;
-    while (end <= line.length && !isHole(line, index, end)) end++;
-    return end <= line.length ? [index] : [];
-  });
+// A comment can hide a later export. A new hyphenated word can change the
+// compiler's choice of generated modules (prover/src/theorem/words.rt).
+// Keep a fixed field and its terminator, with a simple open term in between.
+function answer(line: string) {
+  const match = /^([ \t]*[\p{L}_][\p{L}\p{N}_'-]*[ \t]*=)([ \t\p{L}\p{N}_'.]*)(\?[\p{L}\p{N}_']*)(;?)[ \t]*$/u.exec(line);
+  if (!match || match[1].includes('--')) return;
+  const start = match[1].length + match[2].length;
+  if (isHole(line, start, start + match[3].length)) return { head: match[1], tail: match[4], start };
 }
 
 // The ordinary trial decides eligibility: one hole, in one authored answer file.
@@ -224,7 +229,8 @@ export function target(report: Outcome<unknown>, data: Map<string, string>) {
   const { start, end } = issue.diagnostic.range;
   const line = text?.split('\n')[start.line];
   if (!text || !line || start.line !== end.line || Buffer.byteLength(text) > maxText ||
-      !isDeepStrictEqual(holes(line), [start.character])) return;
+      !isHole(line, start.character, end.character) ||
+      answer(line)?.start !== start.character) return;
   return { file: issue.file, line: start.line, issue };
 }
 

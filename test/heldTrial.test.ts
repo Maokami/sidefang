@@ -70,6 +70,10 @@ test('only one located hole in an authored answer can be held', () => {
   const report = ordinary(text);
   assert.deepEqual(target(report, data), { file, line: 1, issue: report.issues[0] });
   const [issue] = report.issues;
+  const { start, end } = issue.diagnostic.range;
+  const shortened = { start, end: { ...end, character: end.character - 1 } };
+  assert.equal(target({ all: [], issues: [{ ...issue, diagnostic: { ...issue.diagnostic, range: shortened } }] }, data), undefined);
+  assert.equal(target(report, new Map([['app/' + file, text.replace('?goal', '?goal a' + '?'.repeat(50000) + ' ?tail')]])), undefined);
   assert.equal(target({ ...report, all: [{}] }, data), undefined);
   assert.equal(target({ ...report, issues: [issue, issue] }, data), undefined);
   assert.equal(target({ ...report, issues: [{ ...issue, diagnostic: { ...issue.diagnostic, code: 'trial' } }] }, data), undefined);
@@ -188,6 +192,23 @@ test('a filled hole is an ordinary trial and leaves the worker in place', async 
   assert.equal((await run()).held?.check, 2);
   assert.equal(state.cold, 2);
   assert.equal(said().filter((it) => it === 'start').length, 1);
+});
+
+test('an edit that can change module exports or generated inputs needs a full trial', async (t) => {
+  const { state, run, said } = harness(t);
+  const initial = text + 'pub later : T\nlater = h\n-- end -}\n';
+  await run(initial);
+  assert.equal((await run(initial.replace('?goal', 'rw p ?next'))).held?.check, 2);
+  const changes = [
+    '?goal {-', '?goal -}', '?goal --', '?goal ; later = h', 'new-by_hand ?goal',
+    'fresh-agrees-Hidden ?goal', 'new-needs ?goal', '«later» ?goal',
+  ];
+  for (const replacement of changes) {
+    assert.equal((await run(initial.replace('?goal', replacement))).held, undefined, replacement);
+  }
+  assert.equal((await run(initial.replace('f =', 'renamed ='))).held, undefined);
+  assert.equal(state.cold, changes.length + 2);
+  assert.deepEqual(said().filter((item) => item.startsWith('edit ')), ['edit 1', 'edit 2']);
 });
 
 test('a worker that disagrees, exits, hangs or stays silent is replaced by an ordinary trial', async (t) => {

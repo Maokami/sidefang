@@ -86,6 +86,10 @@ def compare(build, release, folder, example):
             worker.terminate()
             worker.communicate()
             raise
+    if os.environ.get("SIDEFANG_TRIAL_DEBUG") == "1":
+        while errors.startswith(b"trial: "):
+            line, _, errors = errors.partition(b"\n")
+            print(line.decode(errors="replace"), file=sys.stderr)
     if worker.returncode != 1 or errors != controls[0]:
         raise ValueError(("changed initial trial", worker.returncode, errors[-1800:]))
     for seq, (data, control) in enumerate(zip(texts, controls), 1):

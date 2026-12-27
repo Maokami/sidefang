@@ -7,6 +7,12 @@ const MAX_TEXT: usize = 1 << 20;
 const MAX_MESSAGE: usize = 1 << 18;
 const MAX_REQUESTS: usize = 64;
 
+fn trace(stage: &str) {
+    if std::env::var_os("SIDEFANG_TRIAL_DEBUG").is_some() {
+        eprintln!("trial: {stage}");
+    }
+}
+
 pub(super) struct Trial {
     pub(super) name: String,
     pub(super) resolver: WithPlugins<'static>,
@@ -26,6 +32,32 @@ fn request(input: &mut impl BufRead, id: usize) -> Option<Arc<str>> {
     let mut bytes = vec![0; size];
     input.read_exact(&mut bytes).ok()?;
     Some(Arc::from(String::from_utf8(bytes).ok()?))
+}
+
+// The full trial selects generated declarations from hyphenated words. A
+// comment or a second field could change a module that is not in this session.
+// Keep the same assignment and permit a flat term ending in a single hole.
+fn answer(line: &str) -> Option<(&str, bool)> {
+    let (head, term) = line.split_once('=')?;
+    let name = head.trim_matches([' ', '\t']);
+    let word = |c: char| c.is_alphanumeric() || matches!(c, '_' | '\'');
+    if !(name.starts_with('_') || name.chars().next()?.is_alphabetic())
+        || name.contains("--")
+        || !name.chars().all(|c| word(c) || c == '-')
+    {
+        return None;
+    }
+    let term = term.trim_end_matches([' ', '\t']);
+    let (prefix, hole) = term.strip_suffix(';').unwrap_or(term).split_once('?')?;
+    if !prefix
+        .chars()
+        .all(|c| word(c) || matches!(c, '.' | ' ' | '\t'))
+        || (!prefix.is_empty() && !prefix.ends_with([' ', '\t', '.']))
+        || !hole.chars().all(word)
+    {
+        return None;
+    }
+    Some((head, term.ends_with(';')))
 }
 
 // Edits elsewhere can affect another module, change selection or require a new
@@ -77,6 +109,7 @@ fn reply(sequence: usize, text: &str, error: &Error) -> Option<()> {
 impl Trial {
     pub(super) fn requested(modules: &BTreeMap<String, u32>) -> Option<String> {
         let name = std::env::var("SIDEFANG_TRIAL_MODULE").ok()?;
+        trace("looking for the authored module");
         (modules.get(&name).copied()? != NO_LOCATION).then_some(name)
     }
 
@@ -89,26 +122,40 @@ impl Trial {
         handles: &Handles,
         intact: impl Fn() -> Result<(), Vec<Error>> + Sync,
     ) -> Option<()> {
+        trace("checking the cold diagnostic");
         let [cold] = observed else { return None };
         let target = &self.name;
         let location = *modules.get(target)?;
         if cold.location_id() != location {
             return None;
         }
-        let source = checked.module(target)?.src.clone();
+        let initial = checked.module(target)?;
+        let source = initial.src.clone();
         let (before, after) = around(&source, cold)?;
+        let shape = answer(&source[before..after])?;
         let (left, right) = (&source[..before], &source[after..]);
         let mut id = 1;
+        trace("waiting for the initial text");
         let mut current = request(&mut std::io::stdin().lock(), id)?;
         if current != source {
             return None;
         }
         let mut report = |rows: Vec<ModuleReport>| {
+            trace("checking the report and its declarations");
             intact().ok()?;
             let mut own = rows.iter().filter(|r| r.name == *target);
-            if own.next()?.src != current || own.next().is_some() {
+            let row = own.next()?;
+            if row.src != current
+                || own.next().is_some()
+                || row.stopped.is_some()
+                || row.decls.len() != initial.decls.len()
+                || row.decls.iter().zip(&initial.decls).any(|(new, old)| {
+                    new.name != old.name || new.status.name() != old.status.name()
+                })
+            {
                 return None;
             }
+            trace("comparing diagnostics");
             let mut errors = rows
                 .iter()
                 .flat_map(|m| errors_in(m, modules.get(&m.name).copied(), names, handles));
@@ -124,6 +171,7 @@ impl Trial {
                 return None;
             }
             drop(rows);
+            trace("sending the checked hole");
             reply(id, &current, &error)?;
             if id >= MAX_REQUESTS {
                 return None;
@@ -131,11 +179,12 @@ impl Trial {
             id += 1;
             current = request(&mut std::io::stdin().lock(), id)?;
             let edited = current.strip_prefix(left)?.strip_suffix(right)?;
-            if edited.contains(['\n', '\r']) {
+            if answer(edited)? != shape {
                 return None;
             }
             Some(current.clone())
         };
+        trace("opening the named session");
         let result = sidefang_trials(
             &mut self.resolver,
             target,
@@ -143,6 +192,9 @@ impl Trial {
             self.options.clone(),
             &mut report,
         );
+        if result.is_err() {
+            trace("checker refused the session");
+        }
         result.ok()
     }
 }

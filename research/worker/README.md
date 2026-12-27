@@ -19,6 +19,10 @@ bash research/checker/build.sh --worker
 python3 -B research/worker/check.py
 ```
 
+If a worker stops before its first reply, run the same check with
+`SIDEFANG_TRIAL_DEBUG=1` to trace startup, the report checks and the first
+reply on stderr. The trace never goes on the diagnostic stream.
+
 The build archives the pin, generates the Rattle objects with the matching release, applies [the session patch](trial.patch) and [facade observer](serve.rs) to the private export, then links a separate compiler.
 The AnTT kernel identity depends on that image. Build its checked logic and standard contracts together. Never copy another compiler's checked cache into this profile.
 The [manifest](manifest.py) binds the worker binary to these inputs, the observer, the adapter and the release. Rebuild in a new directory after any of them change.
@@ -28,12 +32,25 @@ The manifest checks a local installation for accidental changes. It is neither a
 For each fixture it runs four ordinary, uncached release trials. It then replays the same texts through a single worker and requires byte-for-byte agreement with the reconstructed CLI diagnostics.
 An extra edit before the answer must produce no frame. Run `python3 -B research/worker/test_worker.py` for the portable decoder and input checks.
 
+To check a real Neovim session, build the server with `npm run build`, set
+`SIDEFANG_WORKER_BUILD="$CHECKER_BUILD"` in its environment and run
+`nvim --headless -n -i NONE -u nvim.lua -c 'luafile test/held.lua'`.
+The test changes the binder twice in an unsaved buffer, checks the updated
+goals and diagnostics, and verifies the absence of a theorem sign.
+
 ## What is retained
 
 The [runner](../../tools/run-trial-worker.sh) starts one Linux process tree for an immutable snapshot. It rejects precomputed dependency bundles.
 The ordinary trial loads the generated modules, interfaces, checked logic and dependency contracts. The facade keeps that attempt's resolver and options.
 AnTT checks the selected named module with the same imports and a separate hand of the kernel for each text. The I/O thread receives reports and releases them before waiting for the next request.
 Errors use the facade's own span placement and rendering. A request outside the supported scope ends the stream.
+
+Only a simple assignment such as `answer = λ known. ?goal;` is eligible.
+The field name, indentation and final semicolon must stay fixed. The expression
+can contain letters, numbers, spaces, tabs, apostrophes, underscores and dots,
+and must end with one hole. Brackets, comments and new hyphenated names use
+a fresh process because they can affect other modules or the compiler's
+[selection of generated names](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/compiler/proving/prover/src/theorem/words.rt).
 
 ## Transport
 

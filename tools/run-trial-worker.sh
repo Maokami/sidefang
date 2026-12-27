@@ -35,6 +35,10 @@ cleanup() {
 trap 'cleanup' EXIT
 trap 'exit 143' TERM INT HUP
 exec 9<&0
+debug=()
+if [[ ${SIDEFANG_TRIAL_DEBUG:-} == 1 ]]; then
+  debug=(--env SIDEFANG_TRIAL_DEBUG=1)
+fi
 docker run --cidfile "$tmp/id" --init --rm --interactive --pull=never --platform linux/amd64 \
   --network none --memory 3g --cpus 2 --read-only --tmpfs /tmp:rw,size=512m --cap-drop ALL \
   --security-opt no-new-privileges --user "$(id -u):$(id -g)" \
@@ -43,7 +47,7 @@ docker run --cidfile "$tmp/id" --init --rm --interactive --pull=never --platform
   --mount "type=bind,source=$release,target=/release,readonly" \
   --mount "type=bind,source=$snapshot,target=/input,readonly" \
   --mount "type=bind,source=$here/proof-trial.sh,target=/trial.sh,readonly" \
-  --env "SIDEFANG_TRIAL_MODULE=${module%.Lib}" \
+  --env "SIDEFANG_TRIAL_MODULE=${module%.Lib}" "${debug[@]}" \
   debian:bookworm-slim bash -c 'exec bash /trial.sh /work/profile /input "$@" 3>&1' trial "$@" <&9 &
 pid=$!
 status=0
