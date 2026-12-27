@@ -350,3 +350,21 @@ for (const [kind, key] of [
     assert.equal(calls, 2 + names.length);
   });
 }
+
+test('a crate check tells a rejection from a failed run', async (t) => {
+  toolchain(t);
+  const report = 'error: type mismatch\n  --> /input/app/src/main.rt:1:1\n\nfound 1 error\n';
+  const outcomes = [report, 'container stopped', undefined];
+  const service = new ProofGoals(async () => {
+    if (!outcomes.length) throw Error('Theorem check failed · timeout');
+    return { all: [], failure: outcomes.shift() };
+  });
+  const verify = async () => {
+    const { verified, rejected } = await service.verify('/project', sources(), file);
+    return { verified, rejected };
+  };
+  assert.deepEqual(await verify(), { verified: false, rejected: true });
+  assert.deepEqual(await verify(), { verified: false, rejected: false });
+  assert.deepEqual(await verify(), { verified: true, rejected: undefined });
+  assert.deepEqual(await verify(), { verified: false, rejected: undefined });
+});

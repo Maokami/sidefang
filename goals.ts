@@ -7,7 +7,7 @@ import type { Range } from 'vscode-languageserver/node';
 import type { Source } from './language';
 import { snapshot } from './compiler';
 import { project, sameSnapshot } from './workspace';
-import { candidateEvidence, replacementRange, trialIssues, type TrialIssue } from './trialIssues';
+import { candidateEvidence, isRejection, replacementRange, trialIssues, type TrialIssue } from './trialIssues';
 import { toolchainIdentity, TrialSession } from './trialSession';
 import { printTrace } from './fieldTrace';
 import { observeOrigin } from './compilerOrigin';
@@ -399,7 +399,7 @@ export class ProofGoals {
         return {
           status: 'Theorem check failed · ' + reason.slice(0, 800) +
             (detached ? ' · detached snapshot, BUILD not used' : ''),
-          evidence, detached, verified: false,
+          evidence, detached, verified: false, rejected: isRejection(result.failure),
         };
       }
       return {
@@ -447,7 +447,7 @@ export class ProofGoals {
         status:
           (issues?.length ? 'Trial diagnostics' : goals.length ? 'Compiler trial' : 'No goals reported') +
           ' · ' + where +
-          ' · no proof verdict' +
+          ' · this trial gives no proof verdict' +
           (response.detached ? ' · detached snapshot, BUILD not used' : ''),
         goals,
         detached: response.detached,

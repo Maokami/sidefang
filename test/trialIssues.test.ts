@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { trialIssues } from '../trialIssues';
+import { isRejection, trialIssues } from '../trialIssues';
 
 test('hole diagnostics match the actual excerpt and convert scalar positions to UTF-16', () => {
   const report = [
@@ -22,4 +22,18 @@ test('hole diagnostics match the actual excerpt and convert scalar positions to 
   });
   assert.deepEqual(trialIssues(report.replaceAll('𝓁λ', 'ab'), data), []);
   assert.deepEqual(trialIssues(report.replaceAll('app/', 'deps/x/'), data), []);
+});
+
+test('only a compiler report with its count is a rejection', () => {
+  const report = 'error: type mismatch\n  --> /input/app/proofs/Lib.antt:1:1\n\nfound 1 error\n';
+  assert.equal(isRejection(report), true);
+  assert.equal(isRejection('note: building\n' + report), true);
+  const block = 'error: type mismatch\n  --> /input/app/proofs/Lib.antt:12:3\n   |\n12 | f = x;\n   |   ^^^\n';
+  const rest = 'x'.repeat(262144);
+  assert.equal(isRejection('note: building\n' + block + rest), true);
+  assert.equal(isRejection(block), false, 'neither cut nor counted');
+  for (const part of ['', 'error: ', 'error: type mismatch\n', block.slice(0, -5)])
+    assert.equal(isRejection(part + rest), false, part);
+  for (const other of ['', 'docker: Cannot connect to the Docker daemon', 'error: killed', 'mktemp: No space left'])
+    assert.equal(isRejection(other), false, other);
 });
