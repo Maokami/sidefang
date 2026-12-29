@@ -3,6 +3,7 @@ import { fork } from 'node:child_process';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import test from 'node:test';
 import { CancellationTokenSource, createMessageConnection, StreamMessageReader, StreamMessageWriter } from 'vscode-languageserver/node';
 import { URI } from 'vscode-uri';
@@ -18,7 +19,10 @@ if (process.argv[2] === '--server') {
     goals: [], timeline: [], detached: false, status: 'fixture',
     issues: [{ file: proof, diagnostic: { range, code: 'hole', message: 'this hole needs `X`' } }],
   });
+  let checks = 0;
   ProofGoals.prototype.verify = async (_root, _files, _file, candidate) => {
+    if (!candidate && ++checks === 2) return { status: 'tool failed', passed: false };
+    if (!candidate && checks === 3) return { status: 'rejected', passed: false, rejected: true, detached: false, evidence: undefined };
     if (candidate?.text === 'paused') {
       const resume = once(process, 'message');
       process.send!('checking');
@@ -27,10 +31,21 @@ if (process.argv[2] === '--server') {
     return { status: 'fixture', passed: true, detached: false };
   };
   require('../server');
-} else test('a successful check cannot grant an edit after LSP cancellation or supersession', { timeout: 15000 }, async t => {
-  const root = path.resolve(__dirname, '../../test/corpus/operation-links-v1');
+} else test('LSP keeps identical hole snapshots and rejects stale or superseded candidates', { timeout: 15000 }, async t => {
+  const workspace = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sidefang-delivery-')));
+  t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
+  const root = path.join(workspace, 'probe');
+  const dependency = path.join(workspace, 'dep');
+  for (const dir of [root, dependency])
+    fs.cpSync(path.resolve(__dirname, '../../test/corpus/operation-links-v1'), dir, { recursive: true });
+  fs.writeFileSync(path.join(root, 'BUILD'), 'rattle_library(name = "probe", deps = ["//dep"])');
+  fs.writeFileSync(path.join(dependency, 'BUILD'), 'rattle_library(name = "dep")');
+  fs.mkdirSync(path.join(root, 'proofs'), { recursive: true });
+  fs.writeFileSync(path.join(root, proof), '?goal');
+  fs.writeFileSync(path.join(root, 'proofs/Other.antt'), '');
+  fs.writeFileSync(path.join(root, 'proofs/Changed.antt'), '');
   const child = fork(__filename, ['--server'], {
-    silent: true, env: { ...process.env, SIDEFANG_WORKSPACE: root, SIDEFANG_DRIVER: '', SIDEFANG_TOOLCHAIN: '' },
+    silent: true, env: { ...process.env, SIDEFANG_WORKSPACE: workspace, SIDEFANG_DRIVER: '', SIDEFANG_TOOLCHAIN: '' },
   });
   child.stderr!.pipe(process.stderr);
   const rpc = createMessageConnection(new StreamMessageReader(child.stdout!), new StreamMessageWriter(child.stdin!));
@@ -44,10 +59,28 @@ if (process.argv[2] === '--server') {
     return { uri };
   }
   const source = await open('src/lib.rt', 'rattle', fs.readFileSync(path.join(root, 'src/lib.rt'), 'utf8'));
-  const textDocument = await open(proof, 'antt', '?goal');
   const cursor = { textDocument: source, position: { line: 4, character: 20 } };
-  await rpc.sendRequest('proofline/goals', { ...cursor, remaining: true });
+  const remaining = () => rpc.sendRequest<{ revision: number; dependencyRoots: string[] }>(
+    'proofline/goals', { ...cursor, remaining: true });
+  const goals = await remaining();
+  const textDocument = await open(proof, 'antt', '?goal');
   const params = { textDocument, position: range.start, apply: true };
+  const attempt = () => rpc.sendRequest<Reply>('proofline/try', { ...params, term: 'current' });
+  assert.ok((await attempt()).edit, 'opening the reported proof preserves the hole');
+  await open('proofs/Other.antt', 'antt', '');
+  assert.ok((await attempt()).edit, 'opening identical inputs preserves the hole');
+  const verify = () => rpc.sendRequest<typeof goals & { proofState: string; rejected: boolean }>('proofline/verify', cursor);
+  const verified = await verify();
+  assert.equal(verified.proofState, 'crate');
+  const unavailable = await verify();
+  assert.equal(unavailable.proofState, 'unavailable');
+  assert.equal(unavailable.rejected, false);
+  const rejected = await verify();
+  assert.equal(rejected.proofState, 'failed');
+  assert.equal(rejected.rejected, true);
+  assert.deepEqual(goals.dependencyRoots, [URI.file(dependency).toString()]);
+  assert.deepEqual(verified.dependencyRoots, goals.dependencyRoots);
+  assert.equal(verified.revision, goals.revision);
   for (const reason of ['cancel', 'supersede']) {
     const token = new CancellationTokenSource();
     const checking = once(child, 'message');
@@ -68,4 +101,12 @@ if (process.argv[2] === '--server') {
     assert.equal(old.stale, true, reason);
     assert.equal(old.edit, undefined, reason);
   }
+  await open('proofs/Changed.antt', 'antt', '-- unsaved');
+  assert.equal((await attempt()).edit, undefined, 'opening changed inputs retires the hole');
+  assert.notEqual((await remaining()).revision, goals.revision);
+  assert.ok((await attempt()).edit);
+  fs.appendFileSync(path.join(dependency, 'src/lib.rt'), '\n');
+  assert.equal((await attempt()).edit, undefined, 'a dependency change retires the hole');
+  fs.symlinkSync(path.join(root, 'src/lib.rt'), path.join(dependency, 'src/linked.rt'));
+  assert.equal((await remaining()).dependencyRoots, undefined, 'linked sources require broader invalidation');
 });

@@ -8,6 +8,7 @@ import type {
   TextDocumentIdentifier,
 } from 'vscode-languageserver/node';
 
+import fs from 'node:fs';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { URI } from 'vscode-uri';
@@ -27,6 +28,7 @@ import { proofChildren, proofSummary, proofTrace, proofTree } from './proofTree'
 import { fieldAt, proofField, proofRefs } from './proofRefs';
 import { proofSearch, termDefinitions } from './proofSearch';
 import { ProofGoals } from './goals';
+import { dependencyRoots } from './installation';
 import { describeApplication, observerBuild, type ApplicationEvidence } from './application';
 import { configureEnvironment, crateIndex, holeAt, substitute, validTerm, theoremVerdict } from './analysis';
 import { parseFoundationObligations, type FoundationGoalKey } from './foundation';
@@ -101,23 +103,35 @@ function clearChecks(includeProof = true) {
   dirty.forEach(publish);
 }
 
-function publishTrial(base: string, issues: { file: string; diagnostic: Diagnostic }[]) {
+function publishTrial(issues: { uri: string; diagnostic: Diagnostic }[]) {
   proofRevision = revision;
-  for (const uri of opened.keys()) {
-    const name = path.relative(base, URI.parse(uri).fsPath);
-    const messages = issues.filter((issue) => issue.file === name).map((issue) => issue.diagnostic);
-    if (JSON.stringify(proofDiagnostics.get(uri) ?? []) === JSON.stringify(messages)) continue;
-    if (messages.length) proofDiagnostics.set(uri, messages);
+  const next = new Map<string, Diagnostic[]>();
+  for (const { uri, diagnostic } of issues) {
+    if (!next.has(uri)) next.set(uri, []);
+    next.get(uri)!.push(diagnostic);
+  }
+  // A jump to a reported hole may be the first time its file is opened.
+  for (const uri of new Set([...proofDiagnostics.keys(), ...next.keys()])) {
+    const messages = next.get(uri);
+    if (isDeepStrictEqual(proofDiagnostics.get(uri), messages)) continue;
+    if (messages) proofDiagnostics.set(uri, messages);
     else proofDiagnostics.delete(uri);
     publish(uri);
   }
 }
+
 documents.onDidChangeContent(({ document }) => {
   edit++;
-  if (opened.has(document.uri)) trials.invalidate(true, 'edit');
-  clearChecks();
+  const changed = opened.has(document.uri);
+  if (changed) trials.invalidate(true, 'edit');
+  clearChecks(changed);
   const file = scan(document);
   opened.set(document.uri, file);
+  if (!changed && proofDiagnostics.size) {
+    // The strict graph invalidates evidence if the overlay differs from disk
+    // or any other trial input has changed since the report.
+    try { graph(file, true); } catch { clearChecks(); }
+  }
   publish(document.uri);
 });
 documents.onDidClose(({ document }) => {
@@ -370,6 +384,17 @@ connection.onRequest('proofline/scope', (p: TextDocumentPositionParams) => {
   };
 });
 
+function dependencyUris() {
+  const target = index.target;
+  if (!target || target.detached) return;
+  try {
+    // An individual source link may point outside its crate. Keep workspace-wide
+    // invalidation when the editor cannot track all inputs by directory.
+    for (const file of target.locations.values()) if (fs.lstatSync(file).isSymbolicLink()) return;
+    return dependencyRoots(target.locations).map(dir => URI.file(dir).toString());
+  } catch { return; }
+}
+
 connection.onRequest<ProofReply, never>('proofline/verify', async (p: { textDocument: TextDocumentIdentifier; revision?: number }) => {
   const file = active(p);
   if (!root || companion || !file.rt) return { verified: false, status: 'Open a Rattle crate' };
@@ -385,7 +410,8 @@ connection.onRequest<ProofReply, never>('proofline/verify', async (p: { textDocu
   const { verified, proofState } = theoremVerdict(revision, issued, current, result);
   if (proofState === 'invalidated')
     return { verified: false, stale: true, proofState, revision, status: 'Sources changed, retry' };
-  return { status: result.status, detached: result.detached, rejected: proofState === 'failed', verified, revision, proofState };
+  return { status: result.status, detached: result.detached, rejected: proofState === 'failed', verified, revision, proofState,
+    dependencyRoots: dependencyUris() };
 });
 
 function reportedHole(file: Source, position: Position) {
@@ -483,14 +509,15 @@ connection.onRequest<ProofReply, never>(
       () => issuedEdit === edit && issued === revision, issued);
     if (opened.get(file.doc.uri) !== file || graph(file, true) !== before)
       return { status: 'Sources changed, retry', goals: [], revision };
-    if (!('ownerOrdinal' in result) || !result.timeline) return { ...result, revision };
+    const dependencyRoots = dependencyUris();
+    if (!('ownerOrdinal' in result) || !result.timeline) return { ...result, revision, dependencyRoots };
     const focus = navigation.focus(before, file, file.doc.offsetAt(p.position));
     const owner = focus ? before.functions.indexOf(focus) + 1 : 0;
     const proofState = evidence({ revision, owner }, { revision: issued, owner: result.ownerOrdinal },
       p.remaining ? 'remaining' : 'generated', result.detached === false, result.goals.length);
     if (proofState === 'invalidated') return { status: 'Scope changed, refresh goals', goals: [], proofState, revision };
-    if (p.remaining && result.issues) publishTrial(root, result.issues);
-    return { ...result, revision, proofState };
+    if (p.remaining && result.issues) publishTrial(result.issues);
+    return { ...result, revision, proofState, dependencyRoots };
   },
 );
 
