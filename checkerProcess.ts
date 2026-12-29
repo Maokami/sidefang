@@ -40,7 +40,12 @@ export function runChecker(
       signal.removeEventListener('abort', stop);
       clearTimeout(deadline);
       clearTimeout(force);
-      if (!force) return resolve({ error, stdout, stderr });
+      if (!force) {
+        // execFile can stop the adapter before its own cleanup trap runs.
+        if (error?.signal || error?.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER')
+          return void stopContainer(dir).then(() => resolve({ error, stdout, stderr }), reject);
+        return resolve({ error, stdout, stderr });
+      }
       void stopContainer(dir).then(() => reject(Error(signal.aborted ? 'Trial superseded' : 'Checker timed out')), reject);
     });
     const deadline = setTimeout(stop, options.timeout).unref();

@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { TextDocument } from 'vscode-languageserver-textdocument';
+import { runChecker } from '../checkerProcess';
 import { Compiler } from '../compiler';
 import { Workbench } from '../workbench';
 import { index } from '../navigation';
@@ -183,6 +184,26 @@ test('cancelling queued and running candidates preserves shared trials and expli
   assert.equal((await verify).passed, true);
   assert.equal((await query()).reused, true);
   assert.deepEqual(calls, ['remaining:?hole', 'verify:active', 'verify:?hole']);
+});
+
+test('output overflow and signals retire the private container and preserve the error', async t => {
+  toolchain(t);
+  const dir = process.env.PROOFLINE_TOOLCHAIN!;
+  const original = process.env.PATH;
+  t.after(() => { process.env.PATH = original; });
+  fs.writeFileSync(path.join(dir, 'docker'), '#!/bin/sh\necho "$@" > "$(dirname "$0")/stopped"\n', { mode: 0o700 });
+  process.env.PATH = dir + ':/usr/bin:/bin';
+  const id = 'b'.repeat(64);
+  fs.writeFileSync(path.join(dir, '.sidefang-cid'), id);
+  for (const script of ["process.stdout.write('a'.repeat(4096))", "process.kill(process.pid, 'SIGTERM')"]) {
+    const result = await runChecker(process.execPath, ['-e', script], dir, new AbortController().signal,
+      { timeout: 5000, maxBuffer: 64 });
+    assert(result.error);
+    assert.equal(result.error.signal || result.error.code,
+      script.includes('stdout') ? 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' : 'SIGTERM');
+    assert.equal(fs.readFileSync(path.join(dir, 'stopped'), 'utf8').trim(), 'container kill ' + id);
+    fs.unlinkSync(path.join(dir, 'stopped'));
+  }
 });
 
 test('a stubborn trial is reaped by private container ID before the next check starts', { timeout: 10000 }, async t => {
