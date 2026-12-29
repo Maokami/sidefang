@@ -1,4 +1,4 @@
-import type { Range } from 'vscode-languageserver/node';
+import type { Position, Range } from 'vscode-languageserver/node';
 import { anttBoundary, type TextDiagnostic } from './language';
 
 export type TrialIssue = { file: string; diagnostic: TextDiagnostic };
@@ -15,27 +15,29 @@ export function isHole(line: string, start: number, end: number) {
     );
 }
 
-// A proof expression is confined to one line. LSP columns and JS string
-// lengths both count UTF-16 code units, including for the replacement.
+// The reported hole is one token. A saved preview can replace it with several
+// lines, so compare the unchanged prefix and suffix in the normalized snapshot.
 export function replacementRange(original: string, overlay: string, { start, end }: Range): Range {
   const lines = original.split('\n');
-  const before = lines[start.line];
-  const after = overlay.split('\n')[start.line];
-  const limit = end.character + overlay.length - original.length;
-  if (
-    start.line !== end.line ||
-    !before ||
-    !after ||
-    limit <= start.character ||
-    !isHole(before, start.character, end.character)
-  )
-    throw Error('Expected a single proof hole');
-  lines[start.line] =
-    before.slice(0, start.character) +
-    after.slice(start.character, limit) +
-    before.slice(end.character);
-  if (lines.join('\n') !== overlay) throw Error('Candidate changed outside the selected hole');
-  return { start: { ...start }, end: { line: start.line, character: limit } };
+  const line = lines[start.line];
+  if (!Number.isSafeInteger(start.line) || start.line !== end.line || !line ||
+      !isHole(line, start.character, end.character)) throw Error('Expected a single proof hole');
+  let offset = 0;
+  for (let i = 0; i < start.line; i++) offset += lines[i].length + 1;
+  const from = offset + start.character;
+  const tail = offset + end.character;
+  const until = tail + overlay.length - original.length;
+  if (until <= from || original.slice(0, from) !== overlay.slice(0, from) ||
+      original.slice(tail) !== overlay.slice(until))
+    throw Error('Candidate changed outside the selected hole');
+  const rows = overlay.slice(from, until).split('\n');
+  return {
+    start: { ...start },
+    end: {
+      line: start.line + rows.length - 1,
+      character: (rows.length === 1 ? start.character : 0) + rows.at(-1)!.length,
+    },
+  };
 }
 
 // The CLI prints one-based Unicode scalar columns. Only match files and
@@ -130,14 +132,10 @@ export function candidateEvidence(
 ): CandidateEvidence {
   const issues = completeIssues(report, data);
   if (!issues) return { kind: 'inconclusive', issues: [] };
+  const before = (a: Position, b: Position) => a.line < b.line || a.line === b.line && a.character < b.character;
   const overlaps = (issue: TrialIssue) => {
     const { start, end } = issue.diagnostic.range;
-    return (
-      issue.file === file &&
-      start.line === edit.start.line &&
-      start.character < edit.end.character &&
-      end.character > edit.start.character
-    );
+    return issue.file === file && before(start, edit.end) && before(edit.start, end);
   };
   const local = issues.find((issue) => issue.diagnostic.code !== 'hole' && overlaps(issue));
   if (local) return { kind: 'atCandidate', issues: [local, ...issues.filter((i) => i !== local)] };
