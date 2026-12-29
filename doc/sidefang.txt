@@ -92,7 +92,9 @@ opens a unique declaration or source occurrence.
 
 Press Enter on "Check details" for the trial status, snapshot, driver and
 exact column, and on "Related source" for inferred links. Both stay as you
-left them while you move. Warnings, holes and diagnostics are never folded.
+left them while you move. Warnings and expected types stay visible. If a
+generated goal is restored, "Check details" separates its trial from the
+current answer's diagnostics.
 The last rows list the keys that work on the current selection.
 
 Colors come from Sidefang groups such as SidefangTitle, SidefangHeading,
@@ -153,8 +155,11 @@ at the end of the record. Move to the hole and press \G for its expected type.
 In an AnTT answer, \g loads facts for completion of known. and nested fields.
 Use |i_CTRL-X_CTRL-O| for completion. Hover a field to inspect its type.
 Run \G to get diagnostics for proof holes such as ?goal. Use \n and \N to
-visit holes in that report. Refresh after editing. A trial can omit holes
-outside its scope or in terms the checker did not reach.
+visit holes in the current report. Run \G if it expires. The selected hole
+comes first, with its name, expected type and available context. In Insert
+mode the caret just after a hole also selects it when unique. Press Enter on
+"Context" to fold or open it. A trial can omit holes outside its scope or in
+terms the checker did not reach.
 
 :RattleSuggest lists visible names and earlier helpers in the same file.
 Choose one, edit the suggested application and preview it. Source suggestions
@@ -186,9 +191,10 @@ temporary copy. Omit the term for a prompt. This checks the crate theorem,
 so other errors can block it. :RattleTry! [term] checks again and replaces
 the hole in this buffer only on success. It leaves the edit unsaved.
                                                               *sidefang-held*
-With SIDEFANG_WORKER_BUILD set to a build from research/worker, a
-:RattleGoals! result with one hole in a simple assignment can start a
-private trial worker. For example, change "field = λ known. ?answer;" to
+With SIDEFANG_WORKER_BUILD set to a build from research/worker, :RattleGoals!
+can start a private trial worker. The v2 worker supports up to eight holes
+in one answer file, each on its own simple assignment line. The v1 worker
+supports one hole. For example, change "field = λ known. ?answer;" to
 "field = λ prior. ?answer;". The panel says "rechecked in session" when
 the worker checks the new text. A change outside the expression, a comment
 or a filled hole runs an ordinary trial. The worker ends after three idle

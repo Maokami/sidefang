@@ -267,11 +267,10 @@ local function draw(panel, rows, diagnostics, native, result, again)
     local function showIssue(issue)
       local hole = issue.diagnostic.code == 'hole'
       local spot = issue.file .. ':' .. (issue.range.start.line + 1)
-      if chosen == issue then
-        pair(('Hole %d / %d'):format(index, count), spot, issue, 'SidefangProblem', 'SidefangLink')
-      else
-        pair(hole and 'Hole' or 'Compiler diagnostic', spot, issue, 'SidefangProblem', 'SidefangLink')
-      end
+      local label = chosen == issue and ('Hole %d / %d'):format(index, count) or hole and 'Hole' or 'Compiler diagnostic'
+      local name = hole and holes.name(issue)
+      if name then label = label .. ' · ' .. focus.clip(name, math.max(8, width - #label - 3)) end
+      pair(label, spot, issue, 'SidefangProblem', 'SidefangLink')
       local message = vim.split(issue.diagnostic.message, '\n', { plain = true })
       local claim = hole and message[1]:match('^this hole needs `(.*)`$')
       if claim then
@@ -281,11 +280,11 @@ local function draw(panel, rows, diagnostics, native, result, again)
       -- The hole under the cursor is being worked on. Others keep their goal
       -- in view and their context one key away.
       local open = not claim or chosen == issue
-      if not open and #message > 0 then
+      if claim and #message > 0 then
         local key = ('%s:%d:%d'):format(issue.uri, issue.range.start.line, issue.range.start.character)
-        open = panel.expanded[key]
+        if panel.expanded[key] ~= nil then open = panel.expanded[key] end
         add((open and '  ▾ ' or '  ▸ ') .. ('Context (%d)'):format(#message), nil, 'SidefangHeading')
-        actions[#lines] = function() toggle(key) end
+        actions[#lines] = function() panel.expanded[key] = not open end
       end
       if open then
         for _, line in ipairs(message) do add('    ' .. line, issue) end
@@ -389,16 +388,20 @@ local function draw(panel, rows, diagnostics, native, result, again)
       local open = panel.folds.details == true
       fold('details', open, 'Check details')
       if open then
-        for _, line in ipairs(vim.split(result.status, '\n', { plain = true })) do add('  ' .. line, nil, 'SidefangMuted') end
+        local function trial(report, label)
+          local facts = { label }
+          if report.reused then facts[#facts + 1] = 'reused' elseif report.held then facts[#facts + 1] = 'rechecked in session' end
+          if report.worker then facts[#facts + 1] = 'worker ' .. report.worker end
+          if report.proofState and report.revision then facts[#facts + 1] = 'snapshot ' .. report.revision end
+          if #facts > 1 or result.liveTrial then add('  ' .. table.concat(facts, ' · '), nil, 'SidefangMuted') end
+          for _, line in ipairs(vim.split(report.status, '\n', { plain = true })) do add('  ' .. line, nil, 'SidefangMuted') end
+          if driver_labels[report.driver] then add('  ' .. driver_labels[report.driver], nil, 'SidefangMuted') end
+        end
+        trial(result, result.liveTrial and 'Generated goal' or 'Trial')
+        if result.liveTrial then trial(result.liveTrial, 'Current answer') end
         if state == 'verified' then
           for _, line in ipairs(vim.split(check.status, '\n', { plain = true })) do add('  ' .. line, nil, 'SidefangMuted') end
         end
-        if driver_labels[result.driver] then add('  ' .. driver_labels[result.driver], nil, 'SidefangMuted') end
-        local facts = {}
-        if result.reused then facts[#facts + 1] = 'reused' elseif result.held then facts[#facts + 1] = 'rechecked in session' end
-        if result.worker then facts[#facts + 1] = 'worker ' .. result.worker end
-        if result.proofState and result.revision then facts[#facts + 1] = 'snapshot ' .. result.revision end
-        if #facts > 0 then add('  Trial · ' .. table.concat(facts, ' · '), nil, 'SidefangMuted') end
         if step then
           local label, color = progress.describe(step)
           add(('  %s · %s · %s'):format(step.kind, step.label, label), nil, color)
@@ -532,7 +535,11 @@ local function ask(panel, win, reason)
   local params = vim.lsp.util.make_position_params(win, client.offset_encoding)
   local tick = api.nvim_buf_get_changedtick(source)
   local input = { client = client, buf = source, tick = tick, params = params, cursor = cursor }
-  if proof then input.stamps = inputs(client) end
+  if proof then
+    input.stamps = inputs(client)
+    -- The user may enter the panel or leave Insert mode before a redraw.
+    input.insert = api.nvim_get_current_win() == win and vim.fn.mode() == 'i'
+  end
   local serial
   if panel then
     panel.request = input
@@ -588,6 +595,7 @@ local function ask(panel, win, reason)
     finish_progress(err, reply)
     result = err and { status = err.message, goals = {} } or reply
     result.origin, result.remaining = input, remaining and not live_trial
+    if not err then result.liveTrial = live_trial end
     if proof and remaining then live.finish(panel, not err and live_trial or result) end
     render(rows, result)
   end
