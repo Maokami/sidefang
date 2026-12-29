@@ -20,10 +20,10 @@ export function configureEnvironment() {
   }
 }
 
-function trialPath(root: string, name: string, rt: boolean) {
+function trialPath(root: string, name: string) {
   const relative = path.relative(root, name);
   if (/[\r\n\t]/.test(relative)) return false;
-  return rt ? /^src\/.+\.rt$/.test(relative) : /^(proofs|specs|lemmas)\/.+\.antt$/.test(relative);
+  return /^src\/.+\.rt$/.test(relative) || /^(proofs|specs|lemmas)\/.+\.antt$/.test(relative);
 }
 
 // Bound disk reads to the current crate. Open buffers always win over disk.
@@ -54,31 +54,39 @@ function* sources(dir: string, depth = 0, strict = false): Generator<string> {
 export function crateIndex(onChange?: (revision: number) => void) {
   const opened = new Map<string, Source>(),
     disk = new Map<string, { file: Source; stamp: string }>();
+  function* buffers(current?: Source) {
+    if (current) yield current;
+    for (const file of opened.values()) if (file !== current) yield file;
+  }
   function* files(root: string | null | undefined, current?: Source, strict = false) {
     let budget = 4 * 1024 * 1024,
       count = 0;
-    const included = (file: Source) => {
-      if (!root) return true;
-      const uri = URI.parse(file.doc.uri);
-      return uri.scheme === 'file' && trialPath(root, uri.fsPath, file.rt);
-    };
-    const scoped = strict || (current && included(current));
-    if (strict && current && !included(current)) throw Error('Document outside the active trial inputs');
-    if (current) yield current;
-    for (const f of opened.values()) {
-      if (scoped && !included(f)) continue;
+    const overlays = new Set<string>();
+    const scoped = strict || (current && root && trialPath(root, URI.parse(current.doc.uri).fsPath));
+    for (const f of buffers(current)) {
+      const uri = URI.parse(f.doc.uri);
+      if (scoped && root && (uri.scheme !== 'file' || !trialPath(root, uri.fsPath))) {
+        if (strict && f === current) throw Error('Document outside the active trial inputs');
+        continue;
+      }
+      if (uri.scheme === 'file') {
+        const key = URI.file(path.resolve(uri.fsPath)).toString();
+        if (strict && f.rt !== uri.fsPath.endsWith('.rt')) throw Error('Unexpected language for ' + uri.fsPath);
+        if (strict && overlays.has(key)) throw Error('Duplicate buffers for ' + uri.fsPath);
+        overlays.add(key);
+      }
       if (strict) {
         const size = Buffer.byteLength(f.doc.getText());
         if (++count > 300 || size > 512 * 1024 || (budget -= size) < 0)
           throw Error('Open inputs exceed the trial snapshot limit');
       }
-      if (f !== current) yield f;
+      yield f;
     }
     if (!root || root === path.parse(root).root) return;
     for (const name of sources(root, 0, strict)) {
-      if (scoped && !trialPath(root, name, name.endsWith('.rt'))) continue;
+      if (scoped && !trialPath(root, name)) continue;
       const uri = URI.file(name).toString();
-      if (opened.has(uri)) continue;
+      if (overlays.has(uri)) continue;
       if (++count > 300) {
         if (strict) throw Error('Crate exceeds the 300 file limit');
         return;

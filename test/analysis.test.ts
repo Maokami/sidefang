@@ -109,3 +109,24 @@ test('only a current attached theorem can report verified', () => {
     }
   }
 });
+
+test('an incorrectly typed buffer or URI alias cannot hide or duplicate a trial input', t => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sidefang-overlay-')));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const file = path.join(root, 'proofs/Lib.antt');
+  fs.mkdirSync(path.dirname(file));
+  fs.writeFileSync(file, 'fromDisk');
+  const uri = URI.file(file).toString(), alias = uri.replace('Lib.antt', '%4Cib.antt');
+  const index = crateIndex();
+  const read = () => index.graph(root, undefined, true);
+  const open = (key: string, language: string) =>
+    index.opened.set(key, scan(TextDocument.create(key, language, 1, 'fromEditor')));
+  assert.equal(read().files[0].doc.getText(), 'fromDisk');
+  open(uri, 'rattle');
+  assert.throws(read, /language/);
+  index.opened.clear();
+  open(alias, 'antt');
+  assert.deepEqual(read().files.map(file => file.doc.getText()), ['fromEditor']);
+  open(uri, 'antt');
+  assert.throws(read, /Duplicate/);
+});
