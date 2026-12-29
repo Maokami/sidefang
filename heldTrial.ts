@@ -110,10 +110,11 @@ class Session {
   // Settles once the worker has repeated the ordinary trial's diagnostic.
   readonly ready: Promise<void>;
   booting = true;
+  lines: number[] = [];
 
   constructor(
     launch: Launch, private build: string, private trial: Trial,
-    readonly file: string, readonly lines: number[], control: TrialIssue[], private limits: Limits,
+    readonly file: string, control: Promise<Outcome<unknown>>, private limits: Limits,
     write: (dir: string) => void,
   ) {
     this.dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sidefang-held-'));
@@ -141,8 +142,16 @@ class Session {
     // Compiler text on stderr is the control's diagnostic, never an answer.
     this.child.stderr.resume();
     this.child.stdout.on('data', (bytes: Buffer) => this.receive(bytes));
-    this.ready = this.check(trial.data.get('app/' + file)!).then(({ issues }) => {
-      if (!isDeepStrictEqual(issues, control)) throw Error('Worker disagrees with the ordinary trial');
+    const ordinary = control.then(report => {
+      const found = target(report, trial.data);
+      if (trial.signal.aborted || !found || file !== found.file || !supports(build, found.lines.length))
+        throw Error('Ordinary trial did not confirm the worker target');
+      this.lines = found.lines;
+      return found.issues;
+    });
+    const first = this.check(trial.data.get('app/' + file)!);
+    this.ready = Promise.all([ordinary, first]).then(([expected, { issues }]) => {
+      if (!isDeepStrictEqual(issues, expected)) throw Error('Worker disagrees with the ordinary trial');
       this.booting = false;
     });
     this.ready.catch((error) => this.retire(error));
@@ -156,7 +165,7 @@ class Session {
     try {
       if (!this.waiting) throw Error('Unexpected worker output');
       this.input = Buffer.concat([this.input, bytes]);
-      const reply = readFrame(this.input, this.sequence, this.file, this.waiting.source, this.lines);
+      const reply = readFrame(this.input, this.sequence, this.file, this.waiting.source, this.lines.length ? this.lines : undefined);
       if (!reply) return;
       const { resolve } = this.waiting;
       this.waiting = undefined;
@@ -263,14 +272,41 @@ function holeLines(issues: TrialIssue[]) {
   return issues.map((issue) => issue.diagnostic.range.start.line);
 }
 
+function authored(file: string) {
+  return /^proofs\/([A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+\.antt$/.test(file) &&
+    !/^proofs\/(Impls|Invariants)(\/|\.antt$)/.test(file);
+}
+
+// A hint may start a single private worker, never supply its diagnostic.
+// Ambiguous or large workspaces keep the ordinary-first path.
+function hint(data: Map<string, string>) {
+  let budget = maxText;
+  let candidate: { file: string; count: number } | undefined;
+  for (const [name, text] of data) {
+    if (!name.startsWith('app/proofs/')) continue;
+    const file = name.slice(4);
+    if (!authored(file)) continue;
+    budget -= Buffer.byteLength(text);
+    if (budget < 0) return;
+    if (!text.includes('?')) continue;
+    let count = 0;
+    for (const row of text.split('\n')) {
+      if (row.includes('?') && answer(row) && ++count > maxHoles) return;
+    }
+    if (!count) continue;
+    if (candidate) return;
+    candidate = { file, count };
+  }
+  return candidate;
+}
+
 // The ordinary trial decides eligibility. Require the entire set of diagnostics
 // to be separate open answers in one authored module.
 export function target(report: Outcome<unknown>, data: Map<string, string>) {
   const issues = report.issues ?? [];
   if (!issues.length || issues.length > maxHoles || report.all.length || report.failure !== undefined) return;
   const { file } = issues[0];
-  if (!/^proofs\/([A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+\.antt$/.test(file) ||
-      /^proofs\/(Impls|Invariants)(\/|\.antt$)/.test(file)) return;
+  if (!authored(file)) return;
   const text = data.get('app/' + file);
   if (!text || Buffer.byteLength(text) > maxText) return;
   const source = text.split('\n');
@@ -287,8 +323,8 @@ export function target(report: Outcome<unknown>, data: Map<string, string>) {
 
 // Avoid launching a v1 profile for multiple holes. The runner independently
 // validates the entire manifest and compiler before opening the session.
-function supports(build: string, lines: number[]) {
-  if (lines.length === 1) return true;
+function supports(build: string, count: number) {
+  if (count === 1) return true;
   try {
     return JSON.parse(fs.readFileSync(path.join(build, 'profile/worker.manifest'), 'utf8')).protocol === 'sidefang-trial-v2';
   } catch {
@@ -334,7 +370,7 @@ export class HeldTrial {
     const build = process.env.SIDEFANG_WORKER_BUILD;
     if (!build || !path.isAbsolute(build)) return 'disabled';
     const found = target(report, data);
-    if (!found || !supports(build, found.lines)) return 'unsupported';
+    if (!found || !supports(build, found.lines.length)) return 'unsupported';
     if (!this.session?.alive || this.session.prefix !== prefix || this.session.file !== found.file ||
         !isDeepStrictEqual(this.session.lines, found.lines))
       return 'unavailable';
@@ -371,16 +407,22 @@ export class HeldTrial {
       if (trial.signal.aborted) throw Error('Trial superseded');
       if (reply) return { all: [], issues: reply.issues, held: reply.held };
     }
-    const report = await cold();
-    if (this.session || trial.signal.aborted) return report;
-    const found = target(report, trial.data);
-    if (found && supports(build, found.lines)) {
+    const control = cold();
+    if (this.session || trial.signal.aborted) return control;
+    const predicted = hint(trial.data);
+    let file: string | undefined;
+    if (predicted && supports(build, predicted.count)) file = predicted.file;
+    else {
+      const found = target(await control, trial.data);
+      if (found && supports(build, found.lines.length)) file = found.file;
+    }
+    if (file && !trial.signal.aborted) {
       try {
-        this.session = new Session(this.launch, build, trial, found.file, found.lines, found.issues,
+        this.session = new Session(this.launch, build, trial, file, control,
           this.limits, (dir) => this.write(dir, trial.data));
       } catch { /* A worker that cannot start leaves every trial ordinary. */ }
     }
-    return report;
+    return control;
   }
 
   // For a process that exits now. The runner still reaps its own container.

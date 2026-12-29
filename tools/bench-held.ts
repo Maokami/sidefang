@@ -175,11 +175,12 @@ async function timing(fixture: Fixture, workspace: string, toolchain: string, bu
   assert.equal(new Set(names.map((name) => fixture.texts.get(name))).size, n + 2);
   const expected = await controls(fixture, workspace, toolchain, names);
   const ms: number[] = [];
-  let first = 0, peak = 0, retained = 0, serverPeakKiB = 0;
+  let ordinaryMs = 0, first = 0, peak = 0, retained = 0, serverPeakKiB = 0;
   await using(await connect(fixture, workspace, toolchain, build, 10 + n / 4), async (client) => {
     const cold = await client.ask(fixture.texts.get('known')!);
     assert.equal(cold.reply.held, undefined);
     assert.equal(cold.evidence, expected.get('known'));
+    ordinaryMs = cold.ms;
     let revision = cold.reply.revision;
     // The first edit also waits for the worker to start. Report it, and keep it out of the warm samples.
     for (let i = 0; i <= n; i++) {
@@ -204,7 +205,7 @@ async function timing(fixture: Fixture, workspace: string, toolchain: string, bu
   ms.sort((a, b) => a - b);
   const median = (ms[Math.floor((n - 1) / 2)] + ms[Math.floor(n / 2)]) / 2;
   console.log(JSON.stringify({
-    project: fixture.project, holes: fixture.holes, n, first, median, p95: ms[Math.ceil(0.95 * n) - 1], max: ms[n - 1],
+    project: fixture.project, holes: fixture.holes, n, ordinaryMs, first, throughFirstEditMs: ordinaryMs + first, median, p95: ms[Math.ceil(0.95 * n) - 1], max: ms[n - 1],
     serverPeakKiB, workerPeakKiB: peak, workerLastKiB: retained,
   }));
 }

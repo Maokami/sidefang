@@ -177,6 +177,7 @@ process.stdin.on('data', (bytes) => {
     if (n === 2 && ['slow', 'other-hole'].includes(mode) && !fs.existsSync(log + '.resume'))
       return setTimeout(finish, 2);
     process.stdout.write(row.subarray(9));
+    if (mode === 'overlap') say('reply ' + n);
   }
   setTimeout(finish, 2);
 });`;
@@ -224,6 +225,44 @@ function harness(t: TestContext, mode = '', limits: Partial<Limits> = {}) {
   };
   return { held, state, run, said, until, resume: () => fs.writeFileSync(log + '.resume', '') };
 }
+
+test('a startup hint overlaps the control but does not authorize a reply', { timeout: 15000 }, async t => {
+  for (const mode of ['agrees', 'disagrees', 'superseded', 'failed', 'ambiguous']) {
+    await t.test(mode, async t => {
+      const { held, run, state, until } = harness(t, 'overlap');
+      const data = new Map([['app/' + file, text], ['app/src/lib.rt', 'fn f() {}']]);
+      if (mode === 'ambiguous') data.set('app/proofs/Other.antt', text);
+      const controller = new AbortController();
+      const trial = {
+        root: '/project', toolchain: '/tool', toolchainId: 'release', data,
+        args: ['app', 'f', 'remaining', 'dep'], signal: controller.signal,
+      };
+      let release!: () => void;
+      const pending = new Promise<void>(resolve => { release = resolve; });
+      const initial = held.run(trial, async () => {
+        await pending;
+        if (mode === 'failed') throw Error('control failed');
+        if (mode === 'disagrees') return { all: [], failure: 'not a hole' };
+        return ordinary(text);
+      });
+      if (mode === 'ambiguous') assert.equal(state.folders.length, 0);
+      else {
+        await until('reply 1');
+        assert.equal(held.booting, true);
+      }
+      if (mode === 'superseded') controller.abort();
+      release();
+      if (mode === 'failed') await assert.rejects(initial, /control failed/);
+      else assert.equal((await initial).held, undefined);
+      if (mode === 'agrees') assert.equal((await run()).held?.check, 2);
+      else if (mode === 'ambiguous') await until('edit 1');
+      else {
+        await until('gone');
+        assert.equal(held.status(ordinary(text), data, 'f'), 'unavailable');
+      }
+    });
+  }
+});
 
 test('live typing returns a fresh diagnostic while the retained checker starts', { timeout: 3000 }, async t => {
   const { run, state, held, until, resume, said } = harness(t, 'starting');
