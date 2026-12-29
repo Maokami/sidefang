@@ -15,16 +15,7 @@ api.nvim_create_autocmd({ 'LspDetach', 'BufWipeout', 'BufFilePost' }, {
   end,
 })
 
--- Another proof buffer may change while its didChange is still queued.
-local function inputs(client)
-  local stamps = {}
-  for other in pairs(client.attached_buffers or {}) do
-    if api.nvim_buf_is_loaded(other) then
-      stamps[other] = { vim.uri_from_bufnr(other), api.nvim_buf_get_changedtick(other) }
-    end
-  end
-  return stamps
-end
+local inputs = require('sidefang.inputs')
 
 local function hole(range, position, encoding)
   local first, last = range.start, range['end']
@@ -43,9 +34,9 @@ local outcomes = {
   atCandidate = 'Diagnostic here', otherHoles = 'Only other holes reported', inconclusive = 'Inconclusive',
 }
 
--- Keep compact descriptions only. No entry can be replayed as an edit.
-local function compare(buf, client_id, tick, params, result, range, lines)
-  local key = { uri = params.textDocument.uri, tick = tick, range = range, revision = result.revision }
+-- Keep one editable term and compact descriptions. Never store an authorized edit.
+local function compare(buf, client_id, tick, params, result, stamps, lines)
+  local key = { uri = params.textDocument.uri, tick = tick, range = result.range, revision = result.revision, stamps = stamps }
   local previous = history[buf]
   local attempts = {}
   if previous and previous.client_id == client_id and vim.deep_equal(key, previous.key) then
@@ -58,10 +49,18 @@ local function compare(buf, client_id, tick, params, result, range, lines)
   if result.detached then label = 'Detached preview' end
   table.insert(attempts, 1, '  ' .. label .. ' · ' .. require('sidefang.focus').clip(params.term, 64))
   if #attempts > 3 then table.remove(attempts) end
-  history[buf] = { client_id = client_id, key = key, attempts = attempts }
+  history[buf] = { client_id = client_id, key = key, attempts = attempts, term = params.term, original = result.original }
 end
 
-local function review(buf, client, tick, params, result)
+local function recall(buf, client, tick, params)
+  local prior = history[buf]
+  if not prior or prior.client_id ~= client.id or prior.key.uri ~= params.textDocument.uri
+    or prior.key.tick ~= tick or not vim.deep_equal(prior.key.stamps, inputs(client)) then return end
+  local ok, text = pcall(hole, prior.key.range, params.position, client.offset_encoding)
+  if ok and text == prior.original then return prior end
+end
+
+local function review(buf, client, tick, params, result, stamps, prior)
   local edit = result.edit
   local range = result.range
   local lines = vim.split(result.status, '\n')
@@ -73,6 +72,7 @@ local function review(buf, client, tick, params, result)
   if not ok or not original or result.stale or result.proofState ~= 'preview'
     or type(result.revision) ~= 'number' or result.revision < 0 or result.revision % 1 ~= 0
     or (params.revision and params.revision ~= result.revision) or original ~= result.original
+    or (prior and not vim.deep_equal(prior.key.range, range))
     or (edit and (not params.apply or result.passed ~= true
       or not vim.deep_equal(edit.range, range) or edit.newText ~= params.term)) then
     history[buf] = nil
@@ -96,7 +96,7 @@ local function review(buf, client, tick, params, result)
   local row = #lines
   table.insert(lines, '- ' .. original)
   table.insert(lines, '+ ' .. params.term)
-  compare(buf, client.id, tick, params, result, range, lines)
+  compare(buf, client.id, tick, params, result, stamps, lines)
   if apply then
     history[buf] = nil
     vim.lsp.util.apply_text_edits({ edit }, buf, client.offset_encoding)
@@ -122,9 +122,16 @@ function M.run(buf, opts)
       and vim.lsp.get_clients({ bufnr = buf, id = client.id })[1] ~= nil
       and api.nvim_buf_get_changedtick(buf) == tick and vim.deep_equal(api.nvim_win_get_cursor(win), cursor)
   end
+  local prior
   local function check(term)
     if not term or term == '' or not current() then return end
     if active[buf] then return vim.notify('Sidefang · a candidate is already being checked') end
+    if prior then
+      if recall(buf, client, tick, params) ~= prior then
+        return vim.notify('Sidefang · inputs changed, reopen the candidate prompt')
+      end
+      params.revision = prior.key.revision
+    end
     local request = { client_id = client.id }
     active[buf] = request
     local before = inputs(client)
@@ -139,7 +146,7 @@ function M.run(buf, opts)
       if err or not result then
         return vim.notify('Sidefang · ' .. (err and err.message or 'Candidate check cancelled'))
       end
-      review(buf, client, tick, params, result)
+      review(buf, client, tick, params, result, before, prior)
     end)
     if not sent and active[buf] == request then
       active[buf] = nil
@@ -173,8 +180,9 @@ function M.run(buf, opts)
     return
   end
   if opts.args ~= '' then return check(opts.args) end
+  prior = recall(buf, client, tick, params)
   local prompt = opts.bang and 'Check and apply AnTT term: ' or 'Preview AnTT term: '
-  vim.ui.input({ prompt = prompt }, check)
+  vim.ui.input({ prompt = prompt, default = prior and prior.term }, check)
 end
 
 return M

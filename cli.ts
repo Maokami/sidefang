@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { dashboard } from './dashboard';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
@@ -13,7 +14,7 @@ import { Workbench } from './workbench';
 const usage = [
   'sidefang goals|context|locate FILE:LINE:COLUMN [--remaining] [--goal NAME]',
   'sidefang try FILE:LINE:COLUMN --term EXPRESSION',
-  'sidefang verify | doctor',
+  'sidefang dashboard | verify | doctor',
   'sidefang prove-report RUN.jsonl',
   'sidefang origins DRAFT.json --source FILE --byte OFFSET --sha256 PRODUCER_DIGEST',
   'Use --crate DIR for crate-relative paths. Input lines and UTF-16 columns start at 1.',
@@ -28,11 +29,11 @@ function options(args: string[]) {
   } });
   const [command, file] = positionals;
   const actions = new Map([
-    ['doctor', []], ['verify', ['crate']], ['try', ['crate', 'term']],
+    ['doctor', []], ['dashboard', ['crate']], ['verify', ['crate']], ['try', ['crate', 'term']],
     ['goals', ['crate', 'remaining', 'goal']], ['context', ['crate', 'remaining', 'goal']],
     ['locate', ['crate', 'remaining', 'goal']], ['prove-report', []], ['origins', ['crate', 'byte', 'source', 'sha256']],
   ]);
-  if (!actions.has(command) || positionals.length !== (['doctor', 'verify'].includes(command) ? 1 : 2))
+  if (!actions.has(command) || positionals.length !== (['doctor', 'verify', 'dashboard'].includes(command) ? 1 : 2))
     throw Error(usage);
   const allowed = new Set([...actions.get(command)!, 'json']);
   for (const token of tokens) {
@@ -61,8 +62,16 @@ function doctor() {
     linuxBinary: readable(process.env.PROOFLINE_LINUX_BINARY),
     dockerCli: (process.env.PATH ?? '').split(path.delimiter).some(dir => readable(path.join(dir, 'docker'))),
   };
+  function extension(dir: string | undefined, manifest: string) {
+    if (!dir) return 'disabled';
+    return readable(path.join(dir, 'profile', manifest), false) ? 'manifest-present' : 'incomplete';
+  }
+  const optional = {
+    heldTrial: extension(process.env.SIDEFANG_WORKER_BUILD, 'worker.manifest'),
+    application: extension(process.env.SIDEFANG_APPLICATION_BUILD, 'application.manifest'),
+  };
   const configured = checks.goalReader && checks.compiler && checks.theoremInputs && checks.dockerCli;
-  return result(configured ? 0 : 2, configured ? 'configured' : 'incomplete', { checks, scope: 'local-files' });
+  return result(configured ? 0 : 2, configured ? 'configured' : 'incomplete', { checks, optional, scope: 'local-files' });
 }
 
 function read(file: string, limit: number) {
@@ -112,6 +121,11 @@ async function run(input: ReturnType<typeof options>) {
   }
   const index = crateIndex();
   const before = index.graph(root, undefined, true);
+  if (command === 'dashboard') {
+    const view = dashboard(root, before);
+    if (index.graph(root, undefined, true) !== before) return result(2, 'stale', { proofState: 'invalidated' });
+    return result(0, 'inventory', { scope: 'proof-source', ...view });
+  }
   const revision = index.revision();
   const live = () => index.graph(root, undefined, true) === before && index.revision() === revision;
   const scope = { revision, owner: 0 };
@@ -124,11 +138,9 @@ async function run(input: ReturnType<typeof options>) {
       if (entries.length !== 1) throw Error('Expected a unique src/main.rt or src/lib.rt');
       const checked = await trials.verify(root, before.files, entries[0]);
       if (!live()) return stale();
-      const { proofState, verified } = theoremVerdict(index.revision(), revision, true,
-        checked.detached === false, checked.passed);
-      const failed = checked.rejected && checked.detached === false;
-      return result(verified ? 0 : failed ? 1 : 2,
-        verified ? 'verified' : failed ? 'failed' : checked.detached ? 'detached' : 'unavailable',
+      const { proofState, verified } = theoremVerdict(index.revision(), revision, true, checked);
+      if (proofState === 'invalidated') return stale();
+      return result(verified ? 0 : proofState === 'failed' ? 1 : 2, verified ? 'verified' : proofState,
         { verified, proofState, message: checked.status, scope: 'crate', dependencies: 'contracts' });
     }
 

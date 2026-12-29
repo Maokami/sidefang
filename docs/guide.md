@@ -17,6 +17,14 @@ With the [goal toolchain](#compiler-goals) and [matching driver](design.md#compi
 
 Press `\w` again to close the splits Sidefang created. A pre-existing window or pinned panel stays open. If the call has several matching answers, the workbench asks which to open. A missing or ambiguous link never creates a proof file.
 
+### Browse a crate and compare edits
+
+Use `\b` (`:RattleDashboard`) in a Rattle crate. The picker orders reported holes, possible holes in source, unresolved owner or field links, then answer declarations. Press Enter on a row to visit its source. An answer can contain a hole. An unresolved link means Sidefang could not identify the owner or fields. No category establishes a theorem. The list includes unsaved files known to the server and shows up to 500 entries. Reopen it after an edit.
+
+Try the pinned upstream `rattle/tests/programs/cancel` project with the compiler driver and goal reader configured. In `src/main.rt`, move to `take_two` on line 80 and press `\w`. The `take_two-requires` goal belongs to `is_all_or_nothing`. Its answer is in `proofs/Callers.antt` on line 49. On line 39 the driver can only narrow the addition to a line. Moving onto whitespace must not select a different proof for you.
+
+In a crate proof buffer, use `\B` (`:RattleProofDiff`) to compare the saved and current lines. Repeat to compare against the last snapshot. Saving, renaming or unloading resets it. At a reported hole, `:RattleProofDiff known.requires` asks for a fresh temporary check and displays the proposed change. Other holes may leave the result inconclusive. Any local observation describes that candidate in the temporary copy. The comparison never edits the buffer. Use `:RattleTry` to revisit a term, `:RattleTry!` to recheck before applying, and `:RattleVerify` at the crate root for a new theorem check.
+
 ### Start a missing answer
 
 Remove the `overflow_add-total` field on line 70 of `proofs/Nodes.antt` in an unsaved buffer. Press `\w` at the addition in `src/main.rt`. When the typed operation points to one supported answer record, Sidefang offers **Keep unchanged** first and previews `overflow_add-total = ?goal;` as the second choice. Choose the draft, move to its hole and press `\G` to see what the checker expects. Undo restores the buffer. No file is saved.
@@ -98,7 +106,7 @@ The Node server supports incremental LSP sync, completion, document/workspace sy
 
 Use **Node.js 20+** and **Neovim 0.11+**. The source index works without a compiler. Choose one installation method.
 
-The [v0.8.0 beta](https://github.com/Maokami/sidefang/releases/tag/v0.8.0-beta.4) includes a [matching compiler driver](design.md#compiler-session) for checked names and read-only rename previews. The [application observer](../research/application/README.md) and [trial worker](../research/worker/README.md) require separate private builds. Both are off by default. Fresh proof diagnostics can still take several seconds. See [measurements and limits](research/incremental-checking.md#edits-through-a-held-trial).
+The [v0.8.0 beta](https://github.com/Maokami/sidefang/releases/tag/v0.8.0-beta.5) includes a [matching compiler driver](design.md#compiler-session) for checked names and read-only rename previews. The [application observer](../research/application/README.md) and [trial worker](../research/worker/README.md) require separate private builds. Both are off by default. Fresh proof diagnostics can still take several seconds. See [measurements and limits](research/incremental-checking.md#edits-through-a-held-trial).
 
 ### lazy.nvim
 
@@ -107,7 +115,7 @@ Add this plugin spec to your [lazy.nvim](https://github.com/folke/lazy.nvim) con
 ```lua
 {
   "Maokami/sidefang",
-  tag = "v0.8.0-beta.4",
+  tag = "v0.8.0-beta.5",
   ft = { "rattle", "antt" },
   build = "npm ci --ignore-scripts --include=dev && npm run build",
 }
@@ -118,7 +126,7 @@ Filetype detection loads before the plugin, so opening a `.rt` or `.antt` file s
 ### Manual installation
 
 ```sh
-git clone --branch v0.8.0-beta.4 https://github.com/Maokami/sidefang.git ~/projects/sidefang
+git clone --branch v0.8.0-beta.5 https://github.com/Maokami/sidefang.git ~/projects/sidefang
 cd ~/projects/sidefang
 npm ci --ignore-scripts --include=dev && npm run build
 ```

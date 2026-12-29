@@ -81,15 +81,31 @@ local function compare()
   end
   local client = { id = 12, offset_encoding = 'utf-16', attached_buffers = { [buf] = true, [peer] = true } }
   vim.lsp.get_clients = function() return { client } end
-  local pending, explicit
+  local pending, explicit, issued
   function client:request(method, params, reply)
     assert(method == 'proofline/try' and not pending)
-    pending, explicit = reply, params.apply
+    pending, explicit, issued = reply, params.apply, params
     return true
   end
   local revision, col = 4, 3
-  local function start(term, outcome, bang)
-    try.run(buf, { args = term, bang = bang })
+  local function prompt(bang, expected)
+    local input, submit = vim.ui.input
+    vim.ui.input = function(options, done)
+      assert(options.default == expected, vim.inspect(options))
+      submit = done
+    end
+    try.run(buf, { args = '', bang = bang })
+    vim.ui.input = input
+    assert(submit and not pending, 'showing a term must never start a check')
+    return submit
+  end
+  local function start(term, outcome, bang, previous)
+    if previous then
+      prompt(bang, previous)(term)
+      assert(pending and issued.term == term and issued.revision == revision)
+    else
+      try.run(buf, { args = term, bang = bang })
+    end
     assert(explicit == (bang == true))
     local range = { start = { line = 0, character = col }, ['end'] = { line = 0, character = col + 2 } }
     local result = {
@@ -138,11 +154,13 @@ local function compare()
 
   col = 6
   cursor(col)
+  prompt(true, nil)(nil)
   fresh('other hole')
   revision = revision + 1
   fresh('other revision')
   api.nvim_buf_set_lines(buf, 0, -1, false, { line })
   cursor(col)
+  prompt(false, nil)(nil)
   fresh('changed tick')
   api.nvim_buf_set_name(buf, vim.fn.tempname() .. '.antt')
   fresh('renamed')
@@ -151,8 +169,13 @@ local function compare()
 
   local large = string.rep('🐍', 120)
   assert(finish(start(large, 'pass')):find('+ ' .. large, 1, true))
-  local clipped = finish(start('short', 'inconclusive'))
+  local clipped = finish(start('short', 'inconclusive', false, large))
   assert(clipped:find('…') and not clipped:find(large, 1, true))
+  local submit = prompt(true, 'short')
+  api.nvim_buf_set_lines(peer, 0, -1, false, { 'edit while prompt is open' })
+  submit('short')
+  assert(not pending and api.nvim_get_current_line() == line)
+  prompt(true, nil)(nil)
   local moved = start('cursor changed', 'pass', true)
   cursor(col + 1)
   assert(not finish(moved))
@@ -204,8 +227,13 @@ local function compare()
     assert(not finish(missing) and api.nvim_get_current_line() == line)
   end
   -- Separate undo blocks, as when invoking the command from normal mode.
+  finish(start('preview', 'pass'))
+  local stale = start('preview', 'pass', true, 'preview')
+  stale.revision = revision + 1
+  assert(not finish(stale) and api.nvim_get_current_line() == line)
+  finish(start('ω 🐍', 'pass'))
   vim.bo[buf].undolevels = vim.bo[buf].undolevels
-  local applied = finish(start('ω 🐍', 'pass', true))
+  local applied = finish(start('ω 🐍', 'pass', true, 'ω 🐍'))
   assert(applied:find('Applied in this buffer · unsaved') and applied:find('- ?β\n+ ω 🐍', 1, true))
   assert(api.nvim_get_current_line() == '🐍 ?α ω 🐍')
   assert(vim.bo[buf].modified and vim.fn.filereadable(api.nvim_buf_get_name(buf)) == 0)

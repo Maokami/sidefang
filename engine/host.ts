@@ -91,3 +91,13 @@ export function authorizeCandidate(
 export const guide = (operation: string, fields: string[]) => portable.guide(run, operation, fields);
 export const compareTerms = (base: string[], current: string[], owner = '', next = '') =>
   portable.compareTerms(run, base, current, owner, next);
+
+export function cursorSite(point: bigint, sites: { start: bigint; end: bigint; macro: boolean }[]) {
+  if (!sites.length) return;
+  const [raw] = batch([['@cursor', String(point), ...sites.flatMap(({ start, end, macro }, i) =>
+    [String(start), String(end), String(macro ? 0 : i + 1)])]]);
+  const id = Number(raw);
+  if (!Number.isSafeInteger(id) || String(id) !== raw || id < 0 || id > sites.length || (id && sites[id - 1].macro))
+    throw Error('Invalid cursor decision');
+  return id ? id - 1 : undefined;
+}

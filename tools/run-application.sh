@@ -12,11 +12,18 @@ manifest=("$here/../research/application/manifest.py" "$build" "$release")
 python3 -B "${manifest[@]}"
 compiler=upstream/rattle/build/stage2/rattle
 tmp=$(mktemp -d)
+cidfile=$tmp/id
+if [[ ${SIDEFANG_CHECKER_CID:-} == 1 ]]; then cidfile=$snapshot/.sidefang-cid; fi
 pid=
 # shellcheck disable=SC2329 # Invoked by the EXIT trap.
 cleanup() {
   if [[ -n $pid ]]; then
-    kill -TERM "$pid" 2>/dev/null || true
+    if [[ $cidfile == "$tmp/id" ]]; then
+      kill -TERM "$pid" 2>/dev/null || true
+    else
+      # The parent owns container cleanup and waits for this client to exit.
+      kill -KILL "$pid" 2>/dev/null || true
+    fi
     if [[ -s $tmp/id ]]; then
       id=$(cat "$tmp/id")
       [[ ! $id =~ ^[0-9a-f]{64}$ ]] || docker container kill "$id" >/dev/null 2>&1 || true
@@ -28,7 +35,7 @@ cleanup() {
 }
 trap 'cleanup' EXIT
 trap 'exit 143' TERM INT HUP
-docker run --cidfile "$tmp/id" --init --rm --pull=never --platform linux/amd64 \
+docker run --cidfile "$cidfile" --init --rm --pull=never --platform linux/amd64 \
   --network none --memory 3g --cpus 2 --read-only --tmpfs /tmp:rw,size=512m --cap-drop ALL \
   --security-opt no-new-privileges --user "$(id -u):$(id -g)" \
   --mount "type=bind,source=$build/$compiler,target=/work/$compiler,readonly" \

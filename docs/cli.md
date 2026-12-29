@@ -10,6 +10,7 @@ npm run build
 sf="$PWD/bin/sidefang"
 "$sf" doctor
 cd "$SIDEFANG_WORKSPACE/tests/programs/vec/app"
+"$sf" dashboard
 "$sf" goals src/main.rt:47:20
 "$sf" context src/main.rt:47:20 --goal overflow_add-total
 "$sf" locate proofs/Nodes.antt:70:4
@@ -25,13 +26,16 @@ Every invocation except `--help` prints one [versioned JSON object](../schema/cl
 
 | Command | Result and limits |
 | --- | --- |
-| `doctor` | Reports local tool files and availability of a Docker client. Driver fields are optional. It does not start a container or test image availability. |
+| `doctor` | Reports local tool files and availability of a Docker client. Driver fields are optional. The optional held trial and local application checkers show `disabled`, `incomplete` or `manifest-present`. Presence does not establish compatibility or a running worker. It does not start a container or test image availability. |
+| `dashboard` | Inventories saved `proofs/` sources without running a checker. Counts include all possible holes, unresolved links and answer declarations. The first 500 rows include relative paths and UTF-16 ranges. The CLI has no live hole reports. An empty inventory does not certify a crate. |
 | `goals` | Reports obligations on the line or for one answer, including unlocated goals when returned by the trial. `focus` contains names selected by the cursor. A line can contain more goals than the selected operation. |
 | `context` | Restricts output to the focused observations. Includes the claim, compiler facts, givens and hints. A single call can have two goals. `--goal NAME` filters in the current request only. |
 | `locate` | Searches in either direction. A successful link requires a written field and a typed anchor. A missing anchor produces `unresolved`. Never promote a line or spelling hint to an operation. |
 | `try` | Recheck one reported proof hole in an attached crate with a temporary replacement. See below. |
 | `verify` | Run a fresh theorem step for the unique crate entry. Only exit 0 with `status: "verified"`, `verified: true` and `proofState: "crate"` is a current success. It covers compiler-selected obligations under dependency contracts. It gives no verdict on the executable or the quality of the specification. |
 | `prove-report` and `origins` | Read [Foundation data](foundation.md) offline. Neither command issues a current theorem verdict. |
+
+For a `verify` response with `scope: "crate"`, a negative `status` and `proofState` agree. Only `failed` (exit 1) reports an attached compiler rejection. A missing checker or an interrupted run without rejection evidence gives `unavailable` (exit 2). A run without the BUILD graph gives `detached` (exit 2). Both leave correctness unknown.
 
 `--remaining` runs the remaining-goal trial for goals, context or locate. An empty result can reflect existing proofs or tactics. It gives no theorem verdict. A detached snapshot omits the workspace BUILD graph. Set the workspace explicitly and recheck before relying on the crate.
 

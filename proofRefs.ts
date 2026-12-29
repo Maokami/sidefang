@@ -64,7 +64,7 @@ function* recordFields(file: Source, start: number, end: number) {
       continue;
     }
     const field = file.text.slice(from, i);
-    const head = /^\s*([\w-]+)\s*=\s*/.exec(field);
+    const head = /^\s*([\w!*-]+)\s*=\s*/.exec(field);
     if (head) {
       const name = head[1];
       const start = from + head[0].indexOf(name);
@@ -100,19 +100,24 @@ export function recordSites(file: Source, at: number, until: number) {
 
 export function answerFields(answer: Owner['answers'][number], given = false) {
   const { file, at, until, symbol, query, ownerKey } = answer;
-  if (!ownerKey || !/^[\w-]+$/.test(symbol.name)) return [];
+  if (!ownerKey) return [];
   const named = !given && answer.kind === 10 && query === symbol.name + '-goal';
   const record = answer.kind === (given ? 3 : 2) && symbol.name === ownerKey;
   if (!named && !record) return [];
-  const equation = new RegExp(
-    '^([ \\t]*)' + symbol.name + "((?:[ \\t]+[\\p{L}\\p{N}_'-]+)*)[ \\t]*=[ \\t\\r\\n]*",
-    'gmu',
-  );
-  const equations = [...file.text.slice(at, until).matchAll(equation)];
-  if (equations.length !== 1) return [];
+  // Count all clauses first. A simple clause next to a pattern clause is
+  // ambiguous, even if only the former has binders we can read.
+  const equation = /^([ \t]*)([\w!*-]+)(?=[ \t({⦃=]|$)(?:([^=\r\n]*)=[ \t\r\n]*)?/gm;
+  const equations = [...file.text.slice(at, until).matchAll(equation)]
+    .filter(m => m.index > 0 && m[2] === symbol.name);
+  if (equations.length !== 1 || equations[0][3] === undefined) return [];
   const [eq] = equations;
   const rhs = at + eq.index + eq[0].length;
-  const args = eq[2].trim() ? eq[2].trim().split(/\s+/) : [];
+  const args = [];
+  for (const arg of eq[3].trim().split(/\s+/).filter(Boolean)) {
+    const name = !named && arg.startsWith('⦃') && arg.endsWith('⦄') ? arg.slice(1, -1) : arg;
+    if (!/^[\p{L}\p{N}_'-]+$/u.test(name)) return [];
+    args.push(name);
+  }
   const outer = args.map(name => ({ name, kind: 'parameter' as const }));
   if (named) {
     const name = symbol.name.slice(ownerKey.length + 1);
@@ -126,7 +131,7 @@ export function answerFields(answer: Owner['answers'][number], given = false) {
         end: rhs + body.length,
         offset: rhs,
         body,
-        ...parameters(body, rhs, eq[2]),
+        ...parameters(body, rhs, args.join(' ')),
         outer,
         loc: { uri: file.doc.uri, range: file.range(start, symbol.name.length) },
       },
@@ -143,7 +148,7 @@ export function answerFields(answer: Owner['answers'][number], given = false) {
       ...field,
       ...params,
       outer: bindings,
-      bound: [eq[2], ...lets, params.bound].join(' ').trim(),
+      bound: [...args, ...lets, params.bound].join(' ').trim(),
     });
   }
   return matches;

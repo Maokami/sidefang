@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { runChecker } from './checkerProcess';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -14,6 +14,7 @@ import { observeOrigin } from './compilerOrigin';
 import type { Observation } from './observations';
 import { application, observeApplication, observerBuild, type ApplicationEvidence } from './application';
 import { HeldTrial, type Held } from './heldTrial';
+import { TrialQueue } from './trialQueue';
 
 export type Goal = {
   name: string;
@@ -25,7 +26,7 @@ export type Goal = {
   hints: string[];
 };
 type Selection = number | string | Promise<number | string>;
-type Candidate = { file: string; text: string; range?: Range };
+type Candidate = { file: string; text: string; range?: Range; signal?: AbortSignal };
 type TrialRequest =
   | { mode: 'generated' | 'remaining'; selection: Selection; panel?: number; cachedOnly: boolean }
   | { mode: 'verify'; candidate?: Candidate };
@@ -143,49 +144,33 @@ async function run(
   file: string,
   prefix: string,
   signal: AbortSignal,
-) {
+): Promise<Report> {
   const verify = args[2] === 'verify';
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'proofline-'));
   try {
     writeSnapshot(dir, data);
     const collect = session.prepare(toolchain, data, args, dir);
-    return await new Promise<Report>((resolve, reject) => {
-      const stop = () => child.kill();
-      const child = execFile(
-        path.join(__dirname, '../tools/run-proof-trial.sh'),
-        [toolchain, dir, ...args],
-        {
-          timeout: verify ? 300000 : 120000,
-          maxBuffer: (collect ? 25 : 8) * 1024 * 1024,
-          env: { ...process.env, PROOFLINE_EXPORT: collect ? '1' : '0' },
-        },
-        (error, stdout, stderr) => {
-          signal.removeEventListener('abort', stop);
-          if (signal.aborted) return reject(Error('Trial superseded'));
-          if (verify) {
-            if (error?.code === 1 && !error.killed && !stdout)
-              return resolve({ all: [], failure: stderr });
-            if (error || stdout.trim() !== 'crate-theorem')
-              return reject(
-                Error(
-                  'Theorem check failed · ' +
-                    (stderr.trim() || error?.message || 'Missing compiler evidence').slice(0, 800),
-                ),
-              );
-            return resolve({ all: [] });
-          }
-          if (collect && (!error || error.code === 1)) stdout = collect(stdout);
-          const goals = readGoals(stdout, prefix, file);
-          const issues = trialIssues(stderr, data);
-          if (error && (error.code !== 1 || (!goals.length && !issues.length)))
-            return reject(
-              Error('Trial failed · ' + (stderr.trim() || error.message).slice(0, 800)),
-            );
-          resolve({ all: goals, issues });
-        },
-      );
-      signal.addEventListener('abort', stop, { once: true });
-    });
+    const { error, stdout, stderr } = await runChecker(
+      path.join(__dirname, '../tools/run-proof-trial.sh'), [toolchain, dir, ...args], dir, signal,
+      {
+        timeout: verify ? 300000 : 120000,
+        maxBuffer: (collect ? 25 : 8) * 1024 * 1024,
+        env: { PROOFLINE_EXPORT: collect ? '1' : '0' },
+      },
+    );
+    if (verify) {
+      if (error?.code === 1 && !error.killed && !stdout) return { all: [], failure: stderr };
+      if (error || stdout.trim() !== 'crate-theorem')
+        throw Error('Theorem check unavailable · ' +
+          (stderr.trim() || error?.message || 'Missing compiler evidence').slice(0, 800));
+      return { all: [] };
+    }
+    const output = collect && (!error || error.code === 1) ? collect(stdout) : stdout;
+    const goals = readGoals(output, prefix, file);
+    const issues = trialIssues(stderr, data);
+    if (error && (error.code !== 1 || (!goals.length && !issues.length)))
+      throw Error('Trial failed · ' + (stderr.trim() || error.message).slice(0, 800));
+    return { all: goals, issues };
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -196,7 +181,7 @@ function identity(root: string, toolchain: string, args: string[], detached: boo
 }
 
 export class ProofGoals {
-  private queue = Promise.resolve();
+  private readonly queue = new TrialQueue();
   private snapshot?: { id: string; data: Map<string, string>; controller: AbortController };
   private generated?: { id: string; data: Map<string, string> };
   private completedGenerated = new WeakSet<Promise<Report>>();
@@ -210,6 +195,7 @@ export class ProofGoals {
   stop() {
     this.invalidate();
     this.held.stop();
+    return this.queue.running;
   }
 
   invalidate(keepGenerated = false, reason?: 'edit') {
@@ -231,6 +217,7 @@ export class ProofGoals {
   ) {
     const { mode } = request;
     const candidate = request.mode === 'verify' ? request.candidate : undefined;
+    if (candidate?.signal?.aborted) throw Error('Trial superseded');
     const { selection, panel, cachedOnly } = request.mode === 'verify' ? {} : request;
     const toolchain = process.env.PROOFLINE_TOOLCHAIN;
     if (
@@ -280,12 +267,11 @@ export class ProofGoals {
       const options = [crate, prefix, mode, ...deps];
       const subscribers = new Set([panel]);
       if (mode !== 'verify') this.waiting.set(key, subscribers);
-      trial = this.queue.then(() => {
+      trial = this.queue.run(snapshot.controller.signal, candidate?.signal, (signal) => {
         if (this.waiting.get(key) === subscribers) this.waiting.delete(key);
         if (!subscribers.size) throw Error('Cursor moved before trial started');
         if (snapshot !== this.snapshot || (mode !== 'verify' && this.cache.get(key) !== trial))
           throw Error('Trial superseded');
-        const { signal } = snapshot.controller;
         const cold = () => {
           if (signal.aborted) throw Error('Trial superseded');
           return this.trial(toolchain, trialData, options, file, prefix, signal);
@@ -295,12 +281,9 @@ export class ProofGoals {
         const toolchainId = toolchainIdentity(toolchain);
         return this.held.run({ root, toolchain, toolchainId, data: trialData, args: options, signal }, cold);
       });
-      this.queue = trial.then(
-        () => {},
-        () => {
-          if (this.cache.get(key) === trial) this.cache.delete(key);
-        },
-      );
+      void trial.catch(() => {
+        if (this.cache.get(key) === trial) this.cache.delete(key);
+      });
     }
     if (mode !== 'verify') this.cache.set(key, trial);
     if (this.cache.size > 8) {
@@ -332,7 +315,7 @@ export class ProofGoals {
   // goal. Never cache artifacts or use the dependency bundle for this check.
   private async inspect<T>(root: string, files: Source[], inspect: (
     toolchain: string, dir: string, args: string[], data: Map<string, string>, signal: AbortSignal,
-  ) => Promise<T>) {
+  ) => Promise<T>, attempt?: AbortSignal) {
     const toolchain = process.env.PROOFLINE_TOOLCHAIN;
     const snapshot = this.snapshot;
     if (!toolchain || !snapshot) return;
@@ -342,21 +325,19 @@ export class ProofGoals {
       if (!detached && identity(root, toolchain, args, detached) === snapshot.id &&
           sameSnapshot(snapshot.data, data)) return args;
     };
-    const task = this.queue.then(async () => {
+    return this.queue.run(snapshot.controller.signal, attempt, async (signal) => {
       await this.held.yield();
       const args = current();
-      if (!args) return;
+      if (signal.aborted || !args) return;
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sidefang-inspect-'));
       try {
         writeSnapshot(dir, snapshot.data);
-        const result = await inspect(toolchain, dir, args, snapshot.data, snapshot.controller.signal);
+        const result = await inspect(toolchain, dir, args, snapshot.data, signal);
         if (current()) return result;
       } finally {
         fs.rmSync(dir, { recursive: true, force: true });
       }
     });
-    this.queue = task.then(() => {}, () => {});
-    return task;
   }
 
   trace(root: string, files: Source[], proof: string, owner: string, field: string) {
@@ -373,7 +354,7 @@ export class ProofGoals {
 
   // A separate observation of one term. It never changes the theorem result.
   async application(
-    root: string, files: Source[], file: string, prefix: string, range: Range, term: string,
+    root: string, files: Source[], file: string, prefix: string, range: Range, term: string, attempt?: AbortSignal,
   ): Promise<ApplicationEvidence | undefined> {
     const build = observerBuild();
     if (!build) return;
@@ -383,7 +364,7 @@ export class ProofGoals {
       if (!asked) return;
       fs.writeFileSync(path.join(dir, 'app', file), asked.text);
       return observeApplication(build, toolchain, dir, args, prefix, asked, signal);
-    });
+    }, attempt);
   }
 
   async verify(root: string, files: Source[], file: string, candidate?: Candidate) {
@@ -402,10 +383,11 @@ export class ProofGoals {
         } else if (candidate) {
           reason = 'Candidate inconclusive · ' + reason;
         }
+        const rejected = isRejection(result.failure);
         return {
-          status: 'Theorem check failed · ' + reason.slice(0, 800) +
+          status: (rejected ? 'Theorem check failed · ' : 'Theorem check unavailable · ') + reason.slice(0, 800) +
             (detached ? ' · detached snapshot, BUILD not used' : ''),
-          evidence, detached, passed: false, rejected: isRejection(result.failure),
+          evidence, detached, passed: false, rejected,
         };
       }
       return {

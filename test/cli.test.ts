@@ -37,12 +37,15 @@ test('agent commands fail closed on bad flags, out-of-crate paths and invalid UT
 
 test('no installed compiler yields a diagnostic, never a proof', t => {
   const { run } = fixture(t);
-  assert.equal(run(2, 'doctor', '--json').checks.goalReader, false);
+  const doctor = run(2, 'doctor', '--json');
+  assert.equal(doctor.checks.goalReader, false);
+  assert.deepEqual(doctor.optional, { heldTrial: 'disabled', application: 'disabled' });
   const goals = run(2, 'goals', 'src/main.rt:2:5');
   assert.equal(goals.status, 'unavailable');
   assert.equal(goals.revision, undefined);
   const attempt = run(2, 'verify');
   assert.equal(attempt.status, 'unavailable');
+  assert.equal(attempt.proofState, 'unavailable');
   assert.equal(attempt.verified, false);
 });
 
@@ -72,4 +75,15 @@ test('offline imports preserve uncertainty and bind source offsets to independen
   assert.equal(report.freshness, 'unknown');
   assert.equal(report.verified, undefined);
   assert.equal(run(2, 'prove-report', 'example.json').status, 'error');
+});
+
+test('dashboard inventories saved proof sources without any installed checker', t => {
+  const { dir, run } = fixture(t);
+  fs.mkdirSync(path.join(dir, 'proofs'));
+  fs.writeFileSync(path.join(dir, 'proofs/Lib.antt'), 'p = ?todo -- ?ignore');
+  const view = run(0, 'dashboard', '--json');
+  assert.equal(view.status, 'inventory');
+  assert.equal(view.scope, 'proof-source');
+  assert.deepEqual(view.rows.map((r: { name: string }) => r.name), ['?todo']);
+  assert.equal(view.verified, undefined);
 });

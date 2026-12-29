@@ -71,7 +71,7 @@ const close = new Map([
   ['⦃', '⦄'],
 ]);
 const rtDecl =
-  /^[ \t]*(?:pub(?:\([^)]*\))?\s+)?(?:(?:async|unsafe|const|extern|asm)\s+)*(fn|struct|enum|trait|type|mod|const|static|ghost)\s+([\p{L}_][\p{L}\p{N}_]*)/gmu;
+  /^[ \t]*(?:pub(?:\([^)]*\))?\s+)?(?:(?:async|safe|unsafe|const|extern|asm)\s+)*(fn|struct|enum|trait|type|mod|const|static|ghost)\s+([\p{L}_][\p{L}\p{N}_]*)/gmu;
 const proofDecl =
   /^[ \t]*(?:(?:instance|abbrev|unfoldable|pub|private|axiom)[ \t]+)*(?:(data|record|mod|ruleset)[ \t]+)?([^\s{}():;,⦃⦄]+)(?=[ \t]*(?:\{[^}\n]*\}[ \t]*)?:|[ \t]+(?:where|=)|[ \t]*$|[ \t]+[({⦃])/gmu;
 const kinds: Record<string, S> = {

@@ -32,15 +32,17 @@ function M.owned(panel)
     and api.nvim_win_get_buf(panel.win) == panel.buf
 end
 
-function M.current(panel, result)
-  if not M.owned(panel) or panel.stale or panel.result ~= result then return false end
-  local origin = result and result.origin
+function M.matches_input(panel, origin)
   if not origin or not api.nvim_win_is_valid(panel.source)
     or api.nvim_win_get_buf(panel.source) ~= origin.buf
     or api.nvim_buf_get_changedtick(origin.buf) ~= origin.tick then return false end
   local doc = origin.params.textDocument
   return not doc or vim.uri_from_bufnr(origin.buf) == doc.uri
     and #vim.lsp.get_clients({ bufnr = origin.buf, name = 'rattle_lsp', id = origin.client.id }) > 0
+end
+
+function M.current(panel, result)
+  return M.owned(panel) and not panel.stale and panel.result == result and M.matches_input(panel, result and result.origin)
 end
 
 function M.expire(panel, result)
@@ -240,6 +242,26 @@ function M.entry(client)
   return entry, not entry and 'open src/main.rt or src/lib.rt first' or nil
 end
 
+-- A written projection identifies a root field by name, not a type for its
+-- nested path. Show the exact compiler record only when that root is unique.
+function M.field_facts(goal)
+  if not goal.summary then return end
+  local roots, selected = {}, {}
+  for i, fact in ipairs(goal.facts) do
+    local name = fact:match('^(%S+) :')
+    if name then roots[name] = roots[name] == nil and i or false end
+  end
+  local count = 0
+  for _, ref in ipairs(goal.summary.projections) do
+    local index = roots[ref.label:match('^[^.]+%.([^.]+)')]
+    if index and not selected[index] then
+      selected[index], count = true, count + 1
+      if count == 3 then break end
+    end
+  end
+  if count > 0 then return selected end
+end
+
 function M.render(panel, goal, width, add, pair)
   local trace = panel.trace
   if not goal.proof then
@@ -296,7 +318,6 @@ function M.render(panel, goal, width, add, pair)
   refs(add, pair, summary.projections)
   refs(add, pair, summary.helpers, 'helper candidate')
   if summary.truncated then add('    More references omitted', nil, 'SidefangWarning') end
-  return found > 0
 end
 
 function M.verify(panel)

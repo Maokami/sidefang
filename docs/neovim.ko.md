@@ -52,6 +52,15 @@ flowchart TD
 | 어떤 메서드를 호출하나 | 함수 이름에서 `:RattleCalls` | function은 직접 호출, impl은 구체 구현, trait은 인터페이스의 메서드다. |
 | 매크로가 무엇을 만들었나 | `:RattleExpandMacro` | 본문 매크로는 함수 이름에서, 항목 매크로는 호출 위치에서 본다. |
 
+## 프로젝트 전체에서 미완성 증명 찾기
+
+1. Rattle 프로젝트에서 `\b` 또는 `:RattleDashboard`를 실행한다. 검사기가 현재 입력에서 보고한 구멍은 **Reported hole**, 소스에서 찾은 구멍 후보는 **Possible hole**로 표시된다. 소유 함수나 필드를 찾지 못했다는 표시는 탐색의 한계를 뜻한다. 답안 선언에도 구멍이 남아 있을 수 있다.
+2. 항목을 골라 Enter로 이동한다. 목록에 최대 500개까지 나오며, 열어 둔 사이 입력이 바뀌면 다시 조회한다. CLI에서는 `sidefang dashboard --crate DIR`로 저장본만 읽는다.
+3. AnTT 증명 버퍼에서 `\B` 또는 `:RattleProofDiff`를 실행한다. 처음에는 저장본과 현재 버퍼, 다음부터는 직전 비교 시점과 현재 버퍼를 비교한다. 저장하면 기준점이 초기화된다.
+4. 보고된 구멍에서 `:RattleProofDiff known.requires`를 실행하면 임시 후보와 검사 근거가 나온다. 다른 구멍이 남아 있으면 이 후보를 판정할 수 없을 때도 있다. 이 비교는 원본에 손대지 않는다. 같은 구멍에서 `:RattleTry`로 시도한 식은 다시 열어 고칠 수 있고, `:RattleTry!`가 새 검사를 통과해야 버퍼에 반영된다. 프로젝트 전체 검증은 진입 파일에서 `:RattleVerify`로 실행한다.
+
+다른 예제도 따라 해 볼 수 있다. 컴파일러 설정 후 `rattle/tests/programs/cancel/src/main.rt` 80행의 `take_two` 위에서 `\w`를 누른다. 호출의 전제조건 `take_two-requires`가 `proofs/Callers.antt` 49행의 답안에 연결된다. 39행의 덧셈은 행까지만 좁힐 수 있다.
+
 ## 실습 1 · 덧셈에서 증명으로
 
 예제는 [upstream의 고정 버전](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/tests/programs/vec/app)을 사용한다. 줄 번호는 이 버전을 기준으로 한다.

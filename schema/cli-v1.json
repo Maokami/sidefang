@@ -7,14 +7,14 @@
     "schema": { "const": "sidefang.cli.v1" },
     "status": {
       "enum": [
-        "configured", "incomplete", "reported", "none", "unresolved", "ambiguous",
+        "configured", "incomplete", "inventory", "reported", "none", "unresolved", "ambiguous",
         "passed", "rejected", "inconclusive", "verified", "failed", "detached",
         "imported", "focus", "span", "missing-digest", "stale", "unavailable", "error"
       ]
     },
     "message": { "type": "string" },
     "proofState": {
-      "enum": ["invalidated", "generated", "remaining", "empty", "detached", "crate", "failed", "preview"]
+      "enum": ["invalidated", "generated", "remaining", "empty", "detached", "crate", "failed", "unavailable", "preview"]
     },
     "verified": { "type": "boolean" },
     "focus": { "$ref": "#/$defs/strings" },
@@ -24,6 +24,44 @@
     "diagnostics": { "type": "array" }
   },
   "allOf": [
+    {
+      "if": { "properties": { "status": { "const": "inventory" } } },
+      "then": {
+        "required": ["scope", "counts", "rows", "truncated"],
+        "properties": {
+          "scope": { "const": "proof-source" },
+          "counts": {
+            "type": "object", "required": ["reported", "source", "answer", "unlinked", "unread"],
+            "properties": { "reported": { "const": 0 } },
+            "additionalProperties": { "type": "integer", "minimum": 0 }
+          },
+          "truncated": { "type": "boolean" },
+          "rows": {
+            "type": "array", "maxItems": 500,
+            "items": {
+              "type": "object", "required": ["file", "name", "kind", "range"],
+              "properties": {
+                "kind": { "enum": ["source", "unlinked", "unread", "answer"] },
+                "file": { "type": "string" }, "name": { "type": "string" },
+                "range": { "$ref": "#/$defs/range" }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": { "required": ["scope"], "properties": { "scope": { "const": "crate" } } },
+      "then": {
+        "required": ["verified", "proofState"],
+        "oneOf": [
+          { "properties": { "status": { "const": "verified" } } },
+          { "properties": { "status": { "const": "failed" }, "proofState": { "const": "failed" } } },
+          { "properties": { "status": { "const": "detached" }, "proofState": { "const": "detached" } } },
+          { "properties": { "status": { "const": "unavailable" }, "proofState": { "const": "unavailable" } } }
+        ]
+      }
+    },
     {
       "if": { "properties": { "status": { "const": "verified" } } },
       "then": {

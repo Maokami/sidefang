@@ -30,6 +30,8 @@ to keep the commands without installing source mappings.
   \p         :RattlePin              Pin or resume
   \k         :RattlePeek             Preview at cursor
 
+  \b         :RattleDashboard        Browse proof sources and holes in a crate
+  \B         :RattleProofDiff        Compare saved or previous AnTT lines
   \w         :RattleWorkbench        Toggle the paired implementation and proof
   \T         :RattleTry              Preview a term at an AnTT hole
   \L         :RattleSuggest          Edit and preview a local or helper
@@ -169,6 +171,10 @@ the proof. See docs/foundation.md for the experimental format.
 
 The candidate popup shows the replacement and up to three earlier attempts
 at the same hole. Only a fresh, attached check can grant a buffer edit.
+Use :RattleProofDiff [term] in AnTT to compare edits or preview a candidate
+without changing the buffer. A local observation cannot verify the crate.
+:RattleDashboard separates current reports from possible holes and links
+found in source. It lists up to 500 entries. Reopen it after edits.
 Use :RattleTry [term] at a reported hole to check a single-line term in a
 temporary copy. Omit the term for a prompt. This checks the crate theorem,
 so other errors can block it. :RattleTry! [term] checks again and replaces

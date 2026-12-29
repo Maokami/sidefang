@@ -49,6 +49,8 @@ const corpus: Fixture[] = [
         span: [4, 13], answer: ['Tickets', 14], lineOnly: 'abstain' } },
       { cursor: [70, 14, '-='], link: { owner: 'run_for', goal: 'overflow_sub-polls',
         span: [8, 18], answer: ['Callers', 36] } },
+      { cursor: [80, 25, 'take_two'], link: { owner: 'is_all_or_nothing', goal: 'take_two-requires',
+        span: [25, 44], answer: ['Callers', 49] } },
     ],
   },
 ];

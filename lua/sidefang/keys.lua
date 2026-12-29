@@ -10,6 +10,8 @@ local groups = {
     { 'k', 'Peek', 'Preview at cursor' },
   },
   { 'Proof goals',
+    { 'b', 'Dashboard', 'Browse crate proof sources and holes' },
+    { 'B', 'ProofDiff', 'Compare proof edits' },
     { 'w', 'Workbench', 'Pair implementation and proof' },
     { 'g', 'Goals', 'Show generated goals' },
     { 'G', 'Goals!', 'Show remaining goals' },

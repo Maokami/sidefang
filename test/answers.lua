@@ -75,6 +75,18 @@ local function check()
     return assert(panel.goals[panel.selected].observation)
   end
   local observed = selected()
+  for _, col in ipairs({ 0, assert(src:find('sum(', 1, true)) - 1 }) do
+    api.nvim_win_set_cursor(source, { 47, col })
+    vim.cmd.doautocmd('CursorMoved')
+    assert(vim.wait(5000, function()
+      local p = info.panel()
+      return p.result.origin and p.result.origin.params.position.character == col
+        and #p.result.focus == (col == 0 and 0 or 2)
+    end), contents())
+    assert(info.panel().selected == 0 and api.nvim_win_get_cursor(proof)[1] == 70, contents())
+  end
+  move(source, 47, '+=')
+  await('▾ overflow_add-total')
   assert(observed.schema == 'proofline.goal-link.v1' and observed.owner == 'impl-Node-sum')
   assert(observed.crate == 'app' and observed.mode == 'generated' and observed.name == 'overflow_add-total')
   api.nvim_set_current_win(proof)
@@ -198,7 +210,13 @@ local function check()
   vim.cmd.RattlePin()
   assert(preview:find('- ?goal\n+ ' .. term, 1, true) and preview:find('Diagnostic here · known.requires', 1, true), preview)
   assert(#holes() == 1)
-  local applied = attempt('RattleTry! ' .. term, 'Applied in this buffer', original)
+  local input = vim.ui.input
+  vim.ui.input = function(opts, submit)
+    assert(opts.default == term, vim.inspect(opts))
+    submit(opts.default)
+  end
+  local applied = attempt('RattleTry!', 'Applied in this buffer', original)
+  vim.ui.input = input
   assert(checked.apply and checked.result.passed and checked.result.edit.newText == term)
   client.request = previousRequest
   assert(applied:find('Temporary check passed', 1, true), applied)

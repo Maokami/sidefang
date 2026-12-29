@@ -3,12 +3,13 @@ local function check()
   vim.opt.runtimepath:append(vim.fn.getcwd())
   local info = require('sidefang.info')
   local workbench = require('sidefang.workbench')
-  local pending, notice
+  local pending, notice, trial
   local client = { id = 1, offset_encoding = 'utf-16' }
   function client:request(method, _, reply)
     if method == 'proofline/pair' then pending = reply
     elseif method == 'proofline/info' then reply(nil, {})
-    elseif method == 'proofline/goals' then reply(nil, { status = 'Trial', goals = {} })
+    elseif method == 'proofline/goals' then reply(nil, trial and vim.deepcopy(trial) or { status = 'Trial', goals = {} })
+    elseif method == 'proofline/explore' then return true
     else error(method) end
     return true
   end
@@ -41,6 +42,39 @@ local function check()
     { 'col', { { 'leaf', origin }, { 'leaf', lower } } }, { 'leaf', info.panel().win },
   } }))
   assert(vim.deep_equal(api.nvim_win_get_cursor(lower), { 2, 5 }))
+  local function goal(name, row)
+    return { line = 2, name = name, observation = { name = name, revision = 1 },
+      claim = name, facts = {}, given = {}, source = rt,
+      proof = { uri = antt.uri, range = { start = { line = row, character = 0 } } } }
+  end
+  trial = { status = 'Trial', goals = { goal('x', 0), goal('y', 1) }, focus = {}, revision = 1 }
+  api.nvim_win_set_cursor(origin, { 2, 0 })
+  vim.cmd.RattleGoals()
+  local p = info.panel()
+  assert(p.selected == 0 and api.nvim_win_get_cursor(lower)[1] == 2, 'a blank selected the first goal')
+  trial.focus, trial.preferred = { 'x', 'y' }, 'x'
+  api.nvim_win_set_cursor(origin, { 2, 3 })
+  vim.cmd.RattleGoals()
+  assert(p.selected == 0 and api.nvim_win_get_cursor(lower)[1] == 2, 'ambiguous call followed one proof')
+  api.nvim_set_current_win(p.win)
+  api.nvim_win_set_cursor(p.win, { p.headings[1], 0 })
+  api.nvim_feedkeys(vim.keycode('<CR>'), 'x', false)
+  assert(p.selected == 1 and api.nvim_win_get_cursor(lower)[1] == 1, 'explicit goal did not move the proof')
+  api.nvim_win_set_cursor(p.win, { p.headings[2], 0 })
+  api.nvim_feedkeys(vim.keycode('<CR>'), 'x', false)
+  api.nvim_set_current_win(origin)
+  vim.cmd.RattleGoals()
+  assert(p.selected == 2 and api.nvim_win_get_cursor(lower)[1] == 2, 'manual selection was overwritten')
+  trial.goals, trial.focus, trial.preferred = { goal('x', 0) }, {}, 'x'
+  api.nvim_win_set_cursor(origin, { 2, 2 })
+  vim.cmd.RattleGoals()
+  assert(p.selected == 1 and api.nvim_win_get_cursor(lower)[1] == 2, 'line-only preview moved the proof')
+  trial.goals = { goal('x', 0), goal('y', 1) }
+  trial.focus, trial.preferred = { 'y' }, 'y'
+  api.nvim_win_set_cursor(origin, { 2, 4 })
+  vim.cmd.RattleGoals()
+  assert(p.goals[p.selected].name == 'y' and api.nvim_win_get_cursor(lower)[1] == 2)
+  trial = nil
   api.nvim_set_current_win(lower)
   api.nvim_buf_set_lines(proof, 0, 1, false, { 'unsaved' })
   vim.cmd.RattleWorkbench()

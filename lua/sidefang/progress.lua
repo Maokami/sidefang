@@ -8,6 +8,7 @@ local locations, verified = {}, {}
 -- The latest crate check asked from each buffer. Trials never write here.
 local checks, asked = {}, 0
 local latest = setmetatable({}, { __mode = 'k' })
+local dependencies = setmetatable({}, { __mode = 'k' })
 local active = { [trial] = {}, [theorem] = {} }
 
 local function colors()
@@ -78,10 +79,10 @@ local function mark(ns, buf, first, last, kind)
   end
 end
 
-local function begin(ns, buf)
+local function begin(ns, buf, client)
   clear(ns, buf)
   local tick = api.nvim_buf_get_changedtick(buf)
-  local token = {}
+  local token = { client = client }
   active[ns][buf] = token
   return function()
     return active[ns][buf] == token and api.nvim_buf_is_loaded(buf)
@@ -118,13 +119,13 @@ local function highlight(buf, step)
   })
 end
 
-function M.start(buf, line, remaining, params)
-  local current = begin(trial, buf)
+function M.start(buf, line, remaining, params, client)
+  client = client or vim.lsp.get_clients({ bufnr = buf, name = 'rattle_lsp' })[1]
+  local current = begin(trial, buf, client)
   local position = params or vim.lsp.util.make_position_params(0, 'utf-16')
   -- Cached trials usually finish before any processing sign is needed.
   vim.defer_fn(function()
     if not current() or not enabled('progress') then return end
-    local client = vim.lsp.get_clients({ bufnr = buf, name = 'rattle_lsp' })[1]
     if not client then return end
     client:request('proofline/scope', position, function(_, range)
       if current() and range and range.first <= line and range.last >= line then
@@ -137,7 +138,7 @@ function M.start(buf, line, remaining, params)
     M.clear(buf)
     if err or not reply or not reply.lines then return end
     highlight(buf, reply.selectedStep)
-    locations[buf] = { tick = api.nvim_buf_get_changedtick(buf), lines = reply.lines, scope = reply.scope }
+    locations[buf] = { client = client, tick = api.nvim_buf_get_changedtick(buf), lines = reply.lines, scope = reply.scope }
     for _, n in ipairs(reply.lines) do
       mark(trial, buf, n, n, remaining and 'Remaining' or 'Generated')
     end
@@ -180,6 +181,11 @@ function M.observe(client, result)
   if previous and revision < previous then return false end
   latest[client] = revision
   local changed = previous ~= revision
+  if result.dependencyRoots then
+    dependencies[client] = vim.tbl_map(vim.uri_to_fname, result.dependencyRoots)
+  elseif changed or result.detached then
+    dependencies[client] = nil
+  end
   for buf, receipt in pairs(verified) do
     if receipt.client == client.id and (receipt.revision < revision or result.detached
         or result.proofState == 'invalidated') then
@@ -239,7 +245,7 @@ end
 -- A panel passes its revision and a callback. Without them this is the direct
 -- command, which reports in a popup.
 function M.verify(buf, client, revision, report)
-  local current, token = begin(theorem, buf)
+  local current, token = begin(theorem, buf, client)
   local issued = revision or latest[client]
   asked = asked + 1
   local order = asked
@@ -294,21 +300,52 @@ function M.verify(buf, client, revision, report)
   end
 end
 
-api.nvim_create_autocmd({ 'TextChanged', 'TextChangedI', 'TextChangedP', 'BufWritePost', 'BufFilePost', 'BufUnload', 'LspDetach' }, {
-  group = group,
-  callback = function(event)
+-- Use the same input boundary for editor links, pending work and receipts.
+-- Before the first strict reply there may be dependencies anywhere in the workspace.
+function M.on_input_change(augroup, handler)
+  api.nvim_create_autocmd({ 'TextChanged', 'TextChangedI', 'TextChangedP', 'BufWritePost',
+    'BufFilePre', 'BufFilePost', 'BufUnload', 'LspDetach' }, { group = augroup, callback = function(event)
     local buf = event.buf
     if not api.nvim_buf_is_valid(buf) then return end
     local ft = vim.bo[buf].filetype
-    local name = vim.fs.basename(api.nvim_buf_get_name(buf))
-    if ft ~= 'rattle' and ft ~= 'antt' and name ~= 'BUILD' and name ~= 'BUILD.bazel' then return end
-    if event.event == 'BufUnload' then locations[buf] = nil end
-    for _, b in ipairs(api.nvim_list_bufs()) do
-      if api.nvim_buf_is_loaded(b) and vim.bo[b].filetype == 'rattle' then
-        M.clear(b)
-        clear(theorem, b)
+    local path = api.nvim_buf_get_name(buf)
+    local name = vim.fs.basename(path)
+    if ft ~= 'rattle' and ft ~= 'antt' and name ~= 'BUILD' and name ~= 'BUILD.bazel'
+      and not path:match('%.rt$') and not path:match('%.antt$') then return end
+    local real
+    local function inside(root)
+      if not root or root == '' then return false end
+      if vim.fs.relpath(root, path) then return true end
+      real = real or vim.uv.fs_realpath(path) or vim.fn.resolve(path)
+      return vim.fs.relpath(root, real) ~= nil
+    end
+    handler(function(ref)
+      local client = ref.client
+      if not client then return ref.buf == buf end
+      if event.event == 'LspDetach' and event.data and event.data.client_id ~= client.id then return false end
+      if ref.buf == buf or client.attached_buffers and client.attached_buffers[buf] then return true end
+      -- Naming an unattached, clean buffer on first open changes no project input.
+      if path == '' or event.event == 'BufFilePost' and not vim.bo[buf].modified then return false end
+      local root = client.config and client.config.root_dir
+      if inside(root) then return true end
+      local dirs = dependencies[client]
+      if not dirs then
+        local workspace = vim.env.SIDEFANG_WORKSPACE or vim.env.PROOFLINE_WORKSPACE
+        return workspace and root and vim.fs.relpath(workspace, root) and inside(workspace)
+      end
+      for _, dir in ipairs(dirs) do if inside(dir) then return true end end
+      return false
+    end)
+  end })
+end
+
+M.on_input_change(group, function(affected)
+  for ns, records in pairs({ [trial] = locations, [theorem] = checks }) do
+    for _, entries in ipairs({ active[ns], records }) do
+      for buf, entry in pairs(entries) do
+        if affected({ buf = buf, client = entry.client }) then clear(ns, buf) end
       end
     end
-  end,
-})
+  end
+end)
 return M

@@ -1,9 +1,11 @@
 import test, { type TestContext } from 'node:test';
+import { setTimeout as wait } from 'node:timers/promises';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { TextDocument } from 'vscode-languageserver-textdocument';
+import { runChecker } from '../checkerProcess';
 import { Compiler } from '../compiler';
 import { Workbench } from '../workbench';
 import { index } from '../navigation';
@@ -142,6 +144,109 @@ test('a source edit still aborts a full check and releases the queue', { timeout
   assert.equal(result.passed, false);
   assert.match(result.status, /superseded/);
   assert.deepEqual((await fresh).lines, []);
+});
+
+test('cancelling queued and running candidates preserves shared trials and explicit checks', { timeout: 3000 }, async t => {
+  toolchain(t);
+  const proof = 'proofs/Lib.antt';
+  const files = [...sources(), scan(TextDocument.create('file:///project/' + proof, 'antt', 1, '?hole'))];
+  const calls: string[] = [];
+  let release!: () => void, started!: () => void;
+  const busy = new Promise<void>(resolve => { release = resolve; });
+  const running = new Promise<void>(resolve => { started = resolve; });
+  const service = new ProofGoals(async (_, data, args, _file, _prefix, signal) => {
+    const name = data.get('app/' + proof);
+    calls.push(args[2] + ':' + name);
+    if (args[2] === 'remaining') await busy;
+    if (name === 'active') {
+      started();
+      await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }));
+    } else assert.equal(signal.aborted, false);
+    return { all: [] };
+  });
+  const query = () => service.query('/project', files, file, 'f', true, 1);
+  const attempt = (text: string, { signal }: AbortController) =>
+    service.verify('/project', files, proof, { file: proof, text, signal });
+  const first = query(), second = query();
+  const queued = new AbortController();
+  const dropped = attempt('queued', queued);
+  queued.abort();
+  assert.match((await dropped).status, /superseded/);
+  const active = new AbortController();
+  const stale = attempt('active', active);
+  const verify = service.verify('/project', files, file);
+  release();
+  assert.deepEqual((await first).lines, []);
+  assert.equal((await second).reused, true);
+  await running;
+  active.abort();
+  assert.match((await stale).status, /superseded/);
+  assert.equal((await verify).passed, true);
+  assert.equal((await query()).reused, true);
+  assert.deepEqual(calls, ['remaining:?hole', 'verify:active', 'verify:?hole']);
+});
+
+test('output overflow and signals retire the private container and preserve the error', async t => {
+  toolchain(t);
+  const dir = process.env.PROOFLINE_TOOLCHAIN!;
+  const original = process.env.PATH;
+  t.after(() => { process.env.PATH = original; });
+  fs.writeFileSync(path.join(dir, 'docker'), '#!/bin/sh\necho "$@" > "$(dirname "$0")/stopped"\n', { mode: 0o700 });
+  process.env.PATH = dir + ':/usr/bin:/bin';
+  const id = 'b'.repeat(64);
+  fs.writeFileSync(path.join(dir, '.sidefang-cid'), id);
+  for (const script of ["process.stdout.write('a'.repeat(4096))", "process.kill(process.pid, 'SIGTERM')"]) {
+    const result = await runChecker(process.execPath, ['-e', script], dir, new AbortController().signal,
+      { timeout: 5000, maxBuffer: 64 });
+    assert(result.error);
+    assert.equal(result.error.signal || result.error.code,
+      script.includes('stdout') ? 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' : 'SIGTERM');
+    assert.equal(fs.readFileSync(path.join(dir, 'stopped'), 'utf8').trim(), 'container kill ' + id);
+    fs.unlinkSync(path.join(dir, 'stopped'));
+  }
+});
+
+test('a stubborn trial is reaped by private container ID before the next check starts', { timeout: 10000 }, async t => {
+  toolchain(t);
+  const bin = process.env.PROOFLINE_TOOLCHAIN!;
+  const original = process.env.PATH;
+  t.after(() => { process.env.PATH = original; });
+  // Exercise the production adapter, with a local executable in place of Docker.
+  fs.symlinkSync(process.execPath, path.join(bin, 'node'));
+  fs.writeFileSync(path.join(bin, 'docker'), `#!/usr/bin/env node
+const fs = require('node:fs'), path = require('node:path');
+const args = process.argv.slice(2);
+const id = 'a'.repeat(64);
+if (args[0] === 'container') {
+  fs.writeFileSync(path.join(__dirname, 'killed'), args.join(' '));
+} else {
+  const cid = args[args.indexOf('--cidfile') + 1];
+  const dir = path.dirname(cid);
+  if (fs.readFileSync(path.join(dir, 'app/proofs/Lib.antt'), 'utf8') === 'slow') {
+    process.on('SIGTERM', () => {});
+    fs.writeFileSync(cid, id);
+    fs.writeFileSync(path.join(__dirname, 'ready'), dir);
+    setTimeout(() => process.exit(2), 15000);
+  } else if (fs.existsSync(path.join(__dirname, 'killed'))) console.log('crate-theorem');
+  else process.exit(2);
+}
+`, { mode: 0o700 });
+  process.env.PATH = bin + ':/usr/bin:/bin';
+  const proof = 'proofs/Lib.antt';
+  const files = [...sources(), scan(TextDocument.create('file:///project/' + proof, 'antt', 1, '?hole'))];
+  const service = new ProofGoals();
+  t.after(() => service.stop());
+  const controller = new AbortController();
+  const pending = service.verify('/project', files, proof, { file: proof, text: 'slow', signal: controller.signal });
+  const ready = path.join(bin, 'ready');
+  for (let i = 0; i < 200 && !fs.existsSync(ready); i++) await wait(20);
+  assert.ok(fs.existsSync(ready), 'adapter started the controlled process');
+  const next = service.verify('/project', files, file);
+  controller.abort();
+  assert.match((await pending).status, /superseded/);
+  assert.equal((await next).passed, true);
+  assert.equal(fs.readFileSync(path.join(bin, 'killed'), 'utf8'), 'container kill ' + 'a'.repeat(64));
+  assert.equal(fs.existsSync(fs.readFileSync(ready, 'utf8')), false);
 });
 
 test('retry errors and run the full theorem check independently on every explicit request', async (t) => {

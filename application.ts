@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { runChecker } from './checkerProcess';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import type { Range } from 'vscode-languageserver/node';
@@ -207,24 +207,11 @@ export async function observeApplication(
   const [crate, ...deps] = args;
   const module = proofModule(crate, asked.file);
   if (!module) return;
-  return await new Promise<ApplicationEvidence>((resolve, reject) => {
-    const stop = () => child.kill();
-    const child = execFile(path.join(__dirname, '../tools/run-application.sh'),
-      [build, toolchain, dir, asked.file, String(asked.from), String(asked.to), crate, prefix, ...deps],
-      { timeout: 120000, maxBuffer: 2 * 1024 * 1024 },
-      (error, stdout, stderr) => {
-        signal.removeEventListener('abort', stop);
-        if (signal.aborted) return reject(Error('Trial superseded'));
-        if (error) return reject(Error((stderr.trim() || error.message).slice(-800)));
-        try {
-          resolve(readApplication(stdout, asked, module));
-        } catch (cause) {
-          reject(cause);
-        }
-      });
-    signal.addEventListener('abort', stop, { once: true });
-    if (signal.aborted) stop();
-  });
+  const { error, stdout, stderr } = await runChecker(path.join(__dirname, '../tools/run-application.sh'),
+    [build, toolchain, dir, asked.file, String(asked.from), String(asked.to), crate, prefix, ...deps],
+    dir, signal, { timeout: 120000, maxBuffer: 2 * 1024 * 1024 });
+  if (error) throw Error((stderr.trim() || error.message).slice(-800));
+  return readApplication(stdout, asked, module);
 }
 
 const clip = (s: string) => (s.length > 400 ? s.slice(0, 399) + '…' : s);

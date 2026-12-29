@@ -34,13 +34,15 @@ export class Workbench {
     rows: Promise<string[]>;
   };
 
-  constructor(private trials: ProofGoals, private compiler?: Compiler) {}
+  constructor(private trials: ProofGoals, private compiler?: Compiler,
+    // Only sessions whose current() revalidates the strict graph can supply this.
+    private strictTarget?: () => Parameters<typeof driverProject>[2]) {}
 
   private async steps(root: string, graph: Graph) {
     if (!this.compiler) return { rows: [], driver: 'disabled' };
     if (!process.env.PROOFLINE_TOOLCHAIN) return { rows: [], driver: 'configured' };
     const src = snapshot(root, graph.files);
-    const project = driverProject(root, src);
+    const project = driverProject(root, src, this.strictTarget?.());
     const old = this.checked;
     if (old && sameSnapshot(old.src, src) && sameProject(old.project, project)) {
       const rows = await old.rows;
@@ -86,13 +88,13 @@ export class Workbench {
     });
     const [{ rows, driver, steps, hit }, result] = await Promise.all([typed, trial]);
     if (!result) return { status: 'Sources changed, retry', goals: [] };
+    if (!current()) return { status: 'Sources changed, retry', goals: [] };
     if (rows.at(-1) === 'ok') {
       const checked = this.checked;
       if (!checked || await checked.rows !== rows ||
-          !sameProject(checked.project, driverProject(root, checked.src)))
+          !sameProject(checked.project, driverProject(root, checked.src, this.strictTarget?.())))
         return { status: 'Compiler inputs changed, retry', goals: [] };
     }
-    if (!current()) return { status: 'Sources changed, retry', goals: [] };
     const issues = result.issues?.map((issue) => {
       const uri = URI.file(path.join(root, issue.file)).toString();
       const { range, code } = issue.diagnostic;

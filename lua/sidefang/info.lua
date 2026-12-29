@@ -74,7 +74,7 @@ end
 -- same distance to the top of the window.
 local function keep(panel, lines)
   local function name(line)
-    return line and (line:gsub('^(%s*)▾ ', '%1▸ '):gsub('  ·  preview$', ''))
+    return line and (line:gsub('^(%s*)▾ ', '%1▸ '):gsub('  ·  preview$', ''):gsub('  ·  by field name$', ''))
   end
   local win = panel.win
   local view = api.nvim_win_call(win, vim.fn.winsaveview)
@@ -185,20 +185,34 @@ local function draw(panel, rows, diagnostics, native, result, again)
     local step, origin = result.selectedStep, result.origin
     local finished = result.timeline ~= nil
     local goals = vim.list_slice(result.goals)
-    local preferred = result.preferred or (not step and current and current.label)
+    local focused = result.focus
+    local preferred = result.preferred or (not focused and not step and current and current.label)
     for i, g in ipairs(goals) do
       if g.name == preferred then
         table.insert(goals, 1, table.remove(goals, i))
         break
       end
     end
-    if panel.target and origin then
-      for i, g in ipairs(goals) do
-        if vim.deep_equal(g.observation, panel.target) then panel.selected = i end
+    if fresh and origin then
+      -- A suggested display order is not evidence that the cursor hit an operation.
+      local choice = panel.target or panel.choice
+      panel.target, panel.choice = nil, nil
+      if focused then
+        panel.selected = 0
+        if #focused == 1 then
+          for i, g in ipairs(goals) do
+            if g.name == focused[1] then panel.selected = i end
+          end
+        elseif #focused == 0 and not step and #goals == 1 and not goals[1].step then
+          panel.selected = 1 -- A line-only goal can be read without moving its peer.
+        end
+      elseif panel.selected > #goals then panel.selected = 1 end
+      if choice then
+        for i, g in ipairs(goals) do
+          if vim.deep_equal(g.observation, choice) then panel.selected, panel.choice = i, choice end
+        end
       end
-      panel.target = nil
     end
-    if panel.selected > #goals and #goals > 0 then panel.selected = 1 end
     local selected = goals[panel.selected]
 
     -- Where, then what kind of evidence.
@@ -315,7 +329,7 @@ local function draw(panel, rows, diagnostics, native, result, again)
     local function goal(g)
       add('  ⊢ ' .. g.claim, target, 'SidefangClaim')
       for _, hint in ipairs(g.hints or {}) do add('  ! ' .. hint, nil, 'SidefangWarning') end
-      local focused = focus.render(panel, g, width, add, pair)
+      local exploring = focus.render(panel, g, width, add, pair)
       if #g.given > 0 then
         add((panel.expanded.given and '  ▾ ' or '  ▸ ') .. ('Given (%d)'):format(#g.given), nil, 'SidefangHeading')
         actions[#lines] = function() toggle('given') end
@@ -324,21 +338,30 @@ local function draw(panel, rows, diagnostics, native, result, again)
         end
       end
       local all = panel.expanded.facts or #g.facts <= 3
+      local preview = not all and not exploring
+      local matches = preview and focus.field_facts(g)
       local marker = #g.facts <= 3 and '  ' or (all and '  ▾ ' or '  ▸ ')
       add(marker .. ('Assumptions (%d)'):format(#g.facts)
-        .. ((all or focused) and '' or '  ·  preview'), nil, 'SidefangHeading')
+        .. (matches and '  ·  by field name' or preview and '  ·  preview' or ''), nil, 'SidefangHeading')
       if #g.facts > 3 then actions[#lines] = function() toggle('facts') end end
       for i, fact in ipairs(g.facts) do
-        if all or not focused and (i > #g.facts - 2 or fact:match('^requires :')) then term(fact) end
+        if all or matches and matches[i]
+          or preview and not matches and (i > #g.facts - 2 or fact:match('^requires :')) then term(fact) end
       end
     end
     panel.goals = goals
     if panel.trace and (panel.stale or panel.base or panel.trace.goal ~= selected) then
       panel.trace = nil
     end
-    if origin and not panel.stale then require('sidefang.workbench').follow(panel, selected) end
+    if origin and not panel.stale and selected and (panel.choice
+        or focused and #focused == 1 and focused[1] == selected.name) then
+      require('sidefang.workbench').follow(panel, selected)
+    end
     if step and #goals > 0 and step.count == 0 and not result.answer then
       add('No goal matched ' .. step.label .. ' · others on this line', nil, 'SidefangWarning')
+    elseif focused and #focused ~= 1 and #goals > 0 and not selected then
+      add((#focused == 0 and 'No operation selected' or #focused .. ' goals at cursor')
+        .. ' · choose a goal', nil, 'SidefangMuted')
     end
     if panel.base then add('Base: ' .. panel.base.name .. '  ·  d clear', nil, 'SidefangMuted') end
     for i, g in ipairs(goals) do
@@ -350,7 +373,7 @@ local function draw(panel, rows, diagnostics, native, result, again)
       end
       headings[i] = pair((open and '▾ ' or '▸ ') .. g.name, note, nil,
         open and 'SidefangTitle' or 'SidefangLink', g.line == 0 and 'SidefangWarning')
-      actions[#lines] = function() panel.selected = open and 0 or i end
+      actions[#lines] = function() panel.choose(open and 0 or i) end
       actions[headings[i]] = actions[#lines]
       if open then
         if panel.base and panel.base ~= g then compare(panel.base, g) else goal(g) end
@@ -403,7 +426,10 @@ local function draw(panel, rows, diagnostics, native, result, again)
     else
       add(title, nil, 'SidefangTitle')
     end
-    if not result then reports() end
+    if not result then
+      if panel and panel.stale then add('Stale view · refresh before using links', nil, 'SidefangWarning') end
+      reports()
+    end
     if native then
       if #diagnostics == 0 then add('No checker diagnostic on this line') end
     elseif #rows == 0 then
@@ -481,6 +507,7 @@ local function ask(panel, win)
   local native = vim.lsp.get_clients({ bufnr = source, name = 'antt' })[1]
   local trial = panel and panel.remaining ~= nil and client and api.nvim_buf_get_commands(source, {}).RattleGoals
   if panel and (not trial or panel.progress_buf ~= source) then clear_progress(panel) end
+  if panel and (native or not client) then panel.input, panel.request, panel.stale = nil, nil, false end
   if native then
     if panel then panel.source = win end
     draw(panel, {}, vim.diagnostic.get(source, { lnum = cursor[1] - 1 }), true)
@@ -492,17 +519,22 @@ local function ask(panel, win)
   end
   local params = vim.lsp.util.make_position_params(win, client.offset_encoding)
   local tick = api.nvim_buf_get_changedtick(source)
+  local input = { client = client, buf = source, tick = tick, params = params }
   local serial
   if panel then
+    panel.request = input
     panel.serial = panel.serial + 1
     serial = panel.serial
   end
   local function render(rows, result)
-    if panel and (not focus.owned(panel) or panel.serial ~= serial or panel.pinned) then return end
+    if panel and (not focus.owned(panel) or panel.serial ~= serial or panel.request ~= input or panel.pinned) then return end
     if not api.nvim_win_is_valid(win) or api.nvim_win_get_buf(win) ~= source
       or api.nvim_buf_get_changedtick(source) ~= tick or not vim.deep_equal(api.nvim_win_get_cursor(win), cursor) then return end
     if api.nvim_get_current_win() ~= win and (not panel or api.nvim_get_current_win() ~= panel.win) then return end
-    if panel then panel.source, panel.encoding = win, client.offset_encoding end
+    if panel then
+      if panel.input ~= input then panel.stale = false end
+      panel.input, panel.source, panel.encoding = input, win, client.offset_encoding
+    end
     draw(panel, rows, vim.diagnostic.get(source, { lnum = params.position.line }), false, result)
   end
   local rows, result = {}, nil
@@ -519,14 +551,14 @@ local function ask(panel, win)
   panel.paired = nil
   local key = table.concat({ client.id, source, tick, cursor[1], cursor[2], tostring(panel.remaining) }, ':')
   if panel.key ~= key then
-    panel.key, panel.selected, panel.expanded = key, 1, {}
+    panel.key, panel.selected, panel.expanded, panel.choice = key, 1, {}, nil
   end
   result = { status = 'Checking line ' .. cursor[1] .. '…', goals = {} }
   render(rows, result)
   local finish_progress = function() end
   if vim.bo[source].filetype == 'rattle' then
     panel.progress_buf = source
-    finish_progress = progress.start(source, cursor[1], panel.remaining, params)
+    finish_progress = progress.start(source, cursor[1], panel.remaining, params, client)
   end
   local pending = { serial = serial, win = win, buf = source, tick = tick, cursor = cursor }
   panel.pending = pending
@@ -537,7 +569,7 @@ local function ask(panel, win)
     end
     finish_progress(err, reply)
     result = err and { status = err.message, goals = {} } or reply
-    result.origin = { client = client, buf = source, tick = tick, params = params }
+    result.origin = input
     render(rows, result)
   end
   local request = vim.tbl_extend('force', params, { remaining = panel.remaining, panel = panel.win })
@@ -626,6 +658,10 @@ local function open(remaining)
   map('<Tab>', function()
     if api.nvim_win_is_valid(panel.source) then api.nvim_set_current_win(panel.source) end
   end)
+  panel.choose = function(i)
+    panel.selected = i
+    panel.choice = panel.goals[i] and panel.goals[i].observation
+  end
   require('sidefang.explore').attach(panel, map)
   map('E', function() focus.inspect(panel, 'trace') end)
   map('O', function() focus.inspect(panel, 'origin') end)
@@ -638,7 +674,7 @@ local function open(remaining)
       panel.base = nil
     elseif panel.selected > 0 then
       panel.base = panel.goals[panel.selected]
-      panel.selected = panel.selected % #panel.goals + 1
+      panel.choose(panel.selected % #panel.goals + 1)
     else
       return
     end
@@ -652,8 +688,8 @@ local function open(remaining)
       for i, heading in ipairs(panel.headings) do
         if heading <= line then index = i end
       end
-      panel.selected = index == 0 and (delta > 0 and 1 or #panel.headings)
-        or (index + delta - 1) % #panel.headings + 1
+      panel.choose(index == 0 and (delta > 0 and 1 or #panel.headings)
+        or (index + delta - 1) % #panel.headings + 1)
       panel.redraw()
       api.nvim_win_set_cursor(win, { panel.headings[panel.selected], 0 })
     end)
@@ -668,6 +704,10 @@ local function open(remaining)
       if selected ~= panel.selected and panel.selected ~= 0 then line = panel.headings[panel.selected] end
       api.nvim_win_set_cursor(win, { line, 0 })
       return
+    end
+    if panel.input and not panel.stale and not focus.matches_input(panel, panel.input) then
+      panel.stale = true
+      panel.redraw()
     end
     if panel.stale then return vim.notify('Sidefang · stale view, refresh before jumping') end
     local target = panel.links[line]
@@ -748,22 +788,13 @@ api.nvim_create_autocmd({ 'WinResized', 'VimResized' }, {
   end,
 })
 
-api.nvim_create_autocmd({ 'TextChanged', 'TextChangedI', 'TextChangedP', 'BufFilePost', 'LspDetach', 'BufWritePost' }, {
-  group = 'SidefangInfo', callback = function(event)
-    local buf = event.buf
-    if not api.nvim_buf_is_valid(buf) then return end
-    local name = vim.fs.basename(api.nvim_buf_get_name(buf))
-    local build = name == 'BUILD' or name == 'BUILD.bazel'
-    for _, panel in pairs(panels) do
-      local result = panel.result
-      local origin = result and result.origin
-      if origin and not panel.stale and (build or buf == origin.buf
-          or origin.client.attached_buffers and origin.client.attached_buffers[buf])
-        and focus.owned(panel) then
-        panel.stale = true
-        panel.redraw()
-      end
+progress.on_input_change('SidefangInfo', function(affected)
+  for _, panel in pairs(panels) do
+    if panel.request and affected(panel.request) then panel.request = nil end
+    if panel.input and not panel.stale and affected(panel.input) and focus.owned(panel) then
+      panel.stale = true
+      panel.redraw()
     end
-  end,
-})
+  end
+end)
 return M

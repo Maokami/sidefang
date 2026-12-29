@@ -1,3 +1,4 @@
+import { dashboard } from './dashboard';
 import type { Source, Token, Hit } from './language';
 import type {
   Diagnostic,
@@ -8,8 +9,10 @@ import type {
   TextDocumentIdentifier,
 } from 'vscode-languageserver/node';
 
+import fs from 'node:fs';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import { setTimeout as delay } from 'node:timers/promises';
 import { URI } from 'vscode-uri';
 import { CompletionItemKind, createConnection, TextDocuments, TextDocumentSyncKind } from 'vscode-languageserver/node';
 import { TextDocument } from 'vscode-languageserver-textdocument';
@@ -27,6 +30,7 @@ import { proofChildren, proofSummary, proofTrace, proofTree } from './proofTree'
 import { fieldAt, proofField, proofRefs } from './proofRefs';
 import { proofSearch, termDefinitions } from './proofSearch';
 import { ProofGoals } from './goals';
+import { dependencyRoots } from './installation';
 import { describeApplication, observerBuild, type ApplicationEvidence } from './application';
 import { configureEnvironment, crateIndex, holeAt, substitute, validTerm, theoremVerdict } from './analysis';
 import { parseFoundationObligations, type FoundationGoalKey } from './foundation';
@@ -41,6 +45,7 @@ const trials = new ProofGoals();
 const documents = new TextDocuments(TextDocument);
 let revision = 0, edit = 0;
 let crateId = 0, candidateAttempt = 0;
+let activeCandidate: AbortController | undefined;
 const index = crateIndex((next) => {
   revision = next;
   if (proofRevision !== undefined || checked.size || crate) clearChecks();
@@ -101,23 +106,35 @@ function clearChecks(includeProof = true) {
   dirty.forEach(publish);
 }
 
-function publishTrial(base: string, issues: { file: string; diagnostic: Diagnostic }[]) {
+function publishTrial(issues: { uri: string; diagnostic: Diagnostic }[]) {
   proofRevision = revision;
-  for (const uri of opened.keys()) {
-    const name = path.relative(base, URI.parse(uri).fsPath);
-    const messages = issues.filter((issue) => issue.file === name).map((issue) => issue.diagnostic);
-    if (JSON.stringify(proofDiagnostics.get(uri) ?? []) === JSON.stringify(messages)) continue;
-    if (messages.length) proofDiagnostics.set(uri, messages);
+  const next = new Map<string, Diagnostic[]>();
+  for (const { uri, diagnostic } of issues) {
+    if (!next.has(uri)) next.set(uri, []);
+    next.get(uri)!.push(diagnostic);
+  }
+  // A jump to a reported hole may be the first time its file is opened.
+  for (const uri of new Set([...proofDiagnostics.keys(), ...next.keys()])) {
+    const messages = next.get(uri);
+    if (isDeepStrictEqual(proofDiagnostics.get(uri), messages)) continue;
+    if (messages) proofDiagnostics.set(uri, messages);
     else proofDiagnostics.delete(uri);
     publish(uri);
   }
 }
+
 documents.onDidChangeContent(({ document }) => {
   edit++;
-  if (opened.has(document.uri)) trials.invalidate(true, 'edit');
-  clearChecks();
+  const changed = opened.has(document.uri);
+  if (changed) trials.invalidate(true, 'edit');
+  clearChecks(changed);
   const file = scan(document);
   opened.set(document.uri, file);
+  if (!changed && proofDiagnostics.size) {
+    // The strict graph invalidates evidence if the overlay differs from disk
+    // or any other trial input has changed since the report.
+    try { graph(file, true); } catch { clearChecks(); }
+  }
   publish(document.uri);
 });
 documents.onDidClose(({ document }) => {
@@ -156,9 +173,11 @@ function graph(file?: Source, strict = false) {
 const executable = process.env.PROOFLINE_DRIVER;
 const compiler = executable && path.isAbsolute(executable) ? new Compiler(executable) : undefined;
 const bench = new Workbench(trials, compiler);
-connection.onShutdown(() => {
-  trials.stop();
+connection.onShutdown(async () => {
+  activeCandidate?.abort();
+  const running = trials.stop();
   compiler?.stop();
+  if (running) await Promise.race([running, delay(3000, undefined, { ref: false })]);
 });
 process.on('exit', () => {
   trials.stop();
@@ -360,6 +379,12 @@ function origin(file: Source, t?: Token) {
   return navigation.origin(graph(file), file, t);
 }
 
+connection.onRequest('proofline/dashboard', (p: { textDocument: TextDocumentIdentifier }) => {
+  if (!root || companion) return null;
+  const current = graph(active(p), true);
+  return { revision, dependencyRoots: dependencyUris(), ...dashboard(root, current, proofRevision === revision ? proofDiagnostics : undefined) };
+});
+
 connection.onRequest('proofline/scope', (p: TextDocumentPositionParams) => {
   const file = active(p);
   const owner = navigation.focus(graph(file), file, file.doc.offsetAt(p.position));
@@ -369,6 +394,22 @@ connection.onRequest('proofline/scope', (p: TextDocumentPositionParams) => {
     last: file.doc.positionAt(owner.fn.until).line + 1,
   };
 });
+
+function dependencyUris() {
+  const target = index.target;
+  if (!target || target.detached) return;
+  try {
+    // An individual source link may point outside its crate. Keep workspace-wide
+    // invalidation when the editor cannot track all inputs by directory.
+    for (const file of target.locations.values()) if (fs.lstatSync(file).isSymbolicLink()) return;
+    const dirs = dependencyRoots(target.locations);
+    for (const dir of root ? [root, ...dirs] : dirs) {
+      if (['BUILD.bazel', 'BUILD'].some(name =>
+        fs.lstatSync(path.join(dir, name), { throwIfNoEntry: false })?.isSymbolicLink())) return;
+    }
+    return dirs.map(dir => URI.file(dir).toString());
+  } catch { return; }
+}
 
 connection.onRequest<ProofReply, never>('proofline/verify', async (p: { textDocument: TextDocumentIdentifier; revision?: number }) => {
   const file = active(p);
@@ -382,10 +423,11 @@ connection.onRequest<ProofReply, never>('proofline/verify', async (p: { textDocu
   const issued = revision;
   const result = await trials.verify(root, before.files, name);
   const current = opened.get(file.doc.uri) === file && graph(file, true) === before;
-  const { verified, proofState } = theoremVerdict(revision, issued, current, result.detached === false, result.passed);
+  const { verified, proofState } = theoremVerdict(revision, issued, current, result);
   if (proofState === 'invalidated')
     return { verified: false, stale: true, proofState, revision, status: 'Sources changed, retry' };
-  return { status: result.status, detached: result.detached, rejected: result.rejected, verified, revision, proofState };
+  return { status: result.status, detached: result.detached, rejected: proofState === 'failed', verified, revision, proofState,
+    dependencyRoots: dependencyUris() };
 });
 
 function reportedHole(file: Source, position: Position) {
@@ -414,14 +456,14 @@ connection.onRequest<ProofReply, never>('proofline/suggestions', (p: TextDocumen
 // without accepting it. A failed observation only says so.
 async function applicationAt(
   before: navigation.Graph, file: Source, position: Position, proof: string, range: Range, term: string,
-  result: { passed: boolean; detached?: boolean; evidence?: unknown },
+  result: { passed: boolean; detached?: boolean; evidence?: unknown }, signal: AbortSignal,
 ): Promise<{ lines: string[]; application?: ApplicationEvidence }> {
   if (!observerBuild() || result.passed || !result.evidence || result.detached !== false) return { lines: [] };
   const owner = navigation.focus(before, file, file.doc.offsetAt(position));
   const prefix = owner && before.keys[before.functions.indexOf(owner)];
   if (!prefix || before.keys.indexOf(prefix) !== before.keys.lastIndexOf(prefix)) return { lines: [] };
   try {
-    const application = await trials.application(root!, before.files, proof, prefix, range, term);
+    const application = await trials.application(root!, before.files, proof, prefix, range, term, signal);
     return application ? { application, lines: describeApplication(application) } : { lines: [] };
   } catch (error) {
     return { lines: ['Checker observation unavailable · ' + String(error).slice(0, 400)] };
@@ -447,25 +489,35 @@ connection.onRequest<ProofReply, never>(
     const claim = typeof hole?.message === 'string' ? hole.message.match(/^this hole needs `(.+)`(?:\n|$)/)?.[1] : undefined;
     // The proof file ordinal is local to this strict graph. One attempt binds
     // its specific hole and replacement across both asynchronous checks.
-    const issued = { crate: crateId, revision, owner: before.files.indexOf(file) + 1, attempt: ++candidateAttempt };
-    const current = () => !token.isCancellationRequested && issued.attempt === candidateAttempt &&
-      opened.get(doc.uri) === file && graph(file, true) === before &&
-      isDeepStrictEqual(reportedHole(file, p.position), range) && doc.getText(range) === original;
-    const result = await trials.verify(root, before.files, proof, { file: proof, text: input, range });
-    if (!current()) return { stale: true, status: 'Candidate superseded or inputs changed, retry' };
-    const seen = await applicationAt(before, file, p.position, proof, range, p.term, result);
-    if (!current()) return { stale: true, status: 'Candidate superseded or inputs changed, retry' };
-    const live = { crate: crateId, revision, owner: before.files.indexOf(file) + 1, attempt: candidateAttempt };
-    const attached = result.detached === false;
-    const allowed = authorizeCandidate(live, issued, attached, result.passed, p.apply === true);
-    return {
-      status: ['Temporary proof candidate · ' + result.status, ...seen.lines].join('\n'),
-      revision, range, original, claim, detached: result.detached, passed: attached && result.passed,
-      application: seen.application,
-      proofState: evidence({ revision, owner: 0 }, { revision: issued.revision, owner: 0 }, 'preview', attached, Number(result.passed)),
-      evidence: result.evidence,
-      edit: allowed ? { range, newText: p.term } : undefined,
-    };
+    if (token.isCancellationRequested) return { stale: true, status: 'Candidate cancelled' };
+    activeCandidate?.abort();
+    const attempt = new AbortController();
+    activeCandidate = attempt;
+    const subscription = token.onCancellationRequested(() => attempt.abort());
+    try {
+      const issued = { crate: crateId, revision, owner: before.files.indexOf(file) + 1, attempt: ++candidateAttempt };
+      const current = () => !attempt.signal.aborted && !token.isCancellationRequested && issued.attempt === candidateAttempt &&
+        opened.get(doc.uri) === file && graph(file, true) === before &&
+        isDeepStrictEqual(reportedHole(file, p.position), range) && doc.getText(range) === original;
+      const result = await trials.verify(root, before.files, proof, { file: proof, text: input, range, signal: attempt.signal });
+      if (!current()) return { stale: true, status: 'Candidate superseded or inputs changed, retry' };
+      const seen = await applicationAt(before, file, p.position, proof, range, p.term, result, attempt.signal);
+      if (!current()) return { stale: true, status: 'Candidate superseded or inputs changed, retry' };
+      const live = { crate: crateId, revision, owner: before.files.indexOf(file) + 1, attempt: candidateAttempt };
+      const attached = result.detached === false;
+      const allowed = authorizeCandidate(live, issued, attached, result.passed, p.apply === true);
+      return {
+        status: ['Temporary proof candidate · ' + result.status, ...seen.lines].join('\n'),
+        revision, range, original, claim, detached: result.detached, passed: attached && result.passed,
+        application: seen.application,
+        proofState: evidence({ revision, owner: 0 }, { revision: issued.revision, owner: 0 }, 'preview', attached, Number(result.passed)),
+        evidence: result.evidence,
+        edit: allowed ? { range, newText: p.term } : undefined,
+      };
+    } finally {
+      subscription.dispose();
+      if (activeCandidate === attempt) activeCandidate = undefined;
+    }
   },
 );
 
@@ -483,14 +535,15 @@ connection.onRequest<ProofReply, never>(
       () => issuedEdit === edit && issued === revision, issued);
     if (opened.get(file.doc.uri) !== file || graph(file, true) !== before)
       return { status: 'Sources changed, retry', goals: [], revision };
-    if (!('ownerOrdinal' in result) || !result.timeline) return { ...result, revision };
+    const dependencyRoots = dependencyUris();
+    if (!('ownerOrdinal' in result) || !result.timeline) return { ...result, revision, dependencyRoots };
     const focus = navigation.focus(before, file, file.doc.offsetAt(p.position));
     const owner = focus ? before.functions.indexOf(focus) + 1 : 0;
     const proofState = evidence({ revision, owner }, { revision: issued, owner: result.ownerOrdinal },
       p.remaining ? 'remaining' : 'generated', result.detached === false, result.goals.length);
     if (proofState === 'invalidated') return { status: 'Scope changed, refresh goals', goals: [], proofState, revision };
-    if (p.remaining && result.issues) publishTrial(root, result.issues);
-    return { ...result, revision, proofState };
+    if (p.remaining && result.issues) publishTrial(result.issues);
+    return { ...result, revision, proofState, dependencyRoots };
   },
 );
 

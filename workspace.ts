@@ -8,6 +8,19 @@ export type TrialMeta = {
   root?: 'src/lib.rt' | 'src/main.rt';
 };
 
+// tests/defs.bzl consumes these options before forwarding kwargs to rattle_binary.
+// Validate only simple literals. No test data is read and no command is run.
+function testSetting(key: string, value: string) {
+  if (key === 'status') return /^\d+$/.test(value);
+  if (['interpret', 'optimize_too', 'loopback'].includes(key)) return /^(True|False)$/.test(value);
+  if (['input', 'output', 'signal'].includes(key)) return /^"[^"\\\n]*"$/.test(value);
+  if (key === 'arguments' || key === 'ulimits')
+    return /^\[\s*(?:"[^"\\\n]*"\s*,\s*)*(?:"[^"\\\n]*"\s*)?\]$/.test(value);
+  if (key === 'variables')
+    return /^\{\s*(?:"\w+"\s*:\s*"[^"\\\n]*"\s*,\s*)*(?:"\w+"\s*:\s*"[^"\\\n]*"\s*)?\}$/.test(value);
+  return false;
+}
+
 // Consume the entire BUILD file. A partial match could silently select a
 // different crate or drop compiler options from the theorem request.
 function proofRule(text: string, dir: string, requested: string | undefined, meta: TrialMeta) {
@@ -28,7 +41,7 @@ function proofRule(text: string, dir: string, requested: string | undefined, met
   if (requested && kind !== 'rattle_library') throw Error('Expected library dependency in ' + dir);
   const root = kind === 'rattle_library' ? 'src/lib.rt' : 'src/main.rt';
   const attrs = new Map<string, string>();
-  const arg = /\s*(\w+)\s*=\s*(\[[^\]]*\]|"[^"\\\n]*"|\w+)\s*(?:,|$)/y;
+  const arg = /\s*(\w+)\s*=\s*(\[[^\]]*\]|\{[^}]*\}|"[^"\\\n]*"|\w+)\s*(?:,|$)/y;
   const end = body.trimEnd().length;
   for (let i = 0; i < end; i = arg.lastIndex) {
     arg.lastIndex = i;
@@ -40,8 +53,7 @@ function proofRule(text: string, dir: string, requested: string | undefined, met
     if (key === 'name' && /^"[a-zA-Z_]\w*"$/.test(value)) continue;
     if (key === 'deps' && /^\[[^\]]*\]$/.test(value)) continue;
     if (key === 'root' && value === '"' + root + '"') continue;
-    if (kind === 'program_test' && key === 'status' && /^\d+$/.test(value)) continue;
-    if (kind === 'program_test' && key === 'optimize_too' && /^(True|False)$/.test(value)) continue;
+    if (kind === 'program_test' && testSetting(key, value)) continue;
     throw Error('Unsupported proof BUILD setting ' + key + ' in ' + dir);
   }
   const name = attrs.get('name')?.slice(1, -1);

@@ -23,6 +23,54 @@ pub fn unique(state: u8) -> bool
     state != 0 && state != 255
 }
 
+#[total]
+pub fn intersection(lo: usize, hi: usize, left: usize, right: usize) -> (usize, usize)
+    ensures left_bound { result.0 ≡ max lo left }
+    ensures right_bound { result.1 ≡ min hi right }
+{
+    (if left > lo { left } else { lo }, if right < hi { right } else { hi })
+}
+
+#[total]
+pub fn at_intersection(point: usize, lo: usize, hi: usize, left: usize, right: usize) -> bool
+    ensures { result ≡ true ↔ specs.AtIntersection point lo hi left right }
+{
+    left <= point && point < right && left == lo && right == hi
+}
+
+// Host ordinals preserve LSP position order. Id zero blocks a macro expansion.
+fn cursor(text: &str) -> Option<usize> {
+    let (at, entries) = text.split_once('\t')?;
+    let point = at.parse::<usize>().ok()?;
+    let mut lo = 0;
+    let mut hi = 0;
+    let mut first = true;
+    let mut fields = entries.split('\t');
+    while let Some(start) = fields.next() {
+        let left = start.parse::<usize>().ok()?;
+        let right = fields.next()?.parse::<usize>().ok()?;
+        fields.next()?.parse::<usize>().ok()?;
+        if point < left || point >= right { return None; }
+        let bounds = if first { (left, right) } else { intersection(lo, hi, left, right) };
+        lo = bounds.0;
+        hi = bounds.1;
+        first = false;
+    }
+    let mut state = 0;
+    let mut winner = 0;
+    let mut rest = entries.split('\t');
+    while let Some(start) = rest.next() {
+        let left = start.parse::<usize>().ok()?;
+        let right = rest.next()?.parse::<usize>().ok()?;
+        let id = rest.next()?.parse::<usize>().ok()?;
+        if at_intersection(point, lo, hi, left, right) {
+            state = decide(state, 1);
+            winner = id;
+        }
+    }
+    Some(if unique(state) { winner } else { 0 })
+}
+
 // The caller supplies the revision and the owner's ordinal in that graph.
 // Editing or receiving evidence for a different scope clears the result.
 #[total]
@@ -404,6 +452,10 @@ fn answer(line: &str) {
     };
     if query == "@bundle" {
         if let Some(true) = bundle(candidates) { println!("reuse"); } else { println!("fresh"); }
+        return;
+    }
+    if query == "@cursor" {
+        if let Some(id) = cursor(candidates) { println!("{id}"); } else { println!("invalid"); }
         return;
     }
     if query == "@candidate" {
