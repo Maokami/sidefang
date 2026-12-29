@@ -1,6 +1,7 @@
 import type { Position, Range } from 'vscode-languageserver/node';
 import type { Graph } from './navigation';
 import { byteOffset } from './compiler';
+import { cursorSite } from './engine/host';
 
 export type Owner = Graph['functions'][number];
 export type Step = { kind: 'compute' | 'call' | 'loop'; label: string; range: Range };
@@ -102,7 +103,7 @@ export function containsCursor({ range, kind }: Step, cursor: Position) {
 
 // A winner must attain both bounds of the intersection. Crossing or tied
 // spans do not imply an ordering, even if one range is shorter.
-function narrowest<T extends Step>(hits: T[] | Map<number, T>) {
+function narrowest<T extends Step>(hits: Map<number, T>) {
   let start: Position | undefined, end: Position | undefined;
   for (const { range } of hits.values()) {
     if (!start || before(start, range.start)) start = range.start;
@@ -119,7 +120,15 @@ function narrowest<T extends Step>(hits: T[] | Map<number, T>) {
 }
 
 export function operationAtCursor<T extends Step>(ops: T[], cursor: Position) {
-  return narrowest(ops.filter(step => containsCursor(step, cursor)));
+  const hits = ops.filter(step => containsCursor(step, cursor));
+  if (!hits.length) return;
+  // Each LSP component is an unsigned 31-bit integer. Preserve lexicographic
+  // order without converting a packed coordinate through a JS number.
+  const key = (p: Position) => (BigInt(p.line) << 32n) + BigInt(p.character);
+  const winner = cursorSite(key(cursor), hits.map(({ range, label }) => ({
+    start: key(range.start), end: key(range.end), macro: label.includes('!'),
+  })));
+  return winner === undefined ? undefined : hits[winner];
 }
 
 // The active steps change only at endpoints. Loops participate on their

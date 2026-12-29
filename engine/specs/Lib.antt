@@ -1,4 +1,4 @@
-from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from native.Bool use eqb, ltb
 from native.List use get_elem?, get_or, length, set
 from std.Option use some
@@ -11,6 +11,20 @@ use std.List.Memᴰ
 from std.Bool use Bool, true, false, not, ◌&&◌
 from std.Path use refl, subst, sym
 from std.Logic use ◌↔◌
+
+-- A cursor hit is eligible only if it realizes the intersection of all hits.
+abbrev pub AtIntersection : ℕ → ℕ → ℕ → ℕ → ℕ → Type 0
+AtIntersection point lo hi left right =
+  (left ≤ point) × (point < right) × (left ≡ lo) × (right ≡ hi)
+
+pub outside-end : (point lo hi left right : ℕ) → right ≤ point →
+  ¬ (AtIntersection point lo hi left right)
+outside-end point lo hi left right past hit = omega hit.1
+
+pub narrower-than-hit : (point lo hi left right start end : ℕ) →
+  start ≤ lo → hi ≤ end → AtIntersection point lo hi left right →
+  (start ≤ left) × (right ≤ end)
+narrower-than-hit point lo hi left right start end lower upper hit = (omega hit.2, omega hit.3)
 
 -- Crate, revision, owner, attempt. Owner zero is reserved for crate verdicts.
 abbrev pub CandidateTicket : Type 0

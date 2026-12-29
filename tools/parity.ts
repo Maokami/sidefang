@@ -162,6 +162,24 @@ cases.set(row.with(4, 'invalid').join('\t'), 'deny');
 cases.set(row.slice(0, -1).join('\t'), 'deny');
 cases.set([...row, 1].join('\t'), 'deny');
 
+// Exhaust overlapping intervals against an independent all-pairs oracle.
+for (const point of [0, 1, 2, 3]) {
+  const hits: number[][] = [];
+  for (let left = 0; left <= point; ++left)
+    for (let right = point + 1; right <= 4; ++right) hits.push([left, right]);
+  for (const a of hits) for (const b of hits) for (const c of hits) {
+    const spans = [a, b, c];
+    const winners = spans.filter(([l, r]) => spans.every(([x, y]) => l >= x && r <= y));
+    const id = winners.length === 1 ? spans.indexOf(winners[0]) + 1 : 0;
+    cases.set(['@cursor', point, ...a, 1, ...b, 2, ...c, 3].join('\t'), String(id));
+  }
+}
+cases.set('@cursor\t3\t0\t9\t1\t3\t4\t0', '0');
+cases.set('@cursor\t4294967297\t0\t4294967298\t2', '2');
+cases.set('@cursor\t4\t3\t4\t1', 'invalid');
+cases.set('@cursor\t0\t1\t2\t1', 'invalid');
+cases.set('@cursor\t3\t1\t6', 'invalid');
+
 const input = [...cases.keys()].join('\n') + '\n';
 const expected = [...cases.values()].join('\n') + '\n';
 const actual = load(process.argv[2])(input);
