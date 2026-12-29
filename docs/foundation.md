@@ -9,7 +9,7 @@
 | What was checked? | `answered` only indicates that an answer was supplied | The producer's run verdict and optional list of covered functions |
 | Is this the current input? | Check the named source bytes before selecting | Unknown. An imported stream does not establish freshness |
 
-The [CLI commands](cli.md#importing-a-report) read these reports without starting a compiler. The [upstream implementer](https://github.com/rattle-foundation/rattle/issues/820#issuecomment-8167980322) plans to consolidate the agreed shape before coding. Test the first compiler sample against the same source bytes and both operation corpora before connecting it to Neovim.
+The [CLI commands](cli.md#importing-a-report) read these reports without starting a compiler. The [upstream implementer](https://github.com/rattle-foundation/rattle/issues/820#issuecomment-8167980322) plans to consolidate the agreed shape before coding. Test the first compiler sample against the same source bytes and both operation corpora before enabling any automatic origin provider.
 
 ## Selecting an obligation
 
@@ -28,6 +28,20 @@ Use raw UTF-8 bytes for that exact file. The SHA-256 argument must come from the
 - Preserve each record's `function`, `goal` and `precision`. A macro can only take the editor to its invocation. Keep separate owners for an async block and its enclosing function.
 
 In [the pinned input](https://github.com/rattle-foundation/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/tests/programs/vec/app/src/main.rt#L47), byte 1116 selects both `sum` obligations by focus. The opening parenthesis at 1119 selects both by span. The semicolon at 1121 selects neither. Prefixing the file with `// é` and a CRLF leaves valid offsets pointing at the wrong token. [Regression tests](../test/foundation.test.ts) exercise this case and repeated calls after a Unicode comment.
+
+## Inspecting a draft in Neovim
+
+With a local Rattle source open, use the optional command below. It takes a report and the independent producer digest for the current file. [Sidefang issue 63](https://github.com/Maokami/sidefang/issues/63) tracks the work toward a live provider.
+
+```vim
+:RattleOrigins {report-file} {producer-sha256} [function goal]
+```
+
+Omit the last two arguments to inspect all obligations under the cursor. Provide both names, for example `impl-Node-sum sum-smaller`, to locate one reported obligation in that same source file. A duplicate function and field pair is ambiguous across the report, even if only one entry has a location. A missing span or a unique entry for another file cannot produce a jump.
+
+The [editor adapter](../foundationOrigins.ts) derives the relative path from the open document URI. It checks the exact UTF-8 encoding of the current text against the producer digest. A changed buffer, normalized line endings or a stripped BOM can make the result stale. The adapter never silently substitutes bytes from disk. It returns the document version and zero-based UTF-16 ranges for the original span and optional focus. A macro still denotes the invocation. A supplied answer (`answered`) may have come from a tactic and does not establish a proof verdict.
+
+For [the pinned parity test](../test/foundationOrigins.test.ts), set `PROOFLINE_VEC` to the absolute vec/app directory or `RATTLE_ROOT` to the matching Rattle checkout. Run `npm run build` and `node --test dist/test/foundationOrigins.test.js`. It compares the handwritten offsets above with five cursor positions in the actual source and checks the reverse link of each selected goal.
 
 ## Reading a proof run
 
