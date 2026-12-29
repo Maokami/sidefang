@@ -61,6 +61,8 @@ export function parseFoundationObligations(json: string) {
   return { source: 'foundation/obligations-draft', format: 1, obligations: r.obligations.map(obligation) } as const;
 }
 
+export type FoundationGoalKey = Pick<FoundationObligation, 'function' | 'goal'>;
+
 type Selection = {
   status: 'focus' | 'span' | 'none' | 'missing-digest' | 'stale' | 'ambiguous';
   goals: FoundationObligation[];
@@ -69,7 +71,7 @@ type Selection = {
 // #820 specifies the hash input but has no published field for the producer's digest yet.
 export function selectFoundationGoals(
   report: ReturnType<typeof parseFoundationObligations>, file: string, source: Uint8Array,
-  offset: number, sha256?: string,
+  query: number | FoundationGoalKey, sha256?: string,
 ): Selection {
   if (sha256 === undefined) return { status: 'missing-digest', goals: [] };
   requireField(/^[a-f0-9]{64}$/i.test(sha256), 'invalid SHA-256');
@@ -78,8 +80,18 @@ export function selectFoundationGoals(
 
   const boundary = (i: number) => i === source.length || (i < source.length && (source[i] & 0xc0) !== 0x80);
   const valid = (r: Bytes) => boundary(r.start) && boundary(r.end);
-  const hit = (r: Bytes) => r.start <= offset && offset < r.end;
-  requireField(isUtf8(source) && boundary(integer(offset)), 'invalid UTF-8 cursor or source');
+  requireField(isUtf8(source), 'invalid UTF-8 source');
+  if (typeof query !== 'number') {
+    const owner = name(query.function), field = name(query.goal);
+    const matches = report.obligations.filter(o => o.function === owner && o.goal === field);
+    if (matches.length > 1) return { status: 'ambiguous', goals: [] };
+    const [goal] = matches;
+    if (goal?.span?.file !== file) return { status: 'none', goals: [] };
+    requireField(valid(goal.span) && (!goal.focus || valid(goal.focus)), 'invalid UTF-8 range');
+    return { status: goal.focus ? 'focus' : 'span', goals: matches };
+  }
+  const hit = (r: Bytes) => r.start <= query && query < r.end;
+  requireField(boundary(integer(query)), 'invalid UTF-8 cursor');
   const focused: FoundationObligation[] = [];
   const enclosing: FoundationObligation[] = [];
   let start = 0, end = source.length;
