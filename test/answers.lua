@@ -151,22 +151,40 @@ local function check()
   end
   assert(vim.wait(3000, function() return #holes() == 1 end), contents())
   assert(holes()[1].lnum == 69 and holes()[1].col == unfinished:find('?goal', 1, true) - 1)
-  local show, report = vim.lsp.util.open_floating_preview, nil
-  vim.lsp.util.open_floating_preview = function(lines) report = table.concat(lines, '\n') end
+  local buf = api.nvim_get_current_buf()
+  local path = api.nvim_buf_get_name(buf)
+  local disk = vim.fn.readfile(path, 'b')
+  local checks = 0
+  api.nvim_create_autocmd('LspRequest', { buffer = buf, callback = function(event)
+    local request = event.data.request
+    if request.method == 'proofline/try' and request.type == 'pending' then checks = checks + 1 end
+  end })
   local function attempt(cmd, expected, result)
-    report = nil
+    local previous, issued = vim.b[buf].lsp_floating_preview, checks
     vim.cmd(cmd)
-    assert(vim.wait(310000, function() return report ~= nil end), cmd)
+    assert(checks == issued + 1 and api.nvim_get_current_line() == unfinished, cmd)
+    assert(vim.wait(310000, function()
+      local win = vim.b[buf].lsp_floating_preview
+      return win and win ~= previous and api.nvim_win_is_valid(win)
+    end), cmd)
+    local popup = api.nvim_win_get_buf(vim.b[buf].lsp_floating_preview)
+    local report = table.concat(api.nvim_buf_get_lines(popup, 0, -1, false), '\n')
     assert(report:find(expected, 1, true), report)
     assert(api.nvim_get_current_line() == result, api.nvim_get_current_line())
+    assert(vim.bo[buf].modified and vim.deep_equal(disk, vim.fn.readfile(path, 'b')))
+    assert(#api.nvim_buf_get_extmarks(buf, api.nvim_create_namespace('sidefang.theorem'), 0, -1, {}) == 0)
+    return report
   end
   local term = assert(original:match('λ known%. (.*);$'))
   assert(vim.fn.exists(':RattleTry') == 2)
-  attempt('RattleTry! refl', 'Theorem check failed', unfinished)
-  attempt('RattleTry ' .. term, 'Preview only', unfinished)
+  local refused = attempt('RattleTry! known.requires', 'Diagnostic at candidate', unfinished)
+  assert(refused:find('- ?goal\n+ known.requires', 1, true), refused)
+  local preview = attempt('RattleTry ' .. term, 'Preview only', unfinished)
+  assert(preview:find('- ?goal\n+ ' .. term, 1, true) and preview:find('Diagnostic here · known.requires', 1, true), preview)
   assert(#holes() == 1)
-  attempt('RattleTry! ' .. term, 'Applied in this buffer', original)
-  vim.lsp.util.open_floating_preview = show
+  local applied = attempt('RattleTry! ' .. term, 'Applied in this buffer', original)
+  assert(applied:find('Temporary check passed', 1, true), applied)
+  print('Sidefang real candidate rejection, preview history and unsaved recheck passed')
   vim.cmd('RattleGoals')
   answered('overflow_add-total')
   assert(vim.wait(3000, function() return #holes() == 0 end))

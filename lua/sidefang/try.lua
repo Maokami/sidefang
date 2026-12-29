@@ -47,16 +47,15 @@ local outcomes = {
 local function compare(buf, client_id, tick, params, result, range, lines)
   local key = { uri = params.textDocument.uri, tick = tick, range = range, revision = result.revision }
   local previous = history[buf]
-  history[buf] = nil
-  if not result.revision then return end
   local attempts = {}
   if previous and previous.client_id == client_id and vim.deep_equal(key, previous.key) then
     attempts = previous.attempts
     table.insert(lines, 'Earlier attempts · same hole · newest first')
     vim.list_extend(lines, attempts)
   end
-  local label = result.edit and 'Temporary check passed' or outcomes[(result.evidence or {}).kind] or 'Inconclusive'
-  if result.detached then label = label .. ' (detached)' end
+  local label = outcomes[(result.evidence or {}).kind] or 'Inconclusive'
+  if result.edit and result.detached == false then label = 'Temporary check passed' end
+  if result.detached then label = 'Detached preview' end
   table.insert(attempts, 1, '  ' .. label .. ' · ' .. require('sidefang.focus').clip(params.term, 64))
   if #attempts > 3 then table.remove(attempts) end
   history[buf] = { client_id = client_id, key = key, attempts = attempts }
@@ -64,24 +63,25 @@ end
 
 local function review(buf, client, tick, params, result, bang)
   local edit = result.edit
-  local range = result.range or edit and edit.range
+  local range = result.range
   local lines = vim.split(result.status, '\n')
-  if not range then
+  if not range and not edit then
     history[buf] = nil
     return vim.lsp.util.open_floating_preview(lines, 'plaintext', { border = 'rounded' })
   end
   local ok, original = pcall(hole, range, params.position, client.offset_encoding)
-  if not ok or not original or result.stale or (result.proofState and result.proofState ~= 'preview')
-    or (params.revision and params.revision ~= result.revision)
-    or (result.revision and (not result.range or not result.original))
-    or (result.original and original ~= result.original)
+  if not ok or not original or result.stale or result.proofState ~= 'preview'
+    or type(result.revision) ~= 'number' or result.revision < 0 or result.revision % 1 ~= 0
+    or (params.revision and params.revision ~= result.revision) or original ~= result.original
     or (edit and (not vim.deep_equal(edit.range, range) or edit.newText ~= params.term)) then
     history[buf] = nil
     return vim.notify('Sidefang · candidate no longer matches this hole, refresh with :RattleGoals!')
   end
   local action = 'Buffer unchanged · no verification update'
-  local apply = edit and bang and vim.bo[buf].modifiable and not vim.bo[buf].readonly
-  if apply then
+  local apply = edit and result.detached == false and bang and vim.bo[buf].modifiable and not vim.bo[buf].readonly
+  if result.detached or (edit and result.detached ~= false) then
+    action = 'Preview only · attached crate required to apply'
+  elseif apply then
     action = 'Applied in this buffer · unsaved · verify the edited crate separately'
   elseif edit then
     action = bang and 'Preview only · buffer is read-only' or 'Preview only · use :RattleTry! to check and apply'

@@ -14,10 +14,11 @@ local function check()
       assert(method == 'proofline/try' and target == nil)
       assert(params.textDocument.uri == vim.uri_from_bufnr(buf))
       table.insert(replies, function()
-        reply(nil, { status = 'Checked', edit = {
-          newText = params.term,
-          range = { start = { line = 0, character = 0 }, ['end'] = { line = 0, character = 5 } },
-        } })
+        local range = { start = { line = 0, character = 0 }, ['end'] = { line = 0, character = 5 } }
+        reply(nil, {
+          status = 'Temporary check', proofState = 'preview', detached = false,
+          range = range, original = '?goal', revision = 1, edit = { newText = params.term, range = range },
+        })
       end)
       return true
     end
@@ -91,7 +92,7 @@ local function compare()
     try.run(buf, { args = term, bang = bang })
     local range = { start = { line = 0, character = col }, ['end'] = { line = 0, character = col + 2 } }
     local result = {
-      status = 'Temporary proof candidate · observed', proofState = 'preview',
+      status = 'Temporary proof candidate · observed', proofState = 'preview', detached = false,
       range = range, original = col == 3 and '?α' or '?β', revision = revision,
     }
     if outcome == 'pass' then result.edit = { range = range, newText = term }
@@ -164,6 +165,25 @@ local function compare()
   invalidated.proofState = 'invalidated'
   assert(not finish(invalidated) and api.nvim_get_current_line() == line)
 
+  local detached = start('orphan', 'pass', true)
+  detached.detached = true
+  assert(finish(detached):find('attached crate required') and api.nvim_get_current_line() == line)
+  local unknown = start('unknown', 'pass', true)
+  unknown.detached = nil
+  assert(finish(unknown):find('attached crate required') and api.nvim_get_current_line() == line)
+  local isolated = start('no edit', 'pass', true)
+  isolated.detached, isolated.edit = true, nil
+  local history = finish(isolated)
+  assert(history:find('Detached preview · orphan') and history:find('Inconclusive · unknown'))
+  assert(not history:find('Temporary check passed') and api.nvim_get_current_line() == line)
+  local invalid = start('bad revision', 'pass', true)
+  invalid.revision = -1
+  assert(not finish(invalid) and api.nvim_get_current_line() == line)
+  for _, field in ipairs({ 'range', 'revision', 'proofState' }) do
+    local missing = start(field, 'pass', true)
+    missing[field] = nil
+    assert(not finish(missing) and api.nvim_get_current_line() == line)
+  end
   local applied = finish(start('ω 🐍', 'pass', true))
   assert(applied:find('Applied in this buffer · unsaved') and applied:find('- ?β\n+ ω 🐍', 1, true))
   assert(api.nvim_get_current_line() == '🐍 ?α ω 🐍')

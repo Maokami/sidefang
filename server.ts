@@ -452,7 +452,7 @@ connection.onRequest<ProofReply, never>(
       application: seen.application,
       proofState: evidence({ revision, owner: 0 }, issued, 'preview', result.detached === false, Number(result.passed)),
       evidence: result.evidence,
-      edit: result.passed ? { range, newText: p.term } : undefined,
+      edit: result.passed && result.detached === false ? { range, newText: p.term } : undefined,
     };
   },
 );

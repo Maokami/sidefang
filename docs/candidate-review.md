@@ -21,10 +21,11 @@ The minus line is the hole in the buffer. The plus line is the expression submit
 | Diagnostic here | A diagnostic intersects this candidate. |
 | Only other holes reported | The checker reported holes elsewhere. It can skip the candidate, so its acceptance is unknown. |
 | Inconclusive | The available evidence could not determine the result. |
-| Temporary check passed | The theorem check succeeded on the temporary copy under dependency contracts. A detached check did not use BUILD. |
+| Temporary check passed | The theorem check succeeded on the temporary copy under dependency contracts. |
+| Detached preview | The checker did not use BUILD. Sidefang cannot apply the expression, even if the temporary check finished successfully. |
 
-**No preview verifies the open crate.** To apply a candidate, run `:RattleTry!` with the expression again. This starts a fresh check. Only success on current inputs can replace the hole, and the edit stays unsaved. Run `:RattleVerify` from the crate entry file for a separate theorem result.
+**No preview verifies the open crate.** To apply a candidate, run `:RattleTry!` with the expression again. This starts a fresh check. Only success on current inputs in an attached crate can replace the hole, and the edit stays unsaved. Run `:RattleVerify` from the crate entry file for a separate theorem result.
 
-Sidefang keeps short descriptions in memory for the last reviewed hole in each buffer. Comparisons require the same language server, document URI, buffer change counter, hole range and workspace revision. A server without a revision provides no comparison. Moving the cursor or changing an attached buffer while a check runs can discard the response. Refresh the holes and retry.
+Sidefang keeps short descriptions in memory for the last reviewed hole in each buffer. Comparisons require the same language server, document URI, buffer change counter, hole range and workspace revision. Missing source or revision metadata prevents both comparison and application. Moving the cursor or changing an attached buffer while a check runs can discard the response. Refresh the holes and retry.
 
 See [the candidate evidence decision](adr/0004-candidate-evidence.md) for the limits of diagnostic attribution.
