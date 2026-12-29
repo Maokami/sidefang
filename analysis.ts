@@ -57,14 +57,15 @@ export function crateIndex(onChange?: (revision: number) => void) {
     let budget = 4 * 1024 * 1024,
       count = 0;
     const included = (file: Source) => {
-      if (!strict || !root) return true;
+      if (!root) return true;
       const uri = URI.parse(file.doc.uri);
       return uri.scheme === 'file' && trialPath(root, uri.fsPath, file.rt);
     };
-    if (current && !included(current)) throw Error('Document outside the active trial inputs');
+    const scoped = strict || (current && included(current));
+    if (strict && current && !included(current)) throw Error('Document outside the active trial inputs');
     if (current) yield current;
     for (const f of opened.values()) {
-      if (!included(f)) continue;
+      if (scoped && !included(f)) continue;
       if (strict) {
         const size = Buffer.byteLength(f.doc.getText());
         if (++count > 300 || size > 512 * 1024 || (budget -= size) < 0)
@@ -74,7 +75,7 @@ export function crateIndex(onChange?: (revision: number) => void) {
     }
     if (!root || root === path.parse(root).root) return;
     for (const name of sources(root, 0, strict)) {
-      if (strict && !trialPath(root, name, name.endsWith('.rt'))) continue;
+      if (scoped && !trialPath(root, name, name.endsWith('.rt'))) continue;
       const uri = URI.file(name).toString();
       if (opened.has(uri)) continue;
       if (++count > 300) {
@@ -108,6 +109,7 @@ export function crateIndex(onChange?: (revision: number) => void) {
 
   let revision = 0;
   let cached: navigation.Graph | undefined;
+  let browsing: navigation.Graph | undefined;
   let checkedProject: ReturnType<typeof project> | undefined;
   let checkedToolchain: string | undefined;
   function graph(root: string | null | undefined, file?: Source, strict = false) {
@@ -123,11 +125,19 @@ export function crateIndex(onChange?: (revision: number) => void) {
       }
       throw error;
     }
+    // Browsing a different set of files cannot retire or replace trial evidence.
+    if (!strict) {
+      for (const prior of [cached, browsing]) {
+        if (prior?.files.length === all.length && all.every((f, i) => prior.files[i] === f)) return prior;
+      }
+      browsing = navigation.index(all);
+      return browsing;
+    }
     // Strict queries also observe changes outside the open buffers, including
     // BUILD, dependencies and the compiler inputs used by the trial cache.
     let target = checkedProject;
     let installation = checkedToolchain;
-    if (strict && root) {
+    if (root) {
       const toolchain = process.env.PROOFLINE_TOOLCHAIN;
       try {
         installation = toolchain && path.isAbsolute(toolchain) ? toolchainIdentity(toolchain) : undefined;

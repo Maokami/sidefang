@@ -80,3 +80,23 @@ test('a failed strict read retires prior evidence and recovery creates a new sna
   assert.notEqual(read(), before);
   assert.deepEqual(retired, [1, 2, 3]);
 });
+
+test('source navigation cannot change a trial revision by visiting another input set', t => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sidefang-navigate-')));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const { graph, opened, revision } = crateIndex();
+  const main = scan(TextDocument.create(URI.file(path.join(root, 'src/main.rt')).toString(), 'rattle', 1, 'fn f() {}'));
+  const notes = scan(TextDocument.create(URI.file(path.join(root, 'src/notes.antt')).toString(), 'antt', 1, 'x : A'));
+  for (const f of [main, notes]) opened.set(f.doc.uri, f);
+  const original = graph(root, main, true);
+  const id = revision();
+  assert.ok(graph(root, notes).files.includes(notes));
+  assert.equal(graph(root, main).files.length, 1);
+  assert.equal(graph(root, main, true), original);
+  assert.equal(revision(), id);
+  const changed = scan(TextDocument.create(main.doc.uri, 'rattle', 2, 'fn g() {}'));
+  opened.set(main.doc.uri, changed);
+  graph(root, changed);
+  assert.notEqual(graph(root, changed, true), original);
+  assert.ok(revision() > id);
+});
