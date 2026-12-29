@@ -76,3 +76,14 @@ test('offline imports preserve uncertainty and bind source offsets to independen
   assert.equal(report.verified, undefined);
   assert.equal(run(2, 'prove-report', 'example.json').status, 'error');
 });
+
+test('dashboard inventories saved proof sources without any installed checker', t => {
+  const { dir, run } = fixture(t);
+  fs.mkdirSync(path.join(dir, 'proofs'));
+  fs.writeFileSync(path.join(dir, 'proofs/Lib.antt'), 'p = ?todo -- ?ignore');
+  const view = run(0, 'dashboard', '--json');
+  assert.equal(view.status, 'inventory');
+  assert.equal(view.scope, 'proof-source');
+  assert.deepEqual(view.rows.map((r: { name: string }) => r.name), ['?todo']);
+  assert.equal(view.verified, undefined);
+});

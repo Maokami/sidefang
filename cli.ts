@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { dashboard } from './dashboard';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
@@ -13,7 +14,7 @@ import { Workbench } from './workbench';
 const usage = [
   'sidefang goals|context|locate FILE:LINE:COLUMN [--remaining] [--goal NAME]',
   'sidefang try FILE:LINE:COLUMN --term EXPRESSION',
-  'sidefang verify | doctor',
+  'sidefang dashboard | verify | doctor',
   'sidefang prove-report RUN.jsonl',
   'sidefang origins DRAFT.json --source FILE --byte OFFSET --sha256 PRODUCER_DIGEST',
   'Use --crate DIR for crate-relative paths. Input lines and UTF-16 columns start at 1.',
@@ -28,11 +29,11 @@ function options(args: string[]) {
   } });
   const [command, file] = positionals;
   const actions = new Map([
-    ['doctor', []], ['verify', ['crate']], ['try', ['crate', 'term']],
+    ['doctor', []], ['dashboard', ['crate']], ['verify', ['crate']], ['try', ['crate', 'term']],
     ['goals', ['crate', 'remaining', 'goal']], ['context', ['crate', 'remaining', 'goal']],
     ['locate', ['crate', 'remaining', 'goal']], ['prove-report', []], ['origins', ['crate', 'byte', 'source', 'sha256']],
   ]);
-  if (!actions.has(command) || positionals.length !== (['doctor', 'verify'].includes(command) ? 1 : 2))
+  if (!actions.has(command) || positionals.length !== (['doctor', 'verify', 'dashboard'].includes(command) ? 1 : 2))
     throw Error(usage);
   const allowed = new Set([...actions.get(command)!, 'json']);
   for (const token of tokens) {
@@ -120,6 +121,11 @@ async function run(input: ReturnType<typeof options>) {
   }
   const index = crateIndex();
   const before = index.graph(root, undefined, true);
+  if (command === 'dashboard') {
+    const view = dashboard(root, before);
+    if (index.graph(root, undefined, true) !== before) return result(2, 'stale', { proofState: 'invalidated' });
+    return result(0, 'inventory', { scope: 'proof-source', ...view });
+  }
   const revision = index.revision();
   const live = () => index.graph(root, undefined, true) === before && index.revision() === revision;
   const scope = { revision, owner: 0 };

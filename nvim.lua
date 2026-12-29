@@ -48,6 +48,12 @@ local function commands(buf, id)
       end, buf)
     end, { force = true, bang = name == 'RattleImpact' })
   end
+  vim.api.nvim_buf_create_user_command(buf, 'RattleDashboard', function()
+    local client = vim.lsp.get_client_by_id(id)
+    if client then require('sidefang.dashboard').show(buf, client) end
+  end, { force = true })
+  local client = vim.lsp.get_client_by_id(id)
+  if client and vim.bo[buf].filetype == 'antt' then require('sidefang.proof_diff').setup(buf, client) end
   register('RattleRelated')
   register('RattleProof', { proof = true, helper = true })
   register('RattleInvariant', { invariant = true })

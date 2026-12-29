@@ -1,3 +1,4 @@
+import { dashboard } from './dashboard';
 import type { Source, Token, Hit } from './language';
 import type {
   Diagnostic,
@@ -375,6 +376,12 @@ function origin(file: Source, t?: Token) {
     return [];
   return navigation.origin(graph(file), file, t);
 }
+
+connection.onRequest('proofline/dashboard', (p: { textDocument: TextDocumentIdentifier }) => {
+  if (!root || companion) return null;
+  const current = graph(active(p), true);
+  return { revision, ...dashboard(root, current, proofRevision === revision ? proofDiagnostics : undefined) };
+});
 
 connection.onRequest('proofline/scope', (p: TextDocumentPositionParams) => {
   const file = active(p);
