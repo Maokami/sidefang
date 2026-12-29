@@ -9,6 +9,8 @@
 | What was checked? | `answered` only indicates that an answer was supplied | The producer's run verdict and optional list of covered functions |
 | Is this the current input? | Check the named source bytes before selecting | Unknown. An imported stream does not establish freshness |
 
+The [CLI commands](cli.md#importing-a-report) read these reports without starting a compiler. The [upstream implementer](https://github.com/rattle-foundation/rattle/issues/820#issuecomment-8167980322) plans to consolidate the agreed shape before coding. Test the first compiler sample against the same source bytes and both operation corpora before connecting it to Neovim.
+
 ## Selecting an obligation
 
 The [handwritten example](https://github.com/rattle-foundation/rattle/issues/820) and [follow-up agreement](https://github.com/rattle-foundation/rattle/issues/820#issuecomment-8133413948) are the design inputs. The report is still a draft. No compiler-produced fixture or on-wire digest field was available for this integration. Keep the producer's digest separate until its encoding and file identity are specified.

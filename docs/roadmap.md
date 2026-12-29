@@ -34,6 +34,8 @@ Carry a goal from the compiler to the editor with its origin, context and scope 
 - [Preserve full contexts through replay and comparison](https://github.com/Maokami/sidefang/issues/26), including duplicate and withdrawn facts.
 - [Check edited answers in under a second](https://github.com/Maokami/sidefang/issues/37). The [optional worker](adr/0011-held-trial.md) met the [warm edit target](research/incremental-checking.md#edits-through-a-held-trial) for one open expression on both pinned fixtures. Startup is expensive. Keep the ordinary path available and repeat on a second supported upstream revision before closing the gate. [Cursor navigation](research/check-latency.md) is measured separately.
 
+The [second operation corpus](research/operation-links-v2.md) tracks async and repeated expressions separately. The [CLI preview](cli.md) shares proof queries with the editor. The [Foundation adapters](foundation.md) read imported reports offline. Integrating a live origins producer still requires a pinned compiler sample and editor parity tests. See [production criteria](research/tooling-architecture.md#release-criteria-and-execution-order).
+
 ## P3 · [v0.9.0 · Semantic proof explorer](https://github.com/Maokami/sidefang/milestone/4)
 
 Trace a change to a contract through the proofs that may depend on it.

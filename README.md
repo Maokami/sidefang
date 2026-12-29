@@ -44,6 +44,7 @@ npm run demo
 | Follow contracts, specifications and proof references | [Source navigation](docs/guide.md#install) with Node and the included Wasm resolver |
 | See generated goals, search helpers and try a term in a proof hole | [Goal toolchain](docs/guide.md#compiler-goals) for trusted projects |
 | Match individual operations where possible and inspect typed calls | [Compiler driver](docs/design.md#compiler-session) alongside the goal toolchain |
+| Query saved goals or try a proof from a terminal or agent | [CLI preview](docs/cli.md) and [JSON schema](schema/cli-v1.json) |
 | Check standalone AnTT projects | [Upstream AnTT language server](docs/guide.md#optional-antt-checker) |
 
 **Development preview.** Source links are inferred. A compiler can report only a line for some operations. Fresh checks after proof edits can take seconds. [Limits](docs/guide.md#limits) · [Roadmap](docs/roadmap.md)
@@ -52,4 +53,4 @@ npm run demo
 
 The resolver and [goal reader](goal-reader/src/main.rt) are written in Rattle, with specifications and proofs in AnTT. A TypeScript server handles LSP requests and a Lua plugin manages the Neovim views. [Design and proof coverage](docs/design.md) · [Decisions](docs/adr/README.md)
 
-[Contribute](CONTRIBUTING.md) · [Releases](https://github.com/Maokami/sidefang/releases) · [CI](https://github.com/Maokami/sidefang/actions/workflows/ci.yml) · [Engine checks](https://github.com/Maokami/sidefang/actions/workflows/engine.yml) · [Apache 2.0](LICENSE) · [Notices](NOTICE)
+[Architecture review](docs/research/tooling-architecture.md) · [Contribute](CONTRIBUTING.md) · [Releases](https://github.com/Maokami/sidefang/releases) · [CI](https://github.com/Maokami/sidefang/actions/workflows/ci.yml) · [Engine checks](https://github.com/Maokami/sidefang/actions/workflows/engine.yml) · [Apache 2.0](LICENSE) · [Notices](NOTICE)
