@@ -57,6 +57,7 @@ async function main() {
     assert.equal(row.file, proof);
     const { line, character } = row.range.start;
     const cursor = row.file + ':' + (line + 1) + ':' + (character + 1);
+    assert.equal(row.cursor, cursor);
     for (const [candidate, status] of [['known.requires', 'rejected'], [term, 'passed']]) {
       const preview = await call('sidefang_try', { revision, file: cursor, term: candidate }, status);
       assert.equal(preview.revision, revision);
