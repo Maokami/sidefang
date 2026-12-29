@@ -38,25 +38,25 @@ The [build script](../tools/build-engine.sh) pins the [Rattle revision](https://
 
 ## Compiler session
 
-Use the driver from the [matching preview](https://github.com/Maokami/sidefang/releases/tag/v0.8.0-beta.6). The following commands use GitHub CLI from the Sidefang checkout. Stop if the checksum fails.
+Use the driver from the [matching preview](https://github.com/Maokami/sidefang/releases/tag/v0.8.0-beta.7). The following commands use GitHub CLI from the Sidefang checkout. Stop if the checksum fails.
 
 ```sh
 (
   set -e
-  dest="$HOME/.local/share/rattle-lsp/drivers/v0.8.0-beta.6"
+  dest="$HOME/.local/share/rattle-lsp/drivers/v0.8.0-beta.7"
   mkdir -p "$dest"
   cd "$dest"
-  gh release download v0.8.0-beta.6 --repo Maokami/sidefang \
-    --pattern sidefang-driver-v0.8.0-beta.6-linux-amd64.tar.gz --pattern SHA256SUMS
+  gh release download v0.8.0-beta.7 --repo Maokami/sidefang \
+    --pattern sidefang-driver-v0.8.0-beta.7-linux-amd64.tar.gz --pattern SHA256SUMS
   shasum -a 256 -c SHA256SUMS
-  tar -xzf sidefang-driver-v0.8.0-beta.6-linux-amd64.tar.gz
+  tar -xzf sidefang-driver-v0.8.0-beta.7-linux-amd64.tar.gz
 )
 ```
 
 On Linux x86-64 set these variables before starting Neovim. On macOS follow [the Docker steps](#mac-with-docker) instead. Neither setup installs the separate [goal toolchain](guide.md#compiler-goals).
 
 ```sh
-export SIDEFANG_DRIVER="$HOME/.local/share/rattle-lsp/drivers/v0.8.0-beta.6/sidefang-driver"
+export SIDEFANG_DRIVER="$HOME/.local/share/rattle-lsp/drivers/v0.8.0-beta.7/sidefang-driver"
 export SIDEFANG_STDLIB="$(dirname "$SIDEFANG_DRIVER")/stdlib"
 ```
 
@@ -90,7 +90,7 @@ Extract the driver as above or adjust the path for your own build. With a runnin
 
 ```sh
 docker pull --platform linux/amd64 debian:bookworm-slim
-export SIDEFANG_LINUX_BINARY="$HOME/.local/share/rattle-lsp/drivers/v0.8.0-beta.6/sidefang-driver"
+export SIDEFANG_LINUX_BINARY="$HOME/.local/share/rattle-lsp/drivers/v0.8.0-beta.7/sidefang-driver"
 chmod +x "$SIDEFANG_LINUX_BINARY"
 export SIDEFANG_DRIVER="$PWD/tools/driver-docker.sh"
 ```
