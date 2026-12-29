@@ -1,7 +1,7 @@
 # Retain an answer module between trial edits
 
 This experimental checker is specific to [Rattle 3237c1496](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56).
-It only reports the current hole in a selected proof. See [ADR 0011](../../docs/adr/0011-held-trial.md) for when to fall back to an ordinary trial.
+It reports up to eight open answers in the selected trial. See [ADR 0011](../../docs/adr/0011-held-trial.md) for when to fall back to an ordinary trial.
 
 ## Build and compare
 
@@ -25,6 +25,7 @@ reply on stderr. The trace never goes on the diagnostic stream.
 
 The build archives the pin, generates the Rattle objects with the matching release, applies [the session patch](trial.patch) and [facade observer](serve.rs) to the private export, then links a separate compiler.
 The AnTT kernel identity depends on that image. Build its checked logic and standard contracts together. Never copy another compiler's checked cache into this profile.
+New builds use `sidefang-trial-v2`. Existing `sidefang-trial-v1` installations continue to serve single holes with the original observer.
 The [manifest](manifest.py) binds the worker binary to these inputs, the observer, the adapter and the release. Rebuild in a new directory after any of them change.
 The manifest checks a local installation for accidental changes. It is neither a signature nor a way to authenticate arbitrary binaries.
 
@@ -47,13 +48,15 @@ With a configured worker and the pinned suite environment, run `node dist/tools/
 - The benchmark polls the cached result every 250 ms until the worker is ready. `readyObservedMs` measures from the first ordinary diagnostic to observed readiness, including the intervening edit. It can exceed the actual bootstrap time.
 - A Unicode edit takes the warm path. Parenthesizing the hole requires a fresh trial. Restoring a supported shape uses the same worker with a consecutive sequence number.
 
-For the longer warm comparison run `node dist/tools/bench-held.js 30` separately. That benchmark intentionally waits for startup on its first edit.
+To test two holes, run `node dist/tools/bench-held.js --multi`. This compares each publication and returned issue with fresh trials for both `vec/app` and `separate/c`. It changes the first binder, then both answers, including Unicode and different byte lengths. The first worker edit is reported separately from four warm edits. To choose a project and sample count use, for example, `node dist/tools/bench-held.js --multi separate/c 30`.
+
+For the longer single-hole comparison run `node dist/tools/bench-held.js 30` separately. That benchmark intentionally waits for startup on its first edit.
 
 ### Editor protocol
 
 In a `proofline/goals` request with `remaining: true`, use `live: true` for an automatic proof edit. A cursor-only request with `cachedOnly: true` may join the selected owner's pending check or read its completed result. A cache miss has `cachedMiss: true` and cannot start a checker or driver. The `worker` field describes availability (`disabled`, `starting`, `ready`, `unavailable`, `unsupported`). Only `held` identifies results produced by the worker. Explicit verification and candidate checks use a separate, fresh snapshot.
 
-A trial selected with `--only` replaces that owner's diagnostics. The server keeps up to eight owners within the same strict revision. Identical diagnostics from different owners appear once. Overlapping claims block candidate application. An input change expires all reports. A file with several holes can use ordinary trials and cached navigation. The retained worker still requires a single supported hole.
+A trial selected with `--only` replaces that owner's diagnostics. The server keeps up to eight owners within the same strict revision. Identical diagnostics from different owners appear once. Overlapping claims block candidate application. An input change expires all reports. The limit on owner reports is independent of the number of holes in a retained trial.
 
 ## What is retained
 
@@ -62,7 +65,8 @@ The ordinary trial loads the generated modules, interfaces, checked logic and de
 AnTT checks the selected named module with the same imports and a separate hand of the kernel for each text. The I/O thread receives reports and releases them before waiting for the next request.
 Errors use the facade's own span placement and rendering. A request outside the supported scope ends the stream.
 
-Only a simple assignment such as `answer = λ known. ?goal;` is eligible.
+The initial ordinary trial must report one to eight holes in one authored answer module and no other issues or generated goals. Each hole must occupy its own simple assignment line such as `answer = λ known. ?goal;`. The first retained check must reproduce the entire ordered diagnostic list. Later edits may change any subset of those answer lines. The worker checks the whole module again and requires the same ordered list of lines and declaration names and statuses. A missing, repeated, moved or additional hole invalidates the entire reply. Filling a hole or changing another line takes the ordinary path.
+
 The field name, indentation and final semicolon must stay fixed. The expression
 can contain letters, numbers, spaces, tabs, apostrophes, underscores and dots,
 and must end with one hole. Brackets, comments and new hyphenated names use
@@ -76,11 +80,12 @@ One request may be outstanding. Lines below use literal tabs, ASCII decimal fiel
 ```text
 edit    sequence    bytes
 hole    sequence    source    start    end    bytes    rss    peak
+holes   sequence    source    start:end:bytes,start:end:bytes,...    rss    peak
 ```
 
-* Requests start at 1. Send the entire UTF-8 proof file, at most 1 MiB. The first text must match the snapshot exactly.
-* A reply contains the original UTF-8 diagnostic including notes, at most 256 KiB. The source field is the lowercase hexadecimal SHA-256 of the eight-byte little-endian byte length followed by the file bytes, as in the AnTT envelope.
-* The range is a half-open pair of UTF-8 byte offsets in that file. Memory samples are the Linux process's current and high-water resident sizes in KiB.
+* Requests start at 1 and end by 64, including the initial control. Send the entire UTF-8 proof file, at most 1 MiB. The first text must match the snapshot exactly.
+* `hole` carries one original UTF-8 diagnostic including notes. `holes` carries two to eight diagnostics concatenated without separators in descriptor order. Each byte count covers one message. The combined payload limit is 256 KiB. The source field is the lowercase hexadecimal SHA-256 of the eight-byte little-endian byte length followed by the file bytes, as in the AnTT envelope.
+* Each range is a half-open pair of UTF-8 byte offsets in that file. Memory samples are the Linux process's current and high-water resident sizes in KiB.
 * EOF, an invalid frame or a mismatched source requires a new trial. A reply never establishes theorem success. The initial ordinary command still prints its diagnostic to stderr when the worker exits.
 
 For the editor's measurement boundary, see [edit to diagnostic](../../docs/research/incremental-checking.md).

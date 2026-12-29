@@ -10,6 +10,7 @@ import { trialIssues } from '../trialIssues';
 
 const file = 'proofs/Lib.antt';
 const text = 'pub f : T\nf = λ known. ?goal\n\ng : T\ng = h\n';
+const pair = text.replace('?goal', '?goal;').replace('g = h', 'g = λ next. ?second');
 const message = (hole: string) => 'this hole needs `T of ' + hole + '`\nknown : ℕ\n  deeper : A';
 
 function frame(source: Buffer, sequence = 1, change: Partial<Record<'digest' | 'start' | 'end' | 'size' | 'rss' | 'body', string>> = {}) {
@@ -24,16 +25,39 @@ function frame(source: Buffer, sequence = 1, change: Partial<Record<'digest' | '
 }
 
 // The ordinary command's rendering of the same diagnostic.
-function cli(source: string) {
-  const at = source.indexOf('?');
-  const hole = /^\?\S+/.exec(source.slice(at))![0];
+function cli(source: string, at: number, hole: string) {
   const [head, ...notes] = message(hole).split('\n');
   const rows = source.slice(0, at).split('\n');
   const line = rows.length, column = [...rows.at(-1)!].length;
   return `error: ${head}\n --> /input/app/${file}:${line}:${column + 1}\n  |\n${line} | ${source.split('\n')[line - 1]}\n` +
-    `  | ${' '.repeat(column)}${'^'.repeat([...hole].length)}\n` + notes.map((it) => '    ' + it + '\n').join('') + '\nfound 1 error\n';
+    `  | ${' '.repeat(column)}${'^'.repeat([...hole].length)}\n` + notes.map((it) => '    ' + it + '\n').join('') + '\n';
 }
-const ordinary = (source: string) => ({ all: [], issues: trialIssues(cli(source), new Map([['app/' + file, source]])) });
+function ordinary(source: string, multi = false) {
+  const matches = [...source.matchAll(/\?[\p{L}\p{N}_']*/gu)].slice(0, multi ? undefined : 1);
+  const errors = matches.map((m) => cli(source, m.index, m[0])).join('');
+  const report = errors + 'found ' + matches.length + (matches.length === 1 ? ' error\n' : ' errors\n');
+  return { all: [], issues: trialIssues(report, new Map([['app/' + file, source]])) };
+}
+
+// This function also runs in the protocol child below.
+function wire(source: string, hash: string, n: number, mode: string) {
+  const matches = [...source.matchAll(/\?[\p{L}\p{N}_']*/gu)];
+  const group = mode.startsWith('multi') && !(mode === 'multi-drop' && n > 1);
+  const selected = group ? matches : [mode === 'other-hole' && n === 2 ? matches.at(-1)! : matches[0]];
+  if (mode === 'multi-order' && n > 1) selected.reverse();
+  const spans: number[][] = [], bodies: Buffer[] = [];
+  for (const [index, m] of selected.entries()) {
+    const at = Buffer.byteLength(source.slice(0, m.index));
+    const wrong = mode === 'wrong' || mode === 'multi-wrong' && index === 1 && n === 1;
+    const body = Buffer.from(message(wrong ? 'X' : m[0]));
+    spans.push([at, at + Buffer.byteLength(m[0]), body.length]);
+    bodies.push(body);
+  }
+  const fields = spans.length === 1 ? ['hole', n, hash, ...spans[0]] :
+    ['holes', n, hash, spans.map((span) => span.join(':')).join(',')];
+  const header = [...fields, 10 + n, 20].join('\t') + '\n';
+  return Buffer.concat([Buffer.from(header), ...bodies]);
+}
 
 test('a frame becomes exactly the ordinary diagnostic', () => {
   for (const source of [text, text.replace('known', 'π'), text.replace('?goal', '?a_longer')]) {
@@ -65,7 +89,45 @@ test('a partial frame waits and any doubtful one is an error', () => {
   assert.throws(() => readFrame(broken, 1, file, bytes));
 });
 
-test('only one located hole in an authored answer can be held', () => {
+test('grouped frames bind every UTF-8 range and message before releasing any diagnostics', () => {
+  const source = pair.replace('known', 'π').replace('second', '다음');
+  const bytes = Buffer.from(source);
+  const whole = wire(source, digest(bytes), 1, 'multi');
+  const decode = (input: Buffer) => readFrame(input, 1, file, bytes);
+  for (let n = 0; n < whole.length; n++) assert.equal(decode(whole.subarray(0, n)), undefined);
+  assert.deepEqual(decode(whole)?.issues, ordinary(source, true).issues);
+  const header = whole.toString().split('\n')[0];
+  const spans = header.split('\t')[3];
+  const [first, second] = spans.split(',');
+  const duplicate = first.slice(0, first.lastIndexOf(':')) + second.slice(second.lastIndexOf(':'));
+  assert.throws(() => decode(Buffer.from(whole.toString().replace(spans, first + ',' + duplicate))), /Repeated hole line/);
+  for (const wrong of [first, first + ',0:1:2', first + ',' + second + ':1',
+    first + ',' + second.replace(/:\d+$/, ':262144'), Array(9).fill(first).join(',')]) {
+    assert.throws(() => decode(Buffer.from(whole.toString().replace(spans, wrong))));
+  }
+  const broken = Buffer.from(whole);
+  broken[broken.length - 1] = 0xff;
+  assert.throws(() => decode(broken));
+  assert.throws(() => decode(Buffer.concat([whole, Buffer.from('x')])));
+  const eight = Array.from({ length: 8 }, (_, i) => 'field' + i + ' = ?hole' + i).join('\n');
+  const input = Buffer.from(eight);
+  assert.deepEqual(readFrame(wire(eight, digest(input), 1, 'multi'), 1, file, input)?.issues, ordinary(eight, true).issues);
+});
+
+test('only complete, distinct hole lines in the same authored module can be held', () => {
+  const data = new Map([['app/' + file, pair], ['app/proofs/Other.antt', pair]]);
+  const report = ordinary(pair, true);
+  assert.deepEqual(target(report, data), { file, lines: [1, 4], issues: report.issues });
+  const [first, last] = report.issues;
+  for (const issues of [
+    [first, { ...last, file: 'proofs/Other.antt' }], [first, first],
+    [first, { ...last, diagnostic: { ...last.diagnostic, code: 'trial' } }],
+    Array(9).fill(last),
+  ]) assert.equal(target({ all: [], issues }, data), undefined);
+  assert.equal(target({ ...report, failure: 'interrupted' }, data), undefined);
+});
+
+test('a single hole must be located in an authored answer', () => {
   const data = new Map([['app/' + file, text]]);
   const report = ordinary(text);
   assert.deepEqual(target(report, data), { file, lines: [1], issues: report.issues });
@@ -86,6 +148,8 @@ test('only one located hole in an authored answer can be held', () => {
 const program = `
 const { createHash } = require('node:crypto'), fs = require('node:fs');
 const [log, mode] = process.argv.slice(1);
+const message = ${message.toString()};
+const wire = ${wire.toString()};
 const say = (s) => fs.appendFileSync(log, s + '\\n');
 say('start');
 process.on('exit', () => say('gone'));
@@ -106,16 +170,13 @@ process.stdin.on('data', (bytes) => {
   if (mode === 'exit' && n > 1) process.exit(1);
   const length = Buffer.alloc(8); length.writeBigUInt64LE(BigInt(size));
   const hash = createHash('sha256').update(length).update(source).digest('hex');
-  const at = mode === 'other-hole' && n === 2 ? source.lastIndexOf(63) : source.indexOf(63);
-  const hole = /^\\?\\S+/.exec(source.subarray(at).toString())[0];
-  const body = Buffer.from('this hole needs \`T of ' + (mode === 'wrong' ? 'X' : hole) + '\`\\nknown : ℕ\\n  deeper : A');
-  const row = ['hole', n, hash, at, at + Buffer.byteLength(hole), body.length, 10 + n, 20].join('\\t') + '\\n';
-  process.stdout.write(row.slice(0, 9));
+  const row = wire(source.toString(), hash, n, mode);
+  process.stdout.write(row.subarray(0, 9));
   function finish() {
     if (n === 1 && mode === 'starting' && !fs.existsSync(log + '.resume')) return setTimeout(finish, 2);
     if (n === 2 && ['slow', 'other-hole'].includes(mode) && !fs.existsSync(log + '.resume'))
       return setTimeout(finish, 2);
-    process.stdout.write(Buffer.concat([Buffer.from(row.slice(9)), body]));
+    process.stdout.write(row.subarray(9));
   }
   setTimeout(finish, 2);
 });`;
@@ -133,7 +194,14 @@ function harness(t: TestContext, mode = '', limits: Partial<Limits> = {}) {
     return spawn(process.execPath, ['-e', program, log, mode], { stdio: 'pipe' });
   });
   const previous = process.env.SIDEFANG_WORKER_BUILD;
-  process.env.SIDEFANG_WORKER_BUILD = '/private/build';
+  const multi = mode.startsWith('multi');
+  if (multi) {
+    fs.mkdirSync(path.join(dir, 'profile'));
+    fs.writeFileSync(path.join(dir, 'profile/worker.manifest'), JSON.stringify({
+      protocol: mode === 'multi-v1' ? 'sidefang-trial-v1' : 'sidefang-trial-v2',
+    }));
+  }
+  process.env.SIDEFANG_WORKER_BUILD = multi ? dir : '/private/build';
   t.after(async () => {
     held.stop();
     if (previous === undefined) delete process.env.SIDEFANG_WORKER_BUILD;
@@ -147,7 +215,7 @@ function harness(t: TestContext, mode = '', limits: Partial<Limits> = {}) {
       root: '/project', toolchain: '/tool', toolchainId: 'release', data, args: ['app', 'f', 'remaining', 'dep'],
       signal: new AbortController().signal, ...change,
     };
-    return held.run<never>(trial, async () => { state.cold++; return ordinary(source); });
+    return held.run<never>(trial, async () => { state.cold++; return ordinary(source, multi); });
   };
   const said = () => fs.readFileSync(log, 'utf8').trim().split('\n');
   const until = async (word: string) => {
@@ -191,6 +259,45 @@ test('hold one worker across edits of the hole line', async (t) => {
   assert.deepEqual(state.args.slice(0, 2), ['/private/build', '/tool']);
   assert.deepEqual(state.args.slice(3), [file, 'app', 'f', 'remaining', 'dep']);
   assert.equal(said().filter((it) => it === 'start').length, 1);
+});
+
+test('two answer lines can change independently, including the byte offsets of later holes', async (t) => {
+  const { state, run, held } = harness(t, 'multi');
+  assert.equal((await run(pair)).held, undefined);
+  const first = pair.replace('known', 'π');
+  const second = first.replace('next', 'longer').replace('?second', '?다음');
+  for (const [i, source] of [first, second, pair].entries()) {
+    const reply = await run(source);
+    assert.equal(reply.held?.check, i + 2);
+    assert.deepEqual(reply.issues, ordinary(source, true).issues);
+    assert.equal(held.status(reply, new Map([['app/' + file, source]]), 'f'), 'ready');
+  }
+  assert.equal(state.cold, 1);
+  for (const source of [pair.replace('?second', 'term'), pair.replace('g =', 'renamed ='), pair.replace('?goal;', '?goal')]) {
+    const reply = await run(source);
+    assert.equal(reply.held, undefined);
+    assert.deepEqual(reply.issues, ordinary(source, true).issues);
+  }
+  assert.equal((await run(pair)).held?.check, 5);
+  assert.equal(state.cold, 4);
+});
+
+test('an omitted, reordered or disputed diagnostic triggers a fresh trial for the whole edit', async (t) => {
+  for (const mode of ['multi-wrong', 'multi-drop', 'multi-order', 'multi-v1']) await t.test(mode, async (t) => {
+    const { run, state, held } = harness(t, mode);
+    await run(pair);
+    const edited = pair.replace('next', 'prior');
+    const reply = await run(edited);
+    assert.equal(reply.held, undefined);
+    assert.deepEqual(reply.issues, ordinary(edited, true).issues);
+    assert.equal(state.cold, 2);
+    if (mode === 'multi-v1') {
+      assert.equal(state.folders.length, 0);
+      assert.equal(held.status(reply, new Map([['app/' + file, edited]]), 'f'), 'unsupported');
+    } else {
+      assert.equal(fs.existsSync(state.folders[0]), false);
+    }
+  });
 });
 
 test('any other difference starts again from an ordinary trial', async (t) => {
