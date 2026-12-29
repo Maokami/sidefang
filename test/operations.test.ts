@@ -62,3 +62,21 @@ test('a reverse jump lands on the requested operation in a nested expression', (
   assert.deepEqual(steps.map((s) => stepAnchor(owner, s, steps)?.character),
     ['+=', 'at(', 'sum('].map((text) => source.lastIndexOf(text)));
 });
+
+test('step conversion preserves driver order and UTF-16 positions across nested and multiline byte spans', () => {
+  const text = '// λ 𝓁 한글\r\n'.repeat(200) + 'fn f() {\r\n  /* 🐍 */ n += child(\r\n    x);\r\n}';
+  const doc = TextDocument.create('file:///src/lib.rt', 'rattle', 1, text);
+  const owner = index([scan(doc)]).functions[0];
+  const bytes = Buffer.from(text.replaceAll('\r\n', '\n'));
+  const row = (start: number, end: number) =>
+    ['step', file, bytes.indexOf('f()'), start, end - start, 'compute', 'op'].join('\t');
+  const inner = bytes.indexOf('child('), outer = bytes.indexOf('n +='), end = bytes.indexOf(';');
+  const snake = bytes.indexOf('🐍');
+  const steps = stepsFor([
+    row(inner, end), row(outer, end), row(snake + 1, end), row(snake, snake + 3),
+    row(snake, snake + 4), row(outer, bytes.indexOf('\n', outer)),
+  ], file, owner);
+  assert.deepEqual(steps.map((s) => doc.getText(s.range)), [
+    'child(\r\n    x)', 'n += child(\r\n    x)', '🐍', 'n += child(',
+  ]);
+});

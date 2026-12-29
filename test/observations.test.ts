@@ -74,3 +74,32 @@ test('a unique line-only obligation round trips across source and answer, ambigu
   assert(ambiguous.goals[0].source && !ambiguous.goals[0].proof && !ambiguous.goals[0].observation);
   assert(!('observation' in await bench.pair('/crate', graph, proof, answer, undefined, 8)));
 });
+
+test('one query reads each written field once and never carries links over to another proof', async () => {
+  const source = scan(TextDocument.create('file:///crate/src/main.rt', 'rattle', 1, 'fn f() {\n  g();\n}'));
+  const fields = ['g-requires', 'g-smaller', 'returns'];
+  const trials = new ProofGoals();
+  trials.query = async () => ({
+    status: 'trial', crate: 'app',
+    goals: fields.map((name) => ({ name, line: 2, claim: 'test', facts: [], given: [], hints: [] })),
+    timeline: fields.map((name) => ({ name, line: 2, facts: 0, given: 0, added: [], removed: [] })),
+  });
+  const bench = new Workbench(trials);
+  async function links(revision: number, names: string[]) {
+    const body = names.map((name) => name + ' = λ known. known.requires;').join('\n');
+    const proof = scan(TextDocument.create('file:///crate/proofs/Lib.antt', 'antt', revision,
+      'pub f : f-needs\nf = record {\n' + body + '\n}'));
+    const graph = index([source, proof]);
+    const range = proof.range;
+    let lookups = 0;
+    proof.range = (...args) => { lookups++; return range(...args); };
+    const result = await bench.query('/crate', graph, source, { line: 1, character: 2 }, false, undefined, undefined, revision);
+    assert('timeline' in result && result.timeline);
+    assert.deepEqual(result.timeline.map((g) => g.proof), result.goals.map((g) => g.proof));
+    assert(lookups <= names.length, 'repeated field scans: ' + lookups);
+    return result.goals.map((g) => g.proof?.range.start.line);
+  }
+  assert.deepEqual(await links(1, fields), [2, 3, 4]);
+  assert.deepEqual(await links(2, ['returns', 'g-requires', 'g-requires', 'g-requires']), [undefined, undefined, 2]);
+  assert.deepEqual(await links(3, ['g-smaller']), [undefined, 2, undefined]);
+});

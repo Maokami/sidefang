@@ -7,7 +7,7 @@ import { focus, operationAt, type Graph } from './navigation';
 import { containsCursor, operations, operationAtCursor, stepAnchor, stepsFor, type Operation } from './operations';
 import { Observations } from './observations';
 import { scaffold } from './scaffold';
-import { fieldAt, proofField } from './proofRefs';
+import { answerFields, fieldAt } from './proofRefs';
 import { projectionCompletions } from './proofContext';
 import type { ProofGoals } from './goals';
 import type { Source } from './language';
@@ -109,6 +109,17 @@ export class Workbench {
       kind: step.kind, label: step.label, range: step.range, count: focused?.goals.length ?? 0,
       state: result.issues?.length ? 'diagnostics' : remaining ? 'remaining' : 'generated',
     } : undefined;
+    // The trial can be reused across proof edits. Link its rows against this
+    // query's graph, keeping duplicate fields ambiguous even after a third hit.
+    const proofs = new Map<string, Location | undefined>();
+    if (unique.size) {
+      for (const answer of owner.answers) {
+        for (const { name, loc } of answerFields(answer))
+          proofs.set(name, proofs.has(name) ? undefined : loc);
+      }
+    }
+    const byGoal = new Map<string, Operation>();
+    for (const op of ops) for (const name of op.goals) byGoal.set(name, op);
     const anchors = new Map(ops.map((op) => [op, stepAnchor(owner, op, steps)]));
     const source = (line: number, op?: Operation): (Location & { anchor?: Position }) | undefined => {
       if (line <= scope.start.line || line > scope.end.line + 1) return;
@@ -119,11 +130,11 @@ export class Workbench {
       const observation = unique.get(goal.name);
       if (goal.missingSource || !observation || observation.line !== goal.line)
         return { source: goal.missingSource ? undefined : source(goal.line) };
-      const op = ops.find((item) => item.goals.includes(goal.name));
-      return { observation, source: source(goal.line, op), proof: proofField(owner, goal.name)?.loc, step: op?.label };
+      const op = byGoal.get(goal.name);
+      return { observation, source: source(goal.line, op), proof: proofs.get(goal.name), step: op?.label };
     };
     const goals = result.goals.map((g) => ({ ...g, ...links(g) }));
-    const missing = !remaining && focused?.goals.filter((name) => !proofField(owner, name));
+    const missing = !remaining && focused?.goals.filter((name) => !proofs.get(name));
     const status = missing && missing.length
       ? result.status + ' · No unique proof field for ' + missing.join(', ') : result.status;
     return {

@@ -1,6 +1,6 @@
 import type { Position, Range } from 'vscode-languageserver/node';
 import type { Graph } from './navigation';
-import { byteOffset, byteRange } from './compiler';
+import { byteOffset } from './compiler';
 
 export type Owner = Graph['functions'][number];
 export type Step = { kind: 'compute' | 'call' | 'loop'; label: string; range: Range };
@@ -20,7 +20,8 @@ export function stepsFor(rows: string[], file: string, owner: Owner): Step[] {
   const fn = offset(doc.offsetAt(owner.fn.selectionRange.start));
   const lower = offset(owner.fn.body);
   const upper = offset(owner.fn.until + 1);
-  const steps: Step[] = [];
+  const steps: { kind: Step['kind']; label: string; start: number; end: number }[] = [];
+  const endpoints = new Set<number>();
   for (const row of rows) {
     if (!row.startsWith('step\t')) continue;
     const [, module, header, raw, size, kind, label] = row.split('\t');
@@ -31,10 +32,25 @@ export function stepsFor(rows: string[], file: string, owner: Owner): Step[] {
     if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) ||
         start < lower || end > upper || start >= end ||
         (bytes[start] & 192) === 128 || (bytes[end] & 192) === 128) continue;
-    const range = byteRange(source, start, end);
-    steps.push({ kind, label, range });
+    endpoints.add(start).add(end);
+    steps.push({ kind, label, start, end });
   }
-  return steps;
+
+  // Driver spans can overlap and arrive out of order. Decode each byte once,
+  // splitting only at checked UTF-8 boundaries, then restore driver order.
+  const positions = new Map<number, Position>();
+  let previous = 0, line = 0, character = 0;
+  for (const offset of [...endpoints].sort((a, b) => a - b)) {
+    const text = bytes.toString('utf8', previous, offset);
+    const lines = text.split('\n');
+    line += lines.length - 1;
+    character = lines.length === 1 ? character + text.length : lines[lines.length - 1].length;
+    positions.set(offset, { line, character });
+    previous = offset;
+  }
+  return steps.map(({ kind, label, start, end }) => ({
+    kind, label, range: { start: positions.get(start)!, end: positions.get(end)! },
+  }));
 }
 
 // Keep unmatched steps in cursor selection so an inner call without a goal
