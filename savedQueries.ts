@@ -137,7 +137,8 @@ async function read(session: ReturnType<typeof open>, input: SavedQuery) {
     ...(command === 'context' ? { facts, given, hints } : {}),
   }));
   const data = { owner: reply.owner, crate: reply.crate, detached: reply.detached, driver: reply.driver,
-    proofState, focus, goals: view, diagnostics, message: reply.status };
+    proofState, focus, goals: view, diagnostics, message: reply.status,
+    ...(goal === undefined ? {} : { filter: { goal, before: selected.length, matched: view.length } }) };
   if (command === 'locate' && (!view.length || view.some(g => !g.proof || !g.source?.anchor)))
     return result(2, 'unresolved', data);
   if (!view.length && (diagnostics.length || (command === 'context' && reply.goals.length)))

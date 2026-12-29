@@ -76,7 +76,9 @@ test('saved reads share a workbench and scope tokens to one object', async t => 
   assert.equal(repeated.revision, first.revision);
   assert.equal(repeated.body.status, 'reported');
   assert.equal((await api.query({ ...pinned, command: 'locate' })).body.status, 'unresolved');
-  assert.equal((await api.query({ ...pinned, goal: 'missing', command: 'goals' })).body.status, 'none');
+  const miss = await api.query({ ...pinned, goal: 'missing', command: 'goals' });
+  assert.equal(miss.body.status, 'none');
+  assert.deepEqual(miss.body.filter, { goal: 'missing', before: 1, matched: 0 });
   assert.equal(checks.mock.callCount(), 1);
   assert.equal(trials.mock.callCount(), 5);
   assert.equal(trials.mock.calls[0].this, trials.mock.calls[4].this);

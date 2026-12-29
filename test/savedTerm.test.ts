@@ -16,3 +16,10 @@ test('reject malformed, blank and oversized saved expressions before substitutio
     '𝓁'.repeat(4096) + 'x', 'a'.repeat(8191) + '\r\n'])
     assert.throws(() => savedTerm(term));
 });
+
+test('saved previews refuse obvious escapes from the enclosing answer', () => {
+  for (const term of ['x; y', 'x, y', 'x )', 'x {', 'x (⦄', 'x --', 'x\n{-', 'x «', 'x "'])
+    assert.throws(() => savedTerm(term));
+  const nested = 'f (x,\n  y) ⦃z⦄ { a; b }';
+  assert.equal(savedTerm(nested), nested);
+});
