@@ -106,11 +106,17 @@ process.stdin.on('data', (bytes) => {
   if (mode === 'exit' && n > 1) process.exit(1);
   const length = Buffer.alloc(8); length.writeBigUInt64LE(BigInt(size));
   const hash = createHash('sha256').update(length).update(source).digest('hex');
-  const at = source.indexOf(63), hole = /^\\?\\S+/.exec(source.subarray(at).toString())[0];
+  const at = mode === 'other-hole' && n === 2 ? source.lastIndexOf(63) : source.indexOf(63);
+  const hole = /^\\?\\S+/.exec(source.subarray(at).toString())[0];
   const body = Buffer.from('this hole needs \`T of ' + (mode === 'wrong' ? 'X' : hole) + '\`\\nknown : ℕ\\n  deeper : A');
   const row = ['hole', n, hash, at, at + Buffer.byteLength(hole), body.length, 10 + n, 20].join('\\t') + '\\n';
   process.stdout.write(row.slice(0, 9));
-  setTimeout(() => process.stdout.write(Buffer.concat([Buffer.from(row.slice(9)), body])), 2);
+  function finish() {
+    if (n === 2 && ['slow', 'other-hole'].includes(mode) && !fs.existsSync(log + '.resume'))
+      return setTimeout(finish, 2);
+    process.stdout.write(Buffer.concat([Buffer.from(row.slice(9)), body]));
+  }
+  setTimeout(finish, 2);
 });`;
 
 function harness(t: TestContext, mode = '', limits: Partial<Limits> = {}) {
@@ -147,7 +153,7 @@ function harness(t: TestContext, mode = '', limits: Partial<Limits> = {}) {
     for (let i = 0; i < 400 && !said().includes(word); i++) await new Promise((resolve) => setTimeout(resolve, 5));
     assert.ok(said().includes(word), word + ' in ' + said());
   };
-  return { held, state, run, said, until };
+  return { held, state, run, said, until, resume: () => fs.writeFileSync(log + '.resume', '') };
 }
 
 test('hold one worker across edits of the hole line', async (t) => {
@@ -221,6 +227,65 @@ test('a worker that disagrees, exits, hangs or stays silent is replaced by an or
     assert.deepEqual(reply.issues, ordinary(edited).issues);
     assert.equal(state.cold, 2);
     assert.equal(fs.existsSync(state.folders[0]), false);
+  });
+});
+
+test('an edit can drain a superseded warm check without publishing it or restarting the worker', async (t) => {
+  const { state, run, until, said, resume } = harness(t, 'slow');
+  await run();
+  const edit = new AbortController();
+  const stale = run(text.replace('known', 'prior'), { signal: edit.signal });
+  await until('edit 2');
+  edit.abort('edit');
+  resume();
+  await assert.rejects(stale, /superseded/);
+  const source = text.replace('?goal', '?longer');
+  const fresh = await run(source);
+  assert.equal(fresh.held?.check, 3);
+  assert.deepEqual(fresh.issues, ordinary(source).issues);
+  assert.equal(state.cold, 1);
+  assert.deepEqual(said(), ['start', 'edit 1', 'edit 2', 'edit 3']);
+});
+
+test('a missing or misdirected reply to a superseded edit retires the worker', async (t) => {
+  for (const mode of ['hang', 'other-hole']) await t.test(mode, async (t) => {
+    const { run, until, state, resume } = harness(t, mode);
+    const source = text.replace('g = h', 'g = ?elsewhere');
+    await run(source);
+    const edit = new AbortController();
+    const stale = run(source.replace('known', 'prior'), { signal: edit.signal });
+    await until('edit 2');
+    edit.abort('edit');
+    resume();
+    await Promise.all([assert.rejects(stale, /superseded/), until('gone')]);
+    const next = await run(source);
+    assert.equal(next.held, undefined);
+    assert.deepEqual(next.issues, ordinary(source).issues);
+    assert.equal(state.cold, 2);
+  });
+});
+
+test('a new edit stops waiting for startup and shutdown interrupts a pending drain', async (t) => {
+  await t.test('startup', { timeout: 3000 }, async (t) => {
+    const { held, run, until } = harness(t, 'silent');
+    await run();
+    const edit = new AbortController();
+    const stale = run(text, { signal: edit.signal });
+    await until('edit 1');
+    edit.abort('edit');
+    await assert.rejects(stale, /superseded/);
+    assert.equal(held.booting, true);
+  });
+  await t.test('shutdown', async (t) => {
+    const { held, run, until } = harness(t, 'hang');
+    await run();
+    const edit = new AbortController();
+    const stale = run(text, { signal: edit.signal });
+    await until('edit 2');
+    edit.abort('edit');
+    held.stop();
+    await assert.rejects(stale, /superseded/);
+    await until('gone');
   });
 });
 

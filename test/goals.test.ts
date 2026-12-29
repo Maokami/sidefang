@@ -124,6 +124,23 @@ test('discard stale active and queued results on snapshot changes', async (t) =>
   assert.deepEqual(calls, ['a', 'c']);
 });
 
+test('a source edit still aborts a full check and releases the queue', { timeout: 3000 }, async (t) => {
+  toolchain(t);
+  const service = new ProofGoals(async (_, __, args, _file, _prefix, signal) => {
+    if (args[2] === 'verify')
+      await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve(), { once: true }));
+    return { all: [] };
+  });
+  const stale = service.verify('/project', sources(), file);
+  await Promise.resolve();
+  service.invalidate(true, 'edit');
+  const fresh = service.query('/project', sources(' '), file, 'f', false, 1);
+  const result = await stale;
+  assert.equal(result.passed, false);
+  assert.match(result.status, /superseded/);
+  assert.deepEqual((await fresh).lines, []);
+});
+
 test('retry errors and run the full theorem check independently on every explicit request', async (t) => {
   toolchain(t);
   const modes: string[] = [];

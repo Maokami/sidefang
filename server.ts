@@ -111,7 +111,7 @@ function publishTrial(base: string, issues: { file: string; diagnostic: Diagnost
 }
 documents.onDidChangeContent(({ document }) => {
   edit++;
-  if (opened.has(document.uri)) trials.invalidate(true);
+  if (opened.has(document.uri)) trials.invalidate(true, 'edit');
   clearChecks();
   const file = scan(document);
   opened.set(document.uri, file);

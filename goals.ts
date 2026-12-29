@@ -208,8 +208,8 @@ export class ProofGoals {
     this.held.stop();
   }
 
-  invalidate(keepGenerated = false) {
-    this.snapshot?.controller.abort();
+  invalidate(keepGenerated = false, reason?: 'edit') {
+    this.snapshot?.controller.abort(reason);
     this.snapshot = undefined;
     if (!keepGenerated) this.generated = undefined;
     for (const [key, trial] of this.cache) {

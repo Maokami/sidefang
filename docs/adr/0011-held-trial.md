@@ -1,6 +1,6 @@
 # 0011 · Hold one AnTT answer module for trial diagnostics
 
-**Status** Accepted
+**Status** Accepted. [ADR 0013](0013-superseded-edits.md) revisits cancellation on text edits.
 
 **Date** 2026-12-27
 
