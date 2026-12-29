@@ -9,18 +9,36 @@
 | What was checked? | `answered` only indicates that an answer was supplied | The producer's run verdict and optional list of covered functions |
 | Is this the current input? | Check the named source bytes before selecting | Unknown. An imported stream does not establish freshness |
 
-The [CLI commands](cli.md#importing-a-report) read these reports without starting a compiler. The [upstream implementer](https://github.com/rattle-foundation/rattle/issues/820#issuecomment-8167980322) plans to consolidate the agreed shape before coding. Test the first compiler sample against the same source bytes and both operation corpora before enabling any automatic origin provider.
+The [CLI commands](cli.md#importing-a-report) read these reports without starting a compiler. The [implementation summary](https://github.com/rattle-foundation/rattle/issues/820#issuecomment-8187337652) and [maintainer reply](https://github.com/rattle-foundation/rattle/issues/820#issuecomment-8187427289) agree on file hashes, a crate name and function-level precision. The examples here remain handwritten. Test the first compiler sample against the same source bytes and both operation corpora before enabling any automatic origin provider.
 
 ## Selecting an obligation
 
-The [handwritten example](https://github.com/rattle-foundation/rattle/issues/820) and [follow-up agreement](https://github.com/rattle-foundation/rattle/issues/820#issuecomment-8133413948) are the design inputs. The report is still a draft. No compiler-produced fixture or on-wire digest field was available for this integration. Keep the producer's digest separate until its encoding and file identity are specified.
+The [handwritten example](https://github.com/rattle-foundation/rattle/issues/820) and [follow-up agreement](https://github.com/rattle-foundation/rattle/issues/820#issuecomment-8133413948) are the design inputs. The updated draft carries one top-level `crate` and a `files` list with the exact path and a SHA-256 hex digest for each source. The CLI and Neovim check a supplied crate name against the literal active BUILD target. Unknown or conflicting targets stop the import. They never open paths supplied in the report.
+
+A minimal handwritten example for [blocks](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/tests/programs/blocks/src/main.rt#L23-L26) follows.
+
+```json
+{
+  "format": 1,
+  "crate": "blocks",
+  "files": [
+    {"file": "src/main.rt", "sha256": "f7f2334d925428108b1b2fd65d908643886cc96379fa842d1aa9af486daab8a5"}
+  ],
+  "obligations": [
+    {"function": "main", "goal": "returns", "precision": "function", "answered": true,
+     "span": {"file": "src/main.rt", "start": 630, "end": 645}}
+  ]
+}
+```
+
+The head `fn main() -> u8` occupies bytes [630, 645). It selects `returns` at byte 635. Byte 645 is outside, and byte 682 in the body selects nothing. If the producer identifies the specific postcondition, [650, 675) selects just that clause. The client uses the supplied span, so producers must omit unrelated body statements. The [tests](../test/foundationOrigins.test.ts) cover these alternatives and the nested async owner.
 
 ```ts
 const report = parseFoundationObligations(json);
-const selection = selectFoundationGoals(report, 'src/main.rt', sourceBytes, 1119, producerSha256);
+const selection = selectFoundationGoals(report, 'src/main.rt', sourceBytes, 1119);
 ```
 
-Use raw UTF-8 bytes for that exact file. The SHA-256 argument must come from the producer for that file, independently of the current editor buffer. Recomputing both digests from today's buffer would silently allow obsolete offsets. A digest match only ties offsets to file content. It says nothing about the current dependencies, checker or proof state.
+Use raw UTF-8 bytes for that exact file. For legacy reports without a file list, pass a separate producer digest as the fifth argument. An explicit digest cannot override a manifest or supply an entry missing from it. Recomputing both digests from today's buffer would silently allow obsolete offsets. A digest match only ties offsets to file content. It says nothing about the current dependencies, checker or proof state.
 
 - Ranges include the start byte and exclude the end. Convert an LSP cursor to bytes first. Keep line endings and any leading BOM. An invalid boundary or malformed report raises an error.
 - An absent digest returns `missing-digest`. A mismatch returns `stale`. Both yield no selections. Unlocated entries remain in the report but cannot provide jumps.
@@ -31,10 +49,10 @@ In [the pinned input](https://github.com/rattle-foundation/rattle/blob/3237c1496
 
 ## Inspecting a draft in Neovim
 
-With a local Rattle source open, use the optional command below. It takes a report and the independent producer digest for the current file. [Sidefang issue 63](https://github.com/Maokami/sidefang/issues/63) tracks the work toward a live provider.
+With a local Rattle source open, use the optional command below. A report with an embedded file digest needs only its path. [Sidefang issue 63](https://github.com/Maokami/sidefang/issues/63) tracks the work toward a live provider.
 
 ```vim
-:RattleOrigins {report-file} {producer-sha256} [function goal]
+:RattleOrigins {report-file} [producer-sha256] [function goal]
 ```
 
 Omit the last two arguments to inspect all obligations under the cursor. Provide both names, for example `impl-Node-sum sum-smaller`, to locate one reported obligation in that same source file. A duplicate function and field pair is ambiguous across the report, even if only one entry has a location. A missing span or a unique entry for another file cannot produce a jump.
@@ -44,6 +62,10 @@ The [editor adapter](../foundationOrigins.ts) derives the relative path from the
 For [the pinned parity tests](../test/foundationOrigins.test.ts), set `RATTLE_ROOT` to the absolute path of the matching Rattle checkout. Run `npm run build` and `node --test dist/test/foundationOrigins.test.js`. Setting only `PROOFLINE_VEC` to the vec/app directory runs the vec/app case alone. Both cases use handwritten reports and independently pinned source digests.
 
 The CLI and editor adapter compare five positions in vec/app and four in [blocks](https://github.com/rattle-foundation/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/tests/programs/blocks/src/main.rt#L27-L33). In blocks the `+` on line 32 lies inside both spans. It selects `overflow_add-result` in `main-closure-1-async-block`. The `async` on line 27 selects `async-block-requires` in `main`. The editor checks the reverse links using the [owner names confirmed upstream](https://github.com/rattle-foundation/rattle/issues/820#issuecomment-8160079418). This tests how Sidefang consumes a draft. The live driver still declines the nested addition without an origin report.
+
+## Checking a proof while editing
+
+The Foundation [AnTT LSP change](https://github.com/rattle-foundation/rattle/pull/658) is a different interface. It checks an open proof using generated context and saved imports. It landed after Preview 4 and needs a matching Linux compiler and proof kit. See the [upstream usage notes](https://github.com/rattle-foundation/rattle/blob/0ae2206eba10f3568792bae1242bdc513609c8fa/stack/cargo-rattle/README.md#L445-L479). Sidefang uses its [own live trials](guide.md#edit-a-proof-with-live-feedback) for the pinned Rattle checkout. Neither editor issues a crate theorem from these diagnostics.
 
 ## Reading a proof run
 
