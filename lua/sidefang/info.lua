@@ -423,7 +423,10 @@ local function draw(panel, rows, diagnostics, native, result, again)
     else
       add(title, nil, 'SidefangTitle')
     end
-    if not result then reports() end
+    if not result then
+      if panel and panel.stale then add('Stale view · refresh before using links', nil, 'SidefangWarning') end
+      reports()
+    end
     if native then
       if #diagnostics == 0 then add('No checker diagnostic on this line') end
     elseif #rows == 0 then
@@ -501,6 +504,7 @@ local function ask(panel, win)
   local native = vim.lsp.get_clients({ bufnr = source, name = 'antt' })[1]
   local trial = panel and panel.remaining ~= nil and client and api.nvim_buf_get_commands(source, {}).RattleGoals
   if panel and (not trial or panel.progress_buf ~= source) then clear_progress(panel) end
+  if panel and (native or not client) then panel.input, panel.request, panel.stale = nil, nil, false end
   if native then
     if panel then panel.source = win end
     draw(panel, {}, vim.diagnostic.get(source, { lnum = cursor[1] - 1 }), true)
@@ -512,17 +516,22 @@ local function ask(panel, win)
   end
   local params = vim.lsp.util.make_position_params(win, client.offset_encoding)
   local tick = api.nvim_buf_get_changedtick(source)
+  local input = { client = client, buf = source, tick = tick, params = params }
   local serial
   if panel then
+    panel.request = input
     panel.serial = panel.serial + 1
     serial = panel.serial
   end
   local function render(rows, result)
-    if panel and (not focus.owned(panel) or panel.serial ~= serial or panel.pinned) then return end
+    if panel and (not focus.owned(panel) or panel.serial ~= serial or panel.request ~= input or panel.pinned) then return end
     if not api.nvim_win_is_valid(win) or api.nvim_win_get_buf(win) ~= source
       or api.nvim_buf_get_changedtick(source) ~= tick or not vim.deep_equal(api.nvim_win_get_cursor(win), cursor) then return end
     if api.nvim_get_current_win() ~= win and (not panel or api.nvim_get_current_win() ~= panel.win) then return end
-    if panel then panel.source, panel.encoding = win, client.offset_encoding end
+    if panel then
+      if panel.input ~= input then panel.stale = false end
+      panel.input, panel.source, panel.encoding = input, win, client.offset_encoding
+    end
     draw(panel, rows, vim.diagnostic.get(source, { lnum = params.position.line }), false, result)
   end
   local rows, result = {}, nil
@@ -546,7 +555,7 @@ local function ask(panel, win)
   local finish_progress = function() end
   if vim.bo[source].filetype == 'rattle' then
     panel.progress_buf = source
-    finish_progress = progress.start(source, cursor[1], panel.remaining, params)
+    finish_progress = progress.start(source, cursor[1], panel.remaining, params, client)
   end
   local pending = { serial = serial, win = win, buf = source, tick = tick, cursor = cursor }
   panel.pending = pending
@@ -557,7 +566,7 @@ local function ask(panel, win)
     end
     finish_progress(err, reply)
     result = err and { status = err.message, goals = {} } or reply
-    result.origin = { client = client, buf = source, tick = tick, params = params }
+    result.origin = input
     render(rows, result)
   end
   local request = vim.tbl_extend('force', params, { remaining = panel.remaining, panel = panel.win })
@@ -693,6 +702,10 @@ local function open(remaining)
       api.nvim_win_set_cursor(win, { line, 0 })
       return
     end
+    if panel.input and not panel.stale and not focus.matches_input(panel, panel.input) then
+      panel.stale = true
+      panel.redraw()
+    end
     if panel.stale then return vim.notify('Sidefang · stale view, refresh before jumping') end
     local target = panel.links[line]
     if not target or not api.nvim_win_is_valid(panel.source) then return end
@@ -772,22 +785,13 @@ api.nvim_create_autocmd({ 'WinResized', 'VimResized' }, {
   end,
 })
 
-api.nvim_create_autocmd({ 'TextChanged', 'TextChangedI', 'TextChangedP', 'BufFilePost', 'LspDetach', 'BufWritePost' }, {
-  group = 'SidefangInfo', callback = function(event)
-    local buf = event.buf
-    if not api.nvim_buf_is_valid(buf) then return end
-    local name = vim.fs.basename(api.nvim_buf_get_name(buf))
-    local build = name == 'BUILD' or name == 'BUILD.bazel'
-    for _, panel in pairs(panels) do
-      local result = panel.result
-      local origin = result and result.origin
-      if origin and not panel.stale and (build or buf == origin.buf
-          or origin.client.attached_buffers and origin.client.attached_buffers[buf])
-        and focus.owned(panel) then
-        panel.stale = true
-        panel.redraw()
-      end
+progress.on_input_change('SidefangInfo', function(affected)
+  for _, panel in pairs(panels) do
+    if panel.request and affected(panel.request) then panel.request = nil end
+    if panel.input and not panel.stale and affected(panel.input) and focus.owned(panel) then
+      panel.stale = true
+      panel.redraw()
     end
-  end,
-})
+  end
+end)
 return M

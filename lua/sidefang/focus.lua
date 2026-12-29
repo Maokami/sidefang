@@ -32,15 +32,17 @@ function M.owned(panel)
     and api.nvim_win_get_buf(panel.win) == panel.buf
 end
 
-function M.current(panel, result)
-  if not M.owned(panel) or panel.stale or panel.result ~= result then return false end
-  local origin = result and result.origin
+function M.matches_input(panel, origin)
   if not origin or not api.nvim_win_is_valid(panel.source)
     or api.nvim_win_get_buf(panel.source) ~= origin.buf
     or api.nvim_buf_get_changedtick(origin.buf) ~= origin.tick then return false end
   local doc = origin.params.textDocument
   return not doc or vim.uri_from_bufnr(origin.buf) == doc.uri
     and #vim.lsp.get_clients({ bufnr = origin.buf, name = 'rattle_lsp', id = origin.client.id }) > 0
+end
+
+function M.current(panel, result)
+  return M.owned(panel) and not panel.stale and panel.result == result and M.matches_input(panel, result and result.origin)
 end
 
 function M.expire(panel, result)
