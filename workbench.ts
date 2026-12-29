@@ -38,7 +38,7 @@ export class Workbench {
     // Only sessions whose current() revalidates the strict graph can supply this.
     private strictTarget?: () => Parameters<typeof driverProject>[2]) {}
 
-  private async steps(root: string, graph: Graph) {
+  private async steps(root: string, graph: Graph, cachedOnly = false) {
     if (!this.compiler) return { rows: [], driver: 'disabled' };
     if (!process.env.PROOFLINE_TOOLCHAIN) return { rows: [], driver: 'configured' };
     const src = snapshot(root, graph.files);
@@ -48,6 +48,7 @@ export class Workbench {
       const rows = await old.rows;
       return { rows, driver: rows.at(-1) === 'ok' ? 'reused' : 'failed' };
     }
+    if (cachedOnly) return { rows: [], driver: 'unavailable' };
     const rows = this.compiler.check(src, project);
     this.checked = { src, project, rows };
     try {
@@ -63,6 +64,7 @@ export class Workbench {
   async query(
     root: string, graph: Graph, file: Source, position: Position, remaining: boolean,
     panel?: number, current = () => true, revision = 0,
+    options: { cachedOnly?: boolean; live?: boolean } = {},
   ) {
     const selected = target(root, graph, file, position);
     if (!selected) return {
@@ -71,7 +73,7 @@ export class Workbench {
     };
     const { owner, name, prefix, at, field } = selected;
     const doc = owner.file.doc;
-    const typed = this.steps(root, graph)
+    const typed = this.steps(root, graph, options.cachedOnly)
       .then(({ rows, driver }) => {
         const steps = rows.at(-1) === 'ok' ? stepsFor(rows, name, owner) : [];
         const hit = file.rt && !file.inProof(at) && /\S/.test(file.text[at] ?? '')
@@ -84,7 +86,7 @@ export class Workbench {
     const trial = Promise.resolve().then(() => {
       if (!current()) return;
       const line = typed.then(({ hit }) => field?.name ?? (hit?.range.start.line ?? position.line) + 1);
-      return this.trials.query(root, graph.files, name, prefix, remaining, line, panel);
+      return this.trials.query(root, graph.files, name, prefix, remaining, line, panel, options.cachedOnly, options.live);
     });
     const [{ rows, driver, steps, hit }, result] = await Promise.all([typed, trial]);
     if (!result) return { status: 'Sources changed, retry', goals: [] };
@@ -95,6 +97,7 @@ export class Workbench {
           !sameProject(checked.project, driverProject(root, checked.src, this.strictTarget?.())))
         return { status: 'Compiler inputs changed, retry', goals: [] };
     }
+    if (result.cachedMiss) return { status: result.status, goals: [], cachedMiss: true };
     const issues = result.issues?.map((issue) => {
       const uri = URI.file(path.join(root, issue.file)).toString();
       const { range, code } = issue.diagnostic;

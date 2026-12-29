@@ -28,7 +28,7 @@ export type Goal = {
 type Selection = number | string | Promise<number | string>;
 type Candidate = { file: string; text: string; range?: Range; signal?: AbortSignal };
 type TrialRequest =
-  | { mode: 'generated' | 'remaining'; selection: Selection; panel?: number; cachedOnly: boolean }
+  | { mode: 'generated' | 'remaining'; selection: Selection; panel?: number; cachedOnly: boolean; live: boolean }
   | { mode: 'verify'; candidate?: Candidate };
 type Report = { all: Goal[]; issues?: TrialIssue[]; failure?: string; held?: Held };
 type Result = {
@@ -40,6 +40,8 @@ type Result = {
   reused?: boolean;
   detached?: boolean;
   held?: Held;
+  cachedMiss?: boolean;
+  worker?: ReturnType<HeldTrial['status']>;
   crate?: string;
   timeline?: ReturnType<typeof timeline>;
 };
@@ -218,7 +220,7 @@ export class ProofGoals {
     const { mode } = request;
     const candidate = request.mode === 'verify' ? request.candidate : undefined;
     if (candidate?.signal?.aborted) throw Error('Trial superseded');
-    const { selection, panel, cachedOnly } = request.mode === 'verify' ? {} : request;
+    const { selection, panel, cachedOnly, live } = request.mode === 'verify' ? {} : request;
     const toolchain = process.env.PROOFLINE_TOOLCHAIN;
     if (
       !toolchain ||
@@ -253,14 +255,16 @@ export class ProofGoals {
       trialData.set(key, overlay);
     }
     const key = JSON.stringify([file, prefix, mode]);
-    if (panel !== undefined) {
+    if (panel !== undefined && !cachedOnly) {
       for (const subscribers of this.waiting.values()) subscribers.delete(panel);
     }
     let trial = mode === 'verify' ? undefined : this.cache.get(key);
-    if (cachedOnly && (!trial || !this.completedGenerated.has(trial))) return;
+    // An editor moving between holes can join a pending trial for this owner.
+    // A miss neither starts a checker nor retires the panel's outstanding edit.
+    if (cachedOnly && (!trial || (mode === 'generated' && !this.completedGenerated.has(trial)))) return;
     const reused = !!trial;
     if (trial) {
-      this.waiting.get(key)?.add(panel);
+      if (!cachedOnly) this.waiting.get(key)?.add(panel);
       this.cache.delete(key);
     } else {
       const [crate, ...deps] = args;
@@ -279,7 +283,7 @@ export class ProofGoals {
         if (mode !== 'remaining' || detached)
           return this.held.booting ? this.held.yield().then(cold) : cold();
         const toolchainId = toolchainIdentity(toolchain);
-        return this.held.run({ root, toolchain, toolchainId, data: trialData, args: options, signal }, cold);
+        return this.held.run({ root, toolchain, toolchainId, data: trialData, args: options, signal, live }, cold);
       });
       void trial.catch(() => {
         if (this.cache.get(key) === trial) this.cache.delete(key);
@@ -308,7 +312,9 @@ export class ProofGoals {
       report.failure !== undefined && edit
         ? candidateEvidence(report.failure, trialData, file, edit)
         : undefined;
-    return { ...report, line, evidence, reused, detached, crate: args[0] };
+    const worker = mode !== 'remaining' ? undefined
+      : detached ? 'unsupported' : this.held.status(report, trialData, prefix);
+    return { ...report, line, evidence, reused, detached, crate: args[0], worker } as const;
   }
 
   // Share cancellation and scheduling with the trial that issued the selected
@@ -411,12 +417,14 @@ export class ProofGoals {
     selection: Selection,
     panel?: number,
     cachedOnly = false,
+    live = false,
   ): Promise<Result> {
     try {
       const response = await this.execute(root, files, file, prefix, {
-        mode: remaining ? 'remaining' : 'generated', panel, cachedOnly, selection,
+        mode: remaining ? 'remaining' : 'generated', panel, cachedOnly, live, selection,
       });
-      if (response?.line === undefined) return { status: 'Run :RattleGoals to load the proof context', goals: [] };
+      if (response?.line === undefined)
+        return { status: 'No current trial · run :RattleGoals' + (remaining ? '!' : ''), goals: [], cachedMiss: true };
       const { all, reused, issues, line } = response;
       const unlocated = all.filter((g) => !g.line);
       const goals = typeof line === 'number'
@@ -436,6 +444,7 @@ export class ProofGoals {
         crate: response.crate,
         issues,
         held: response.held,
+        worker: response.worker,
         reused,
         unlocated: unlocated.length,
         timeline: timeline(all),

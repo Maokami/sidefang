@@ -67,7 +67,7 @@ const runner = path.join(__dirname, '../tools/run-trial-worker.sh');
 
 // `toolchainId` covers the release and the opt-in worker build.
 export type Trial = {
-  root: string; toolchain: string; toolchainId: string; data: Map<string, string>; args: string[]; signal: AbortSignal;
+  root: string; toolchain: string; toolchainId: string; data: Map<string, string>; args: string[]; signal: AbortSignal; live?: boolean;
 };
 
 // A single file and hole line. Any other difference needs a fresh trial.
@@ -122,6 +122,7 @@ class Session {
   }
 
   get alive() { return !this.error; }
+  get prefix() { return this.trial.args[1]; }
 
   private receive(bytes: Buffer) {
     if (this.error) return;
@@ -278,6 +279,18 @@ export class HeldTrial {
 
   get booting() { return !!this.session?.booting; }
 
+  // This describes session availability, never the evidence for a response.
+  // In particular, a cached cold diagnostic may outlive worker startup or expiry.
+  status(report: Outcome<unknown>, data: Map<string, string>, prefix: string) {
+    const build = process.env.SIDEFANG_WORKER_BUILD;
+    if (!build || !path.isAbsolute(build)) return 'disabled';
+    const found = target(report, data);
+    if (!found) return 'unsupported';
+    if (!this.session?.alive || this.session.prefix !== prefix || this.session.file !== found.file)
+      return 'unavailable';
+    return this.session.booting ? 'starting' : 'ready';
+  }
+
   // Free the memory of a worker that has not answered yet for another trial.
   async yield() {
     if (this.booting) await this.drop();
@@ -293,6 +306,10 @@ export class HeldTrial {
     if (this.session && suits === 'other') await this.drop();
     if (this.session && suits === 'yes') {
       const session = this.session;
+      // Live editing must not block on a lengthy cold bootstrap. The ordinary
+      // checker owns its own private snapshot and cancellation signal. A user
+      // request or benchmark can still wait explicitly for the first frame.
+      if (trial.live && session.booting) return cold();
       await started(session.ready, trial.signal);
       let reply: HeldReply | undefined;
       try {

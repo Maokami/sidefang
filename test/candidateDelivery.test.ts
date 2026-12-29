@@ -18,10 +18,14 @@ type Reply = { stale?: boolean; passed?: boolean; edit?: unknown };
 
 if (process.argv[2] === '--server') {
   // Only the checker is simulated. Stdio carries actual LSP traffic, IPC gates the successful result.
-  ProofGoals.prototype.query = async () => ({
-    goals: [], timeline: [], detached: false, status: 'fixture',
-    issues: [{ file: proof, diagnostic: { range, code: 'hole', message: 'this hole needs `X`' } }],
-  });
+  ProofGoals.prototype.query = async (...args) => {
+    const [,,,, remaining,,, cachedOnly, live] = args;
+    if (cachedOnly) return { status: 'No current trial', cachedMiss: true, goals: [] };
+    return {
+      goals: [], timeline: [], detached: false, status: 'fixture', worker: remaining && live ? 'starting' : undefined,
+      issues: [{ file: proof, diagnostic: { range, code: 'hole', message: 'this hole needs `X`' } }],
+    };
+  };
   const pause = async (signal: AbortSignal) => {
     const resume = once(process, 'message');
     signal.addEventListener('abort', () => process.send!('cancelled'), { once: true });
@@ -74,6 +78,10 @@ if (process.argv[2] === '--server') {
   const cursor = { textDocument: source, position: { line: 4, character: 20 } };
   const remaining = () => rpc.sendRequest<{ revision: number; dependencyRoots: string[] }>(
     'proofline/goals', { ...cursor, remaining: true });
+  const flags = (options: object) => rpc.sendRequest<{ worker?: string; cachedMiss?: boolean }>(
+    'proofline/goals', { ...cursor, remaining: true, ...options });
+  assert.equal((await flags({ cachedOnly: true })).cachedMiss, true);
+  assert.equal((await flags({ live: true })).worker, 'starting');
   const goals = await remaining();
   const textDocument = await open(proof, 'antt', answer);
   const params = { textDocument, position: range.start, apply: true };

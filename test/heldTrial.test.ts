@@ -112,6 +112,7 @@ process.stdin.on('data', (bytes) => {
   const row = ['hole', n, hash, at, at + Buffer.byteLength(hole), body.length, 10 + n, 20].join('\\t') + '\\n';
   process.stdout.write(row.slice(0, 9));
   function finish() {
+    if (n === 1 && mode === 'starting' && !fs.existsSync(log + '.resume')) return setTimeout(finish, 2);
     if (n === 2 && ['slow', 'other-hole'].includes(mode) && !fs.existsSync(log + '.resume'))
       return setTimeout(finish, 2);
     process.stdout.write(Buffer.concat([Buffer.from(row.slice(9)), body]));
@@ -155,6 +156,28 @@ function harness(t: TestContext, mode = '', limits: Partial<Limits> = {}) {
   };
   return { held, state, run, said, until, resume: () => fs.writeFileSync(log + '.resume', '') };
 }
+
+test('live typing returns a fresh diagnostic while the retained checker starts', { timeout: 3000 }, async t => {
+  const { run, state, held, until, resume, said } = harness(t, 'starting');
+  const first = await run();
+  const status = () => held.status(first, new Map([['app/' + file, text]]), 'f');
+  await until('edit 1');
+  assert.equal(status(), 'starting');
+  const source = text.replace('known', 'current');
+  const next = await run(source, { live: true });
+  assert.deepEqual(next.issues, ordinary(source).issues);
+  assert.equal(next.held, undefined);
+  assert.equal(state.cold, 2);
+  assert.deepEqual(said(), ['start', 'edit 1']);
+  resume();
+  for (let i = 0; i < 200 && held.booting; i++) await new Promise(resolve => setTimeout(resolve, 5));
+  assert.equal(status(), 'ready');
+  const warm = await run(text.replace('known', 'live'), { live: true });
+  assert.equal(warm.held?.check, 2);
+  assert.equal(state.cold, 2);
+  held.stop();
+  assert.equal(status(), 'unavailable');
+});
 
 test('hold one worker across edits of the hole line', async (t) => {
   const { state, run, said } = harness(t);

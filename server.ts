@@ -523,7 +523,9 @@ connection.onRequest<ProofReply, never>(
 
 connection.onRequest<ProofReply, never>(
   'proofline/goals',
-  async (p: TextDocumentPositionParams & { remaining?: boolean; panel?: number; revision?: number }) => {
+  async (p: TextDocumentPositionParams & {
+    remaining?: boolean; panel?: number; revision?: number; cachedOnly?: boolean; live?: boolean;
+  }) => {
     const file = active(p);
     if (!root || companion) return { status: 'Open a Rattle crate', goals: [] };
     const before = graph(file, true);
@@ -532,7 +534,8 @@ connection.onRequest<ProofReply, never>(
     const issued = revision, issuedEdit = edit;
     const result = await bench.query(root, before, file, p.position, p.remaining === true,
       Number.isSafeInteger(p.panel) ? p.panel : undefined,
-      () => issuedEdit === edit && issued === revision, issued);
+      () => issuedEdit === edit && issued === revision, issued,
+      { cachedOnly: p.cachedOnly === true, live: p.remaining === true && p.live === true });
     if (opened.get(file.doc.uri) !== file || graph(file, true) !== before)
       return { status: 'Sources changed, retry', goals: [], revision };
     const dependencyRoots = dependencyUris();

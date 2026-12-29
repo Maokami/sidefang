@@ -104,6 +104,46 @@ test('reuse one trial across lines, share pending requests and evict least recen
   assert.deepEqual(calls.slice(-2), ['a/remaining', 'b/generated']);
 });
 
+test('cursor-only remaining requests share diagnostics without scheduling or cancelling edits', async t => {
+  toolchain(t);
+  const calls: string[] = [];
+  const issues = [2, 3].map(line => ({ file: 'proofs/Lib.antt', diagnostic: {
+    code: 'hole', message: 'this hole needs a value',
+    range: { start: { line, character: 0 }, end: { line, character: 5 } },
+  } }));
+  const service = new ProofGoals(async (_, __, args) => {
+    calls.push(args[1]);
+    return { all: [], issues };
+  });
+  const cursor = (prefix: string, text = '') =>
+    service.query('/project', sources(text), file, prefix, true, 1, 8, true);
+  const miss = await cursor('a');
+  assert.equal(miss.cachedMiss, true);
+  const edit = service.query('/project', sources(''), file, 'a', true, 1, 8, false, true);
+  const follower = cursor('a');
+  const other = cursor('b');
+  assert.equal((await other).cachedMiss, true);
+  assert.deepEqual((await edit).issues, issues);
+  assert.equal((await follower).reused, true);
+  assert.deepEqual((await cursor('a')).issues, issues);
+  assert.equal((await cursor('a', 'changed')).cachedMiss, true);
+  assert.deepEqual(calls, ['a']);
+});
+
+test('an uncached cursor-only lookup starts neither a typed driver nor a proof trial', async t => {
+  toolchain(t);
+  const [source] = sources('fn f() {}');
+  const compiler = new Compiler('/unused');
+  const checked = t.mock.method(compiler, 'check', async () => ['ok']);
+  const run = t.mock.fn(async () => ({ all: [] }));
+  const bench = new Workbench(new ProofGoals(run), compiler);
+  const result = await bench.query('/project', index([source]), source, source.doc.positionAt(4),
+    true, 12, () => true, 1, { cachedOnly: true });
+  assert('cachedMiss' in result && result.cachedMiss);
+  assert.equal(checked.mock.callCount(), 0);
+  assert.equal(run.mock.callCount(), 0);
+});
+
 test('discard stale active and queued results on snapshot changes', async (t) => {
   toolchain(t);
   const calls: string[] = [];
