@@ -12,6 +12,7 @@ import type {
 import fs from 'node:fs';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import { setTimeout as delay } from 'node:timers/promises';
 import { URI } from 'vscode-uri';
 import { CompletionItemKind, createConnection, TextDocuments, TextDocumentSyncKind } from 'vscode-languageserver/node';
 import { TextDocument } from 'vscode-languageserver-textdocument';
@@ -172,10 +173,11 @@ function graph(file?: Source, strict = false) {
 const executable = process.env.PROOFLINE_DRIVER;
 const compiler = executable && path.isAbsolute(executable) ? new Compiler(executable) : undefined;
 const bench = new Workbench(trials, compiler);
-connection.onShutdown(() => {
+connection.onShutdown(async () => {
   activeCandidate?.abort();
-  trials.stop();
+  const running = trials.stop();
   compiler?.stop();
+  if (running) await Promise.race([running, delay(3000, undefined, { ref: false })]);
 });
 process.on('exit', () => {
   trials.stop();

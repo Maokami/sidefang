@@ -1,16 +1,17 @@
 // Each checker owns the queue until it finishes cleaning up. A candidate can
 // leave the queue or stop its own checker without aborting the shared snapshot.
 export class TrialQueue {
-  private readonly pending = new Set<() => void>();
-  private active = false;
+  private readonly pending = new Set<() => Promise<void>>();
+  private active?: Promise<void>;
+
+  get running() { return this.active; }
 
   private advance() {
     if (this.active) return;
     const next = this.pending.values().next().value;
     if (!next) return;
     this.pending.delete(next);
-    this.active = true;
-    queueMicrotask(next);
+    this.active = Promise.resolve().then(next);
   }
 
   run<T>(snapshot: AbortSignal, attempt: AbortSignal | undefined, work: (signal: AbortSignal) => Promise<T>) {
@@ -40,7 +41,7 @@ export class TrialQueue {
           reject(error);
         } finally {
           dispose();
-          this.active = false;
+          this.active = undefined;
           this.advance();
         }
       };

@@ -2,7 +2,9 @@
 set -euo pipefail
 toolchain=$1 snapshot=$2
 shift 2
-exec docker run --init --rm --pull=never --platform linux/amd64 --network none \
+runner=(docker run)
+if [[ ${SIDEFANG_CHECKER_CID:-} == 1 ]]; then runner+=(--cidfile "$snapshot/.sidefang-cid"); fi
+exec "${runner[@]}" --init --rm --pull=never --platform linux/amd64 --network none \
   --env PROOFLINE_EXPORT \
   --read-only --tmpfs /tmp:rw,size=512m --cap-drop ALL --security-opt no-new-privileges \
   --user "$(id -u):$(id -g)" --memory=3g --cpus=2 \

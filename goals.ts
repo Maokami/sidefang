@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { runChecker } from './checkerProcess';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -144,49 +144,33 @@ async function run(
   file: string,
   prefix: string,
   signal: AbortSignal,
-) {
+): Promise<Report> {
   const verify = args[2] === 'verify';
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'proofline-'));
   try {
     writeSnapshot(dir, data);
     const collect = session.prepare(toolchain, data, args, dir);
-    return await new Promise<Report>((resolve, reject) => {
-      const stop = () => child.kill();
-      const child = execFile(
-        path.join(__dirname, '../tools/run-proof-trial.sh'),
-        [toolchain, dir, ...args],
-        {
-          timeout: verify ? 300000 : 120000,
-          maxBuffer: (collect ? 25 : 8) * 1024 * 1024,
-          env: { ...process.env, PROOFLINE_EXPORT: collect ? '1' : '0' },
-        },
-        (error, stdout, stderr) => {
-          signal.removeEventListener('abort', stop);
-          if (signal.aborted) return reject(Error('Trial superseded'));
-          if (verify) {
-            if (error?.code === 1 && !error.killed && !stdout)
-              return resolve({ all: [], failure: stderr });
-            if (error || stdout.trim() !== 'crate-theorem')
-              return reject(
-                Error(
-                  'Theorem check unavailable · ' +
-                    (stderr.trim() || error?.message || 'Missing compiler evidence').slice(0, 800),
-                ),
-              );
-            return resolve({ all: [] });
-          }
-          if (collect && (!error || error.code === 1)) stdout = collect(stdout);
-          const goals = readGoals(stdout, prefix, file);
-          const issues = trialIssues(stderr, data);
-          if (error && (error.code !== 1 || (!goals.length && !issues.length)))
-            return reject(
-              Error('Trial failed · ' + (stderr.trim() || error.message).slice(0, 800)),
-            );
-          resolve({ all: goals, issues });
-        },
-      );
-      signal.addEventListener('abort', stop, { once: true });
-    });
+    const { error, stdout, stderr } = await runChecker(
+      path.join(__dirname, '../tools/run-proof-trial.sh'), [toolchain, dir, ...args], dir, signal,
+      {
+        timeout: verify ? 300000 : 120000,
+        maxBuffer: (collect ? 25 : 8) * 1024 * 1024,
+        env: { PROOFLINE_EXPORT: collect ? '1' : '0' },
+      },
+    );
+    if (verify) {
+      if (error?.code === 1 && !error.killed && !stdout) return { all: [], failure: stderr };
+      if (error || stdout.trim() !== 'crate-theorem')
+        throw Error('Theorem check unavailable · ' +
+          (stderr.trim() || error?.message || 'Missing compiler evidence').slice(0, 800));
+      return { all: [] };
+    }
+    const output = collect && (!error || error.code === 1) ? collect(stdout) : stdout;
+    const goals = readGoals(output, prefix, file);
+    const issues = trialIssues(stderr, data);
+    if (error && (error.code !== 1 || (!goals.length && !issues.length)))
+      throw Error('Trial failed · ' + (stderr.trim() || error.message).slice(0, 800));
+    return { all: goals, issues };
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -211,6 +195,7 @@ export class ProofGoals {
   stop() {
     this.invalidate();
     this.held.stop();
+    return this.queue.running;
   }
 
   invalidate(keepGenerated = false, reason?: 'edit') {

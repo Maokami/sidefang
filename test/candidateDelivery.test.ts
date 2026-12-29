@@ -10,7 +10,10 @@ import { URI } from 'vscode-uri';
 import { ProofGoals } from '../goals';
 
 const proof = 'proofs/Lib.antt';
-const range = { start: { line: 0, character: 0 }, end: { line: 0, character: 5 } };
+const body = 'repeat = record { returns = ?goal; }';
+const answer = 'pub repeat : repeat-needs\n' + body;
+const at = body.indexOf('?goal');
+const range = { start: { line: 1, character: at }, end: { line: 1, character: at + 5 } };
 type Reply = { stale?: boolean; passed?: boolean; edit?: unknown };
 
 if (process.argv[2] === '--server') {
@@ -19,16 +22,24 @@ if (process.argv[2] === '--server') {
     goals: [], timeline: [], detached: false, status: 'fixture',
     issues: [{ file: proof, diagnostic: { range, code: 'hole', message: 'this hole needs `X`' } }],
   });
+  const pause = async (signal: AbortSignal) => {
+    const resume = once(process, 'message');
+    signal.addEventListener('abort', () => process.send!('cancelled'), { once: true });
+    process.send!('checking');
+    await resume;
+  };
+  ProofGoals.prototype.application = async (_root, _files, _proof, _owner, _range, _term, signal) => {
+    await pause(signal!);
+    return undefined;
+  };
   let checks = 0;
   ProofGoals.prototype.verify = async (_root, _files, _file, candidate) => {
     if (!candidate && ++checks === 2) return { status: 'tool failed', passed: false };
     if (!candidate && checks === 3) return { status: 'rejected', passed: false, rejected: true, detached: false, evidence: undefined };
-    if (candidate?.text === 'paused') {
-      const resume = once(process, 'message');
-      candidate.signal!.addEventListener('abort', () => process.send!('cancelled'), { once: true });
-      process.send!('checking');
-      await resume;
-    }
+    if (candidate?.text === answer.replace('?goal', 'paused')) await pause(candidate.signal!);
+    if (candidate?.text === answer.replace('?goal', 'observe')) return {
+      status: 'probe', passed: false, detached: false, rejected: true, evidence: { kind: 'inconclusive', issues: [] },
+    };
     return { status: 'fixture', passed: true, detached: false };
   };
   require('../server');
@@ -42,11 +53,11 @@ if (process.argv[2] === '--server') {
   fs.writeFileSync(path.join(root, 'BUILD'), 'rattle_library(name = "probe", deps = ["//dep"])');
   fs.writeFileSync(path.join(dependency, 'BUILD'), 'rattle_library(name = "dep")');
   fs.mkdirSync(path.join(root, 'proofs'), { recursive: true });
-  fs.writeFileSync(path.join(root, proof), '?goal');
+  fs.writeFileSync(path.join(root, proof), answer);
   fs.writeFileSync(path.join(root, 'proofs/Other.antt'), '');
   fs.writeFileSync(path.join(root, 'proofs/Changed.antt'), '');
   const child = fork(__filename, ['--server'], {
-    silent: true, env: { ...process.env, SIDEFANG_WORKSPACE: workspace, SIDEFANG_DRIVER: '', SIDEFANG_TOOLCHAIN: '' },
+    silent: true, env: { ...process.env, SIDEFANG_WORKSPACE: workspace, SIDEFANG_DRIVER: '', SIDEFANG_TOOLCHAIN: '', SIDEFANG_APPLICATION_BUILD: workspace },
   });
   child.stderr!.pipe(process.stderr);
   const rpc = createMessageConnection(new StreamMessageReader(child.stdout!), new StreamMessageWriter(child.stdin!));
@@ -64,7 +75,7 @@ if (process.argv[2] === '--server') {
   const remaining = () => rpc.sendRequest<{ revision: number; dependencyRoots: string[] }>(
     'proofline/goals', { ...cursor, remaining: true });
   const goals = await remaining();
-  const textDocument = await open(proof, 'antt', '?goal');
+  const textDocument = await open(proof, 'antt', answer);
   const params = { textDocument, position: range.start, apply: true };
   const attempt = () => rpc.sendRequest<Reply>('proofline/try', { ...params, term: 'current' });
   assert.ok((await attempt()).edit, 'opening the reported proof preserves the hole');
@@ -82,10 +93,10 @@ if (process.argv[2] === '--server') {
   assert.deepEqual(goals.dependencyRoots, [URI.file(dependency).toString()]);
   assert.deepEqual(verified.dependencyRoots, goals.dependencyRoots);
   assert.equal(verified.revision, goals.revision);
-  for (const reason of ['cancel', 'supersede']) {
+  for (const [reason, term] of [['cancel', 'paused'], ['supersede', 'paused'], ['cancel', 'observe']]) {
     const token = new CancellationTokenSource();
     const checking = once(child, 'message');
-    const pending = rpc.sendRequest<Reply>('proofline/try', { ...params, term: 'paused' }, token.token);
+    const pending = rpc.sendRequest<Reply>('proofline/try', { ...params, term }, token.token);
     assert.equal((await checking)[0], 'checking');
     const interrupted = once(child, 'message');
     if (reason === 'cancel') {
