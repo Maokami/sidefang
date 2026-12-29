@@ -160,3 +160,7 @@ export function substitute(doc: TextDocument, range: Range, term: string) {
   const text = doc.getText();
   return text.slice(0, doc.offsetAt(range.start)) + term + text.slice(doc.offsetAt(range.end));
 }
+
+export function validTerm(term: string) {
+  return !!term.trim() && term.length <= 8192 && !/[\r\n\0]/.test(term);
+}

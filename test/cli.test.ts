@@ -1,0 +1,73 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+
+function fixture(t: test.TestContext) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-cli-'));
+  t.after(() => fs.rmSync(dir, { force: true, recursive: true }));
+  const text = '// 🎯\r\nfn main() {}\n';
+  fs.mkdirSync(path.join(dir, 'src'));
+  fs.writeFileSync(path.join(dir, 'src/main.rt'), text);
+  const run = (code: number, ...args: string[]) => {
+    const child = spawnSync(process.execPath, [path.resolve(__dirname, '../cli.js'), ...args], {
+      cwd: dir, encoding: 'utf8', timeout: 10000,
+      env: { PATH: process.env.PATH, SIDEFANG_DRIVER: '', SIDEFANG_TOOLCHAIN: '' },
+    });
+    assert.equal(child.status, code, child.stderr + child.stdout);
+    const value = JSON.parse(child.stdout);
+    assert.equal(value.schema, 'sidefang.cli.v1');
+    return value;
+  };
+  return { dir, run, text };
+}
+
+test('agent commands fail closed on bad flags, out-of-crate paths and invalid UTF-16 positions', t => {
+  const { run } = fixture(t);
+  assert.equal(run(2, 'goals', 'src/main.rt:1:5').status, 'error');
+  for (const where of ['src/main.rt:2:21', 'src/main.rt:1:7', 'src/main.rt:0:1', '../src/main.rt:1:1'])
+    assert.equal(run(2, 'context', where).status, 'error');
+  assert.equal(run(2, 'verify', '--term', 'wrong').status, 'error');
+  assert.equal(run(2, 'verify', '--crate', '.', '--crate', '..').status, 'error');
+  assert.equal(run(2, 'try', 'src/main.rt:2:5', '--term', 'bad\nmore').status, 'error');
+});
+
+test('no installed compiler yields a diagnostic, never a proof', t => {
+  const { run } = fixture(t);
+  assert.equal(run(2, 'doctor', '--json').checks.goalReader, false);
+  assert.equal(run(2, 'goals', 'src/main.rt:2:5').status, 'unavailable');
+  const attempt = run(2, 'verify');
+  assert.equal(attempt.status, 'unavailable');
+  assert.equal(attempt.verified, false);
+});
+
+test('offline imports preserve uncertainty and bind source offsets to independent bytes', t => {
+  const { dir, text, run } = fixture(t);
+  const source = 'src/main.rt';
+  const digest = createHash('sha256').update(text).digest('hex');
+  fs.writeFileSync(path.join(dir, 'example.json'), JSON.stringify({ format: 1, obligations: [
+    { function: 'main', goal: 'a', answered: true, precision: 'operation',
+      span: { file: source, start: 9, end: 11 }, focus: { start: 9, end: 11 } },
+  ] }));
+  const args = ['origins', 'example.json', '--source', source, '--byte', '9'];
+  assert.equal(run(2, ...args).status, 'missing-digest');
+  const answer = run(0, ...args, '--sha256', digest);
+  assert.equal(answer.status, 'focus');
+  assert.equal(answer.goals[0].answered, true);
+  assert.equal(answer.verified, undefined);
+  fs.appendFileSync(path.join(dir, source), ' ');
+  assert.equal(run(2, ...args, '--sha256', digest).status, 'stale');
+  fs.symlinkSync(path.resolve(dir, 'example.json'), path.join(dir, 'src/link.rt'));
+  assert.equal(run(2, 'origins', 'example.json', '--source', 'src/link.rt', '--byte', '9').status, 'error');
+  fs.writeFileSync(path.join(dir, 'ok.jsonl'), JSON.stringify({
+    reason: 'prove-finished', version: 1, goals: 0, errors: 0, message: null, exit_status: 0, verdict: 'proved',
+  }));
+  const report = run(0, 'prove-report', 'ok.jsonl');
+  assert.equal(report.summary.verdict, 'proved');
+  assert.equal(report.freshness, 'unknown');
+  assert.equal(report.verified, undefined);
+  assert.equal(run(2, 'prove-report', 'example.json').status, 'error');
+});

@@ -27,7 +27,7 @@ import { fieldAt, proofField, proofRefs } from './proofRefs';
 import { proofSearch, termDefinitions } from './proofSearch';
 import { ProofGoals } from './goals';
 import { describeApplication, observerBuild, type ApplicationEvidence } from './application';
-import { configureEnvironment, crateIndex, holeAt, substitute } from './analysis';
+import { configureEnvironment, crateIndex, holeAt, substitute, validTerm } from './analysis';
 
 configureEnvironment();
 
@@ -409,7 +409,7 @@ connection.onRequest<ProofReply, never>(
     const file = active(p);
     const { doc } = file;
     if (!root || companion || file.rt) return { status: 'Open an AnTT proof in a Rattle crate' };
-    if (!p.term.trim() || p.term.length > 8192 || /[\r\n\0]/.test(p.term))
+    if (!validTerm(p.term))
       return { status: 'Enter one proof expression on a single line' };
     const before = graph(file, true);
     if (p.revision !== undefined && p.revision !== revision) return { status: 'Sources changed, refresh holes' };
