@@ -100,32 +100,47 @@ vim.api.nvim_create_autocmd('FileType', {
     local buf = event.buf
     local path = vim.api.nvim_buf_get_name(buf)
     if path == '' or vim.bo[buf].buftype ~= '' then return end
-    local root = vim.fs.root(buf, { 'antt-project.json', 'BUILD.bazel', 'BUILD' })
-      or vim.fs.dirname(path)
-    local native = vim.bo[buf].filetype == 'antt'
-      and vim.fn.filereadable(root .. '/antt-project.json') == 1
-      and vim.fn.executable(antt) == 1
+    local marker = vim.fs.root(buf, { 'antt-project.json', 'BUILD.bazel', 'BUILD' })
+    local is_antt = vim.bo[buf].filetype == 'antt'
+    local foundation
+    if is_antt and vim.g.sidefang_foundation_lsp then
+      foundation = require('sidefang.foundation').resolve(path, marker)
+    end
+    local root = foundation and foundation.root or marker or vim.fs.dirname(path)
+    local native = is_antt and vim.fn.filereadable(root .. '/antt-project.json') == 1 and vim.fn.executable(antt) == 1
     local ok, config = pcall(require, 'config.lsp')
     local has_cmp, cmp = pcall(require, 'config.completion')
-    local function start(name, cmd, opts)
+    local function start(name, cmd, opts, adapter)
       return vim.lsp.start({
         name = name,
         cmd = cmd,
         root_dir = root,
-        cmd_cwd = root,
+        cmd_cwd = adapter and adapter.cwd or root,
+        handlers = adapter and adapter.handlers or nil,
+        on_exit = adapter and adapter.on_exit or nil,
         cmd_env = name == 'rattle_lsp' and vim.fn.executable(antt) == 1 and { ANTT_BIN = antt } or nil,
         init_options = opts,
         capabilities = has_cmp and cmp.capabilities() or nil,
         on_attach = function(client, buffer)
           if ok and config.on_attach then config.on_attach(client, buffer) end
           if name == 'rattle_lsp' then commands(buffer, client.id) end
+          if adapter then require('sidefang.foundation').attach(client, buffer) end
           if name == 'antt' then require('sidefang.info').attach(buffer) end
           if name ~= 'antt_symbols' then require('sidefang.keys').attach(buffer) end
         end,
-      }, { bufnr = buf })
+      }, {
+        bufnr = buf,
+        reuse_client = name == 'antt' and function(client, cfg)
+          return client.name == name and client.config.root_dir == cfg.root_dir
+            and client.config.cmd_cwd == cfg.cmd_cwd and vim.deep_equal(client.config.cmd, cfg.cmd)
+        end or nil,
+      })
     end
-    if native then start('antt', { antt, 'lsp' }) end
-    start(native and 'antt_symbols' or 'rattle_lsp',
-      { 'node', dir .. '/dist/server.js' }, { companion = native })
+    if foundation then
+      if foundation.cmd then start('antt', foundation.cmd, nil, foundation) end
+    elseif native then start('antt', { antt, 'lsp' }) end
+    local companion = native or foundation ~= nil
+    start(companion and 'antt_symbols' or 'rattle_lsp',
+      { 'node', dir .. '/dist/server.js' }, { companion = companion })
   end,
 })
