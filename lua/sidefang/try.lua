@@ -54,14 +54,14 @@ local function compare(buf, client_id, tick, params, result, range, lines)
     vim.list_extend(lines, attempts)
   end
   local label = outcomes[(result.evidence or {}).kind] or 'Inconclusive'
-  if result.edit and result.detached == false then label = 'Temporary check passed' end
+  if result.passed == true and result.detached == false then label = 'Temporary check passed' end
   if result.detached then label = 'Detached preview' end
   table.insert(attempts, 1, '  ' .. label .. ' · ' .. require('sidefang.focus').clip(params.term, 64))
   if #attempts > 3 then table.remove(attempts) end
   history[buf] = { client_id = client_id, key = key, attempts = attempts }
 end
 
-local function review(buf, client, tick, params, result, bang)
+local function review(buf, client, tick, params, result)
   local edit = result.edit
   local range = result.range
   local lines = vim.split(result.status, '\n')
@@ -73,21 +73,26 @@ local function review(buf, client, tick, params, result, bang)
   if not ok or not original or result.stale or result.proofState ~= 'preview'
     or type(result.revision) ~= 'number' or result.revision < 0 or result.revision % 1 ~= 0
     or (params.revision and params.revision ~= result.revision) or original ~= result.original
-    or (edit and (not vim.deep_equal(edit.range, range) or edit.newText ~= params.term)) then
+    or (edit and (not params.apply or result.passed ~= true
+      or not vim.deep_equal(edit.range, range) or edit.newText ~= params.term)) then
     history[buf] = nil
     return vim.notify('Sidefang · candidate no longer matches this hole, refresh with :RattleGoals!')
   end
   local action = 'Buffer unchanged · no verification update'
-  local apply = edit and result.detached == false and bang and vim.bo[buf].modifiable and not vim.bo[buf].readonly
+  local apply = edit and result.detached == false and vim.bo[buf].modifiable and not vim.bo[buf].readonly
   if result.detached or (edit and result.detached ~= false) then
     action = 'Preview only · attached crate required to apply'
   elseif apply then
     action = 'Applied in this buffer · unsaved · verify the edited crate separately'
   elseif edit then
-    action = bang and 'Preview only · buffer is read-only' or 'Preview only · use :RattleTry! to check and apply'
+    action = 'Preview only · buffer is read-only'
+  elseif result.passed == true and result.detached == false then
+    action = params.apply and 'Preview only · edit not authorized' or 'Preview only · use :RattleTry! to check and apply'
   end
   table.insert(lines, 2, action)
-  table.insert(lines, ('Replacement · line %d · temporary check only'):format(range.start.line + 1))
+  if result.claim then table.insert(lines, 3, '⊢ ' .. result.claim) end
+  table.insert(lines, ('Replacement · line %d · revision %d · temporary check only'):format(
+    range.start.line + 1, result.revision))
   local row = #lines
   table.insert(lines, '- ' .. original)
   table.insert(lines, '+ ' .. params.term)
@@ -123,7 +128,7 @@ function M.run(buf, opts)
     local request = { client_id = client.id }
     active[buf] = request
     local before = inputs(client)
-    params.term = term
+    params.term, params.apply = term, opts.bang == true
     vim.notify('Sidefang · checking a temporary proof candidate…')
     local sent = client:request('proofline/try', params, function(err, result)
       if active[buf] ~= request then return end
@@ -131,7 +136,10 @@ function M.run(buf, opts)
       if not current() or not vim.deep_equal(inputs(client), before) then
         return vim.notify('Sidefang · cursor or buffer changed, discarded candidate')
       end
-      review(buf, client, tick, params, err and { status = err.message } or result, opts.bang)
+      if err or not result then
+        return vim.notify('Sidefang · ' .. (err and err.message or 'Candidate check cancelled'))
+      end
+      review(buf, client, tick, params, result)
     end)
     if not sent and active[buf] == request then
       active[buf] = nil

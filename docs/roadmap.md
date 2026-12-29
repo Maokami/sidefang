@@ -11,7 +11,7 @@ Start at a Rattle operation. Read its contract and the obligation the compiler g
 | [Proof clients and responsive editing](https://github.com/Maokami/sidefang/milestone/6) | [CLI](https://github.com/Maokami/sidefang/issues/61), [overlapping edits](https://github.com/Maokami/sidefang/issues/62), [Foundation origins](https://github.com/Maokami/sidefang/issues/63), [cursor latency](https://github.com/Maokami/sidefang/issues/64) and [operation corpus](https://github.com/Maokami/sidefang/issues/68) |
 | [Agent sessions and proof review](https://github.com/Maokami/sidefang/milestone/7) | [Read-only agent sessions](https://github.com/Maokami/sidefang/issues/65), [candidate review](https://github.com/Maokami/sidefang/issues/66) and [checked state transitions](https://github.com/Maokami/sidefang/issues/67) |
 
-The [retained checker gate](https://github.com/Maokami/sidefang/issues/37) stays separate. It needs a second compatible compiler revision. A [draft import](foundation.md) also cannot settle live parity with the [upstream report](https://github.com/rattle-foundation/rattle/issues/820). The [candidate policy](../research/candidate-policy/README.md) is an independently checked experiment.
+The [retained checker gate](https://github.com/Maokami/sidefang/issues/37) stays separate. It needs a second compatible compiler revision. A [draft import](foundation.md) also cannot settle live parity with the [upstream report](https://github.com/rattle-foundation/rattle/issues/820). The engine uses [checked edit authorization](adr/0015-candidate-authorization.md). The [full candidate lifecycle](../research/candidate-policy/README.md) remains a separate checked model.
 
 ## Release sequence
 

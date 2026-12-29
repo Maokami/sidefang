@@ -18,6 +18,7 @@ A decision record explains a choice future maintainers will need to understand. 
 | [0012](0012-proof-clients.md) | Proposed | Share proof queries across editor and command line |
 | [0013](0013-superseded-edits.md) | Proposed | Keep a synchronized trial worker across rapid edits |
 | [0014](0014-saved-query-sessions.md) | Proposed | Reuse saved proof queries in one local client |
+| [0015](0015-candidate-authorization.md) | Proposed | Require an explicit request before returning a proof edit |
 
 ## When a record helps
 

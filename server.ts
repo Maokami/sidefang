@@ -9,6 +9,7 @@ import type {
 } from 'vscode-languageserver/node';
 
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { URI } from 'vscode-uri';
 import { CompletionItemKind, createConnection, TextDocuments, TextDocumentSyncKind } from 'vscode-languageserver/node';
 import { TextDocument } from 'vscode-languageserver-textdocument';
@@ -18,7 +19,7 @@ import * as navigation from './navigation';
 import { revisit } from './revisit';
 import { scan, complete, docs } from './language';
 
-import { compareTerms, evidence } from './engine/host';
+import { authorizeCandidate, compareTerms, evidence } from './engine/host';
 import type { Observation } from './observations';
 import { Workbench } from './workbench';
 import { answerScope, answerCompletions, answerLemmas } from './answerScope';
@@ -39,6 +40,7 @@ const connection = createConnection(process.stdin, process.stdout);
 const trials = new ProofGoals();
 const documents = new TextDocuments(TextDocument);
 let revision = 0, edit = 0;
+let crateId = 0, candidateAttempt = 0;
 const index = crateIndex((next) => {
   revision = next;
   if (proofRevision !== undefined || checked.size || crate) clearChecks();
@@ -48,6 +50,7 @@ let root: string | null | undefined,
   companion = false;
 
 connection.onInitialize((params) => {
+  crateId++;
   root = params.rootUri && URI.parse(params.rootUri).fsPath;
   companion = params.initializationOptions?.companion === true;
   return {
@@ -427,7 +430,7 @@ async function applicationAt(
 
 connection.onRequest<ProofReply, never>(
   'proofline/try',
-  async (p: TextDocumentPositionParams & { term: string; revision?: number }) => {
+  async (p: TextDocumentPositionParams & { term: string; revision?: number; apply?: boolean }, token) => {
     const file = active(p);
     const { doc } = file;
     if (!root || companion || file.rt) return { status: 'Open an AnTT proof in a Rattle crate' };
@@ -439,20 +442,29 @@ connection.onRequest<ProofReply, never>(
     if (!range) return { status: 'Run :RattleGoals! and place the cursor on a reported hole' };
     const proof = path.relative(root, URI.parse(doc.uri).fsPath);
     const input = substitute(doc, range, p.term);
-    const issued = { revision, owner: 0 };
+    const original = doc.getText(range);
+    const hole = proofDiagnostics.get(doc.uri)?.find(d => d.code === 'hole' && d.range === range);
+    const claim = typeof hole?.message === 'string' ? hole.message.match(/^this hole needs `(.+)`(?:\n|$)/)?.[1] : undefined;
+    // The proof file ordinal is local to this strict graph. One attempt binds
+    // its specific hole and replacement across both asynchronous checks.
+    const issued = { crate: crateId, revision, owner: before.files.indexOf(file) + 1, attempt: ++candidateAttempt };
+    const current = () => !token.isCancellationRequested && issued.attempt === candidateAttempt &&
+      opened.get(doc.uri) === file && graph(file, true) === before &&
+      isDeepStrictEqual(reportedHole(file, p.position), range) && doc.getText(range) === original;
     const result = await trials.verify(root, before.files, proof, { file: proof, text: input, range });
-    if (opened.get(doc.uri) !== file || graph(file, true) !== before)
-      return { status: 'Sources changed, retry' };
+    if (!current()) return { stale: true, status: 'Candidate superseded or inputs changed, retry' };
     const seen = await applicationAt(before, file, p.position, proof, range, p.term, result);
-    if (opened.get(doc.uri) !== file || graph(file, true) !== before)
-      return { status: 'Sources changed, retry' };
+    if (!current()) return { stale: true, status: 'Candidate superseded or inputs changed, retry' };
+    const live = { crate: crateId, revision, owner: before.files.indexOf(file) + 1, attempt: candidateAttempt };
+    const attached = result.detached === false;
+    const allowed = authorizeCandidate(live, issued, attached, result.passed, p.apply === true);
     return {
       status: ['Temporary proof candidate · ' + result.status, ...seen.lines].join('\n'),
-      revision, range, original: doc.getText(range), detached: result.detached,
+      revision, range, original, claim, detached: result.detached, passed: attached && result.passed,
       application: seen.application,
-      proofState: evidence({ revision, owner: 0 }, issued, 'preview', result.detached === false, Number(result.passed)),
+      proofState: evidence({ revision, owner: 0 }, { revision: issued.revision, owner: 0 }, 'preview', attached, Number(result.passed)),
       evidence: result.evidence,
-      edit: result.passed && result.detached === false ? { range, newText: p.term } : undefined,
+      edit: allowed ? { range, newText: p.term } : undefined,
     };
   },
 );

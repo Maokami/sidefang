@@ -12,11 +12,11 @@ local function check()
     local client = { id = id, offset_encoding = 'utf-16' }
     function client:request(method, params, reply, target)
       assert(method == 'proofline/try' and target == nil)
-      assert(params.textDocument.uri == vim.uri_from_bufnr(buf))
+      assert(params.textDocument.uri == vim.uri_from_bufnr(buf) and params.apply == true)
       table.insert(replies, function()
         local range = { start = { line = 0, character = 0 }, ['end'] = { line = 0, character = 5 } }
         reply(nil, {
-          status = 'Temporary check', proofState = 'preview', detached = false,
+          status = 'Temporary check', proofState = 'preview', detached = false, passed = true,
           range = range, original = '?goal', revision = 1, edit = { newText = params.term, range = range },
         })
       end)
@@ -81,21 +81,24 @@ local function compare()
   end
   local client = { id = 12, offset_encoding = 'utf-16', attached_buffers = { [buf] = true, [peer] = true } }
   vim.lsp.get_clients = function() return { client } end
-  local pending
+  local pending, explicit
   function client:request(method, params, reply)
     assert(method == 'proofline/try' and not pending)
-    pending = reply
+    pending, explicit = reply, params.apply
     return true
   end
   local revision, col = 4, 3
   local function start(term, outcome, bang)
     try.run(buf, { args = term, bang = bang })
+    assert(explicit == (bang == true))
     local range = { start = { line = 0, character = col }, ['end'] = { line = 0, character = col + 2 } }
     local result = {
       status = 'Temporary proof candidate · observed', proofState = 'preview', detached = false,
-      range = range, original = col == 3 and '?α' or '?β', revision = revision,
+      range = range, claim = 'x < 10', original = col == 3 and '?α' or '?β', revision = revision,
     }
-    if outcome == 'pass' then result.edit = { range = range, newText = term }
+    if outcome == 'pass' then
+      result.passed = true
+      if bang then result.edit = { range = range, newText = term } end
     else result.evidence = { kind = outcome } end
     return result
   end
@@ -114,7 +117,12 @@ local function compare()
     assert(not finish(start(term, 'inconclusive')):find('Earlier attempts'))
   end
   cursor(col)
+  start('cancelled', 'pass', true)
+  pending({ code = -32800, message = 'Request cancelled' }, nil)
+  pending = nil
+  assert(api.nvim_get_current_line() == line and not vim.b[buf].lsp_floating_preview)
   local first = finish(start('oldest', 'atCandidate', true))
+  assert(first:find('⊢ x < 10', 1, true) and first:find('revision 4', 1, true))
   assert(first:find('Buffer unchanged') and not first:find('Earlier attempts'))
   cursor(col + 1)
   local second = finish(start('next', 'otherHoles', true))
@@ -165,6 +173,17 @@ local function compare()
   invalidated.proofState = 'invalidated'
   assert(not finish(invalidated) and api.nvim_get_current_line() == line)
 
+  local unsolicited = start('unexpected edit', 'pass')
+  unsolicited.edit = { newText = 'unexpected edit', range = unsolicited.range }
+  assert(not finish(unsolicited) and api.nvim_get_current_line() == line)
+  local missing = start('missing success', 'pass', true)
+  missing.passed = nil
+  assert(not finish(missing) and api.nvim_get_current_line() == line)
+  local withheld = start('declined', 'pass', true)
+  withheld.edit = nil
+  assert(finish(withheld):find('not authorized') and api.nvim_get_current_line() == line)
+
+  revision = revision + 1
   local detached = start('orphan', 'pass', true)
   detached.detached = true
   assert(finish(detached):find('attached crate required') and api.nvim_get_current_line() == line)
@@ -184,10 +203,16 @@ local function compare()
     missing[field] = nil
     assert(not finish(missing) and api.nvim_get_current_line() == line)
   end
+  -- Separate undo blocks, as when invoking the command from normal mode.
+  vim.bo[buf].undolevels = vim.bo[buf].undolevels
   local applied = finish(start('ω 🐍', 'pass', true))
   assert(applied:find('Applied in this buffer · unsaved') and applied:find('- ?β\n+ ω 🐍', 1, true))
   assert(api.nvim_get_current_line() == '🐍 ?α ω 🐍')
   assert(vim.bo[buf].modified and vim.fn.filereadable(api.nvim_buf_get_name(buf)) == 0)
+  vim.cmd('silent undo')
+  assert(api.nvim_get_current_line() == line)
+  cursor(col)
+  fresh('after undo')
   print('Sidefang candidate diff, bounded same-hole comparisons and fresh application passed')
 end
 
