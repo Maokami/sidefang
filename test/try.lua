@@ -1,5 +1,6 @@
 local api = vim.api
 local get_clients = vim.lsp.get_clients
+local floating_preview = vim.lsp.util.open_floating_preview
 
 local function check()
   local try = require('sidefang.try')
@@ -67,7 +68,114 @@ local function check()
   print('Sidefang candidate rename, detach, retry and stale replies passed')
 end
 
-local ok, err = xpcall(check, debug.traceback)
+local function compare()
+  local try = require('sidefang.try')
+  local buf, peer = api.nvim_create_buf(true, false), api.nvim_create_buf(false, true)
+  api.nvim_set_current_buf(buf)
+  api.nvim_buf_set_name(buf, vim.fn.tempname() .. '.antt')
+  local line = '🐍 ?α ?β'
+  api.nvim_buf_set_lines(buf, 0, -1, false, { line })
+  local function cursor(col)
+    api.nvim_win_set_cursor(0, { 1, vim.str_byteindex(line, 'utf-16', col) })
+  end
+  local client = { id = 12, offset_encoding = 'utf-16', attached_buffers = { [buf] = true, [peer] = true } }
+  vim.lsp.get_clients = function() return { client } end
+  local pending
+  function client:request(method, params, reply)
+    assert(method == 'proofline/try' and not pending)
+    pending = reply
+    return true
+  end
+  local revision, col = 4, 3
+  local function start(term, outcome, bang)
+    try.run(buf, { args = term, bang = bang })
+    local range = { start = { line = 0, character = col }, ['end'] = { line = 0, character = col + 2 } }
+    local result = {
+      status = 'Temporary proof candidate · observed', proofState = 'preview',
+      range = range, original = col == 3 and '?α' or '?β', revision = revision,
+    }
+    if outcome == 'pass' then result.edit = { range = range, newText = term }
+    else result.evidence = { kind = outcome } end
+    return result
+  end
+  local function finish(result)
+    local before = vim.b[buf].lsp_floating_preview
+    assert(pending)(nil, result)
+    pending = nil
+    local win = vim.b[buf].lsp_floating_preview
+    if win == before then return end
+    local popup = api.nvim_win_get_buf(win)
+    local marks = api.nvim_buf_get_extmarks(popup, api.nvim_create_namespace('sidefang.candidate'), 0, -1, {})
+    assert(#marks == 2)
+    return table.concat(api.nvim_buf_get_lines(popup, 0, -1, false), '\n')
+  end
+  local function fresh(term)
+    assert(not finish(start(term, 'inconclusive')):find('Earlier attempts'))
+  end
+  cursor(col)
+  local first = finish(start('oldest', 'atCandidate', true))
+  assert(first:find('Buffer unchanged') and not first:find('Earlier attempts'))
+  cursor(col + 1)
+  local second = finish(start('next', 'otherHoles', true))
+  assert(second:find('Diagnostic here · oldest'))
+  local third = finish(start('later', 'inconclusive', true))
+  assert(third:find('Only other holes reported · next'))
+  local fourth = finish(start('ω 🐍', 'pass'))
+  assert(fourth:find('Preview only') and fourth:find('- ?α\n+ ω 🐍', 1, true))
+  assert(fourth:find('Inconclusive · later') < fourth:find('Diagnostic here · oldest'))
+  local fifth = finish(start('retry', 'atCandidate', true))
+  assert(fifth:find('Temporary check passed · ω 🐍') and not fifth:find('oldest'))
+  assert(api.nvim_get_current_line() == line)
+
+  col = 6
+  cursor(col)
+  fresh('other hole')
+  revision = revision + 1
+  fresh('other revision')
+  api.nvim_buf_set_lines(buf, 0, -1, false, { line })
+  cursor(col)
+  fresh('changed tick')
+  api.nvim_buf_set_name(buf, vim.fn.tempname() .. '.antt')
+  fresh('renamed')
+  api.nvim_exec_autocmds('LspDetach', { buffer = buf, data = { client_id = client.id } })
+  fresh('reattached')
+
+  local large = string.rep('🐍', 120)
+  assert(finish(start(large, 'pass')):find('+ ' .. large, 1, true))
+  local clipped = finish(start('short', 'inconclusive'))
+  assert(clipped:find('…') and not clipped:find(large, 1, true))
+  local moved = start('cursor changed', 'pass', true)
+  cursor(col + 1)
+  assert(not finish(moved))
+  cursor(col)
+  local changed = start('stale', 'pass', true)
+  api.nvim_buf_set_lines(peer, 0, -1, false, { 'pending change' })
+  assert(not finish(changed))
+  local mismatch = start('wrong hole', 'pass', true)
+  mismatch.original = '?α'
+  assert(not finish(mismatch))
+  local incomplete = start('missing original', 'pass', true)
+  incomplete.original = nil
+  assert(not finish(incomplete))
+  local wrong = start('wrong edit', 'pass', true)
+  wrong.edit.newText = 'different term'
+  assert(not finish(wrong))
+  local invalidated = start('obsolete', 'pass', true)
+  invalidated.proofState = 'invalidated'
+  assert(not finish(invalidated) and api.nvim_get_current_line() == line)
+
+  local applied = finish(start('ω 🐍', 'pass', true))
+  assert(applied:find('Applied in this buffer · unsaved') and applied:find('- ?β\n+ ω 🐍', 1, true))
+  assert(api.nvim_get_current_line() == '🐍 ?α ω 🐍')
+  assert(vim.bo[buf].modified and vim.fn.filereadable(api.nvim_buf_get_name(buf)) == 0)
+  print('Sidefang candidate diff, bounded same-hole comparisons and fresh application passed')
+end
+
+local ok, err = xpcall(function()
+  check()
+  vim.lsp.util.open_floating_preview = floating_preview
+  compare()
+end, debug.traceback)
 vim.lsp.get_clients = get_clients
 if not ok then print(err); vim.cmd('cquit!') end
 vim.cmd('qa!')

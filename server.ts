@@ -448,6 +448,7 @@ connection.onRequest<ProofReply, never>(
       return { status: 'Sources changed, retry' };
     return {
       status: ['Temporary proof candidate · ' + result.status, ...seen.lines].join('\n'),
+      revision, range, original: doc.getText(range), detached: result.detached,
       application: seen.application,
       proofState: evidence({ revision, owner: 0 }, issued, 'preview', result.detached === false, Number(result.passed)),
       evidence: result.evidence,

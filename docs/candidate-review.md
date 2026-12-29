@@ -1,0 +1,30 @@
+# Compare proof candidates in Neovim
+
+Open an AnTT proof file under `proofs/`. Run `:RattleGoals!` and put the cursor on a reported hole. Press `\T` or run `:RattleTry` to enter a candidate. Press `\L` to edit a suggestion before checking it. These shortcuts use the default local leader.
+
+Each check substitutes a single expression in a temporary copy of the crate. The popup shows the exact replacement and up to three earlier attempts at this hole, newest first. A review might look like this.
+
+```text
+Preview only · use :RattleTry! to check and apply
+Replacement · line 12 · temporary check only
+- ?goal
++ known.requires
+Earlier attempts · same hole · newest first
+  Diagnostic here · refl
+  Inconclusive · ?inner
+```
+
+The minus line is the hole in the buffer. The plus line is the expression submitted to the checker. The current replacement appears in full. Long expressions in earlier attempts end with an ellipsis.
+
+| Earlier result | What the checker established |
+| --- | --- |
+| Diagnostic here | A diagnostic intersects this candidate. |
+| Only other holes reported | The checker reported holes elsewhere. It can skip the candidate, so its acceptance is unknown. |
+| Inconclusive | The available evidence could not determine the result. |
+| Temporary check passed | The theorem check succeeded on the temporary copy under dependency contracts. A detached check did not use BUILD. |
+
+**No preview verifies the open crate.** To apply a candidate, run `:RattleTry!` with the expression again. This starts a fresh check. Only success on current inputs can replace the hole, and the edit stays unsaved. Run `:RattleVerify` from the crate entry file for a separate theorem result.
+
+Sidefang keeps short descriptions in memory for the last reviewed hole in each buffer. Comparisons require the same language server, document URI, buffer change counter, hole range and workspace revision. A server without a revision provides no comparison. Moving the cursor or changing an attached buffer while a check runs can discard the response. Refresh the holes and retry.
+
+See [the candidate evidence decision](adr/0004-candidate-evidence.md) for the limits of diagnostic attribution.
