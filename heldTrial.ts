@@ -405,7 +405,10 @@ export class HeldTrial {
         await this.drop();
       }
       if (trial.signal.aborted) throw Error('Trial superseded');
-      if (reply) return { all: [], issues: reply.issues, held: reply.held };
+      // A failed worker can have exhausted its time or memory budget. Give the
+      // fallback the whole machine before considering another launch next edit.
+      if (!reply) return cold();
+      return { all: [], issues: reply.issues, held: reply.held };
     }
     const control = cold();
     if (this.session || trial.signal.aborted) return control;

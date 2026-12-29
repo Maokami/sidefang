@@ -395,6 +395,7 @@ test('a worker that disagrees, exits, hangs or stays silent is replaced by an or
     assert.equal(reply.held, undefined);
     assert.deepEqual(reply.issues, ordinary(edited).issues);
     assert.equal(state.cold, 2);
+    assert.equal(state.folders.length, 1, 'a failed worker must not restart alongside the fallback');
     assert.equal(fs.existsSync(state.folders[0]), false);
   });
 });

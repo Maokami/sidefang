@@ -108,7 +108,7 @@ async function connect(fixture: Fixture, workspace: string, toolchain: string, b
       return peak as number;
     },
     async close() {
-      clearTimeout(watchdog);
+      if (server.exitCode !== null || server.signalCode !== null) return;
       const exit = once(server, 'exit');
       await rpc.sendRequest('shutdown');
       await rpc.sendNotification('exit');
@@ -125,11 +125,13 @@ async function connect(fixture: Fixture, workspace: string, toolchain: string, b
 type Client = Awaited<ReturnType<typeof connect>>;
 async function using<T>(client: Client, body: (client: Client) => Promise<T>) {
   try {
-    const result = await body(client);
-    await client.close();
-    return result;
+    return await body(client);
   } finally {
-    client.kill();
+    try {
+      await client.close();
+    } finally {
+      client.kill();
+    }
   }
 }
 
