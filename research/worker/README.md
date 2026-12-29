@@ -38,6 +38,23 @@ To check a real Neovim session, build the server with `npm run build`, set
 The test changes the binder twice in an unsaved buffer, checks the updated
 goals and diagnostics, and verifies the absence of a theorem sign.
 
+## Live edit feedback
+
+With a configured worker and the pinned suite environment, run `node dist/tools/bench-held.js --live`. Add `vec/app` or `separate/c` to select one project. The benchmark sends five distinct texts through ordinary trials and repeats them in one editor session. It compares the complete published diagnostics and returned issues for each text. These are LSP timings and exclude editor debounce and rendering.
+
+- The first open hole starts the private worker after an ordinary trial.
+- A binder edit during startup takes the ordinary path in its own private snapshot. It can still take seconds. The two processes may overlap during startup, so budget for both containers.
+- The benchmark polls the cached result every 250 ms until the worker is ready. `readyObservedMs` measures from the first ordinary diagnostic to observed readiness, including the intervening edit. It can exceed the actual bootstrap time.
+- A Unicode edit takes the warm path. Parenthesizing the hole requires a fresh trial. Restoring a supported shape uses the same worker with a consecutive sequence number.
+
+For the longer warm comparison run `node dist/tools/bench-held.js 30` separately. That benchmark intentionally waits for startup on its first edit.
+
+### Editor protocol
+
+In a `proofline/goals` request with `remaining: true`, use `live: true` for an automatic proof edit. A cursor-only request with `cachedOnly: true` may join the selected owner's pending check or read its completed result. A cache miss has `cachedMiss: true` and cannot start a checker or driver. The `worker` field describes availability (`disabled`, `starting`, `ready`, `unavailable`, `unsupported`). Only `held` identifies results produced by the worker. Explicit verification and candidate checks use a separate, fresh snapshot.
+
+A trial selected with `--only` replaces that owner's diagnostics. The server keeps up to eight owners within the same strict revision. Identical diagnostics from different owners appear once. Overlapping claims block candidate application. An input change expires all reports. A file with several holes can use ordinary trials and cached navigation. The retained worker still requires a single supported hole.
+
 ## What is retained
 
 The [runner](../../tools/run-trial-worker.sh) starts one Linux process tree for an immutable snapshot. It rejects precomputed dependency bundles.

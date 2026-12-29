@@ -1,5 +1,6 @@
 // Explicit benchmark of the opt-in held trial, through the production LSP over stdio.
 // bench-held.js [EDITS] times warm edits. bench-held.js --changes runs the invalidation controls.
+// bench-held.js --live checks real edit feedback during startup and on an unsupported edit.
 // bench-held.js --burst supersedes edits already sent to the worker.
 // bench-held.js --controls runs only the ordinary half and needs no worker build.
 import assert from 'node:assert/strict';
@@ -15,7 +16,7 @@ import { URI } from 'vscode-uri';
 import { digest, type Held } from '../heldTrial';
 import { examples, fixtures, pin, reinstall } from './bench-incremental';
 
-type Reply = { status: string; revision: number; reused?: boolean; held?: Held; issues?: unknown[] };
+type Reply = { status: string; revision: number; reused?: boolean; held?: Held; worker?: string; issues?: unknown[] };
 type Fixture = { project: string; root: string; uri: string; original: string; dependency: string; texts: Map<string, string> };
 
 function load(workspace: string, [project, file, field, helper, dep]: string[]): Fixture {
@@ -33,7 +34,7 @@ function load(workspace: string, [project, file, field, helper, dep]: string[]):
     texts: new Map([
       ['known', put('known. ?short')], ['prior', put('prior. ?short')],
       ['utf8', put('π. ?wide')], ['longer', put('known. ?a_longer_hole')],
-      ['earlier', put('known. ?short', moved)],
+      ['earlier', put('known. ?short', moved)], ['grouped', put('known. (?grouped)')],
     ]),
   };
 }
@@ -63,21 +64,21 @@ async function connect(fixture: Fixture, workspace: string, toolchain: string, b
   const change = (text: string) => rpc.sendNotification('textDocument/didChange', {
     textDocument: { uri, version: ++version }, contentChanges: [{ text }],
   });
-  const request = (text: string) => {
+  const request = (text: string, options: { live?: boolean; cachedOnly?: boolean } = {}) => {
     const before = text.slice(0, text.indexOf('?')).split('\n');
     const position = { line: before.length - 1, character: before.at(-1)!.length };
-    return rpc.sendRequest<Reply>('proofline/goals', { textDocument: { uri }, position, remaining: true });
+    return rpc.sendRequest<Reply>('proofline/goals', { textDocument: { uri }, position, remaining: true, ...options });
   };
   return {
     seen, change, request, version: () => version,
     sent: () => once(server, 'message', { signal: AbortSignal.timeout(30000) }),
     // Time from sending the edit to receiving its versioned diagnostic.
-    async ask(text: string, edit = true) {
+    async ask(text: string, edit = true, live = false) {
       published = undefined;
       const count = seen.length;
       start = performance.now();
       if (edit) await change(text);
-      const reply = await request(text);
+      const reply = await request(text, { live });
       const current = published as PublishDiagnosticsParams | undefined;
       assert(current && current.version === version, reply.status);
       assert.equal(seen.length - count, 1, 'expected just one publication for this edit');
@@ -191,6 +192,48 @@ async function timing(fixture: Fixture, workspace: string, toolchain: string, bu
     project: fixture.project, n, first, median, p95: ms[Math.ceil(0.95 * n) - 1], max: ms[n - 1],
     serverPeakKiB, workerPeakKiB: peak, workerLastKiB: retained,
   }));
+}
+
+// The worker must bootstrap in parallel with a real ordinary diagnostic. Wait
+// for readiness via non-launching reads, then exercise both sides of the gate.
+async function live(fixture: Fixture, workspace: string, toolchain: string, build: string) {
+  const expected = await controls(fixture, workspace, toolchain, ['known', 'prior', 'utf8', 'grouped', 'longer']);
+  const { texts, project } = fixture;
+  await using(await connect(fixture, workspace, toolchain, build, 10), async (client) => {
+    let previous = 0;
+    const ask = async (name: string, check?: number) => {
+      const source = texts.get(name)!;
+      const { reply, evidence, ms } = await client.ask(source, true, true);
+      assert.equal(evidence, expected.get(name), name);
+      assert.equal(reply.held?.check, check, name);
+      assert.equal(reply.reused, false);
+      assert(reply.revision > previous);
+      previous = reply.revision;
+      console.log(JSON.stringify({ project, edit: name, version: client.version(), revision: reply.revision,
+        source: digest(Buffer.from(source)), ms: +ms.toFixed(2), worker: reply.worker, ...reply.held }));
+      return reply;
+    };
+    assert.equal((await ask('known')).worker, 'starting');
+    const started = performance.now();
+    const edit = await ask('prior');
+    const publications = client.seen.length;
+    let state = edit.worker;
+    while (state === 'starting' && performance.now() - started < 125000) {
+      await new Promise(resolve => setTimeout(resolve, 250));
+      const read = await client.request(texts.get('prior')!, { cachedOnly: true });
+      assert.equal(read.revision, edit.revision);
+      assert.equal(read.reused, true);
+      assert.deepEqual(read.issues, edit.issues);
+      assert.equal(client.seen.length, publications);
+      state = read.worker;
+    }
+    assert.equal(state, 'ready');
+    console.log(JSON.stringify({ project, readyObservedMs: +(performance.now() - started).toFixed(2) }));
+    assert.equal((await ask('utf8', 2)).worker, 'ready');
+    assert.equal((await ask('grouped')).worker, 'unsupported');
+    assert.equal((await ask('longer', 3)).worker, 'ready');
+  });
+  await gone(build);
 }
 
 // Observe only the discarded edit, after the production adapter wrote it to the
@@ -308,7 +351,7 @@ async function main() {
   assert.equal(fs.readFileSync(path.join(PROOFLINE_TOOLCHAIN, 'UPSTREAM_COMMIT'), 'utf8').trim(), pin);
   const n = mode.startsWith('--') ? 0 : Number(mode);
   // One worker answers at most 64 texts, including the control and the first edit.
-  assert(mode === '--controls' || mode === '--changes' || mode === '--burst' || (Number.isSafeInteger(n) && n > 0 && n <= 60));
+  assert(mode === '--controls' || mode === '--changes' || mode === '--burst' || mode === '--live' || (Number.isSafeInteger(n) && n > 0 && n <= 60));
   const chosen = examples.filter(([project]) => !only || project === only);
   assert(chosen.length);
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sidefang-held-bench-')));
@@ -324,6 +367,7 @@ async function main() {
       const fixture = load(workspace, row);
       if (mode === '--controls')
         await controls(fixture, workspace, PROOFLINE_TOOLCHAIN, ['known', 'prior', 'utf8', 'longer', 'earlier', 'dependency']);
+      else if (mode === '--live') await live(fixture, workspace, PROOFLINE_TOOLCHAIN, SIDEFANG_WORKER_BUILD!);
       else if (mode === '--burst') await burst(fixture, workspace, PROOFLINE_TOOLCHAIN, SIDEFANG_WORKER_BUILD!);
       else if (n) await timing(fixture, workspace, PROOFLINE_TOOLCHAIN, SIDEFANG_WORKER_BUILD!, n);
       else {
