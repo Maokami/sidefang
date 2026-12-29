@@ -12,7 +12,7 @@ If you cloned an earlier release tag, the checkout has a detached HEAD. To stay 
 ```sh
 git remote set-url origin https://github.com/Maokami/sidefang.git
 git fetch origin --tags
-git switch --detach v0.8.0-beta.5
+git switch --detach v0.8.0-beta.6
 ```
 
 If you already track `main`, update the remote and pull the changes.
