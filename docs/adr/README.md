@@ -15,6 +15,7 @@ A decision record explains a choice future maintainers will need to understand. 
 | [0009](0009-name-identities.md) | Accepted | Use resolved identities for navigation and rename previews |
 | [0010](0010-application-evidence.md) | Accepted | Ask the checker about one term, and keep its answer apart from the theorem |
 | [0011](0011-held-trial.md) | Accepted | Recheck a single answer in a retained AnTT trial |
+| [0012](0012-proof-clients.md) | Proposed | Share proof queries across editor and command line |
 
 ## When a record helps
 
