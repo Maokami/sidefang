@@ -183,7 +183,11 @@ export function crateIndex(onChange?: (revision: number) => void) {
     return cached;
   }
 
-  return { opened, files, graph, revision: () => revision, get target() { return checkedProject; } };
+  return {
+    opened, files, graph, revision: () => revision,
+    get target() { return checkedProject; },
+    get installation() { return checkedToolchain; },
+  };
 }
 
 export function holeAt(file: Source, position: Position, diagnostics: Diagnostic[]) {

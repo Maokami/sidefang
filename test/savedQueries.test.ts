@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import type { Location } from 'vscode-languageserver/node';
 import { Compiler } from '../compiler';
 import { ProofGoals } from '../goals';
 import { SavedQueries, type SavedQuery } from '../savedQueries';
@@ -19,6 +20,9 @@ function fixture(t: TestContext) {
   fs.writeFileSync(path.join(dep, 'BUILD'), 'rattle_library(name = "dep")');
   fs.writeFileSync(driver, '');
   const source = path.join(root, 'src/lib.rt');
+  const proof = path.join(root, 'proofs/Lib.antt');
+  fs.mkdirSync(path.dirname(proof));
+  fs.writeFileSync(proof, 'pub repeat : repeat-needs\nrepeat = record { overflow_add-n = ?goal; }');
   const bytes = fs.readFileSync(source);
   const field = 'overflow_add-n';
   const start = bytes.indexOf('n +=');
@@ -50,7 +54,7 @@ function fixture(t: TestContext) {
     api.dispose();
     fs.rmSync(base, { recursive: true, force: true });
   });
-  return { base, root, driver, dep, source, query, api, checks, trials, stop, stopCompiler };
+  return { base, root, driver, dep, source, proof, query, api, checks, trials, stop, stopCompiler };
 }
 
 test('saved reads share a workbench and scope tokens to one object', async t => {
@@ -79,6 +83,56 @@ test('saved reads share a workbench and scope tokens to one object', async t => 
   await assert.rejects(api.query({ ...pinned, file: '../probe/src/lib.rt:1:5' }), /outside/);
   for (const command of ['try', 'verify'])
     await assert.rejects(api.query({ ...pinned, command } as SavedQuery), /read-only/);
+});
+
+test('only an unpinned query can resume after a saved answer edit', async t => {
+  const { api, query, proof, checks, trials, stop } = fixture(t);
+  const first = await api.query(query);
+  assert(first.revision);
+  const before = trials.mock.calls[0].this;
+  const preview = fs.readFileSync(proof, 'utf8');
+  fs.writeFileSync(proof, '\n' + preview.replace('?goal', '?next'));
+  assert.equal((await api.query({ ...query, revision: first.revision })).body.status, 'stale');
+  assert.equal(trials.mock.callCount(), 1);
+  const second = await api.query(query);
+  assert.notEqual(second.revision, first.revision);
+  assert.equal((second.body.goals as { proof: Location }[])[0].proof.range.start.line, 2);
+  assert.equal((await api.query({ ...query, revision: first.revision })).body.status, 'stale');
+  fs.writeFileSync(proof, preview);
+  const restored = await api.query(query);
+  assert.notEqual(restored.revision, first.revision);
+  assert.notEqual(restored.revision, second.revision);
+  assert.equal(trials.mock.calls[1].this, before);
+  assert.equal(trials.mock.calls[2].this, before);
+  assert.equal(checks.mock.callCount(), 1);
+  assert.equal(stop.mock.callCount(), 0);
+});
+
+test('a concurrent dependency, driver, build or toolchain change retires the saved proof worker', async t => {
+  const { api, query, proof, dep, driver, root, base, checks, stop } = fixture(t);
+  let prior = await api.query(query);
+  for (const file of [path.join(dep, 'src/lib.rt'), driver, path.join(root, 'BUILD'), path.join(base, 'goal-reader')]) {
+    const closed = stop.mock.callCount();
+    fs.appendFileSync(proof, ' ');
+    fs.appendFileSync(file, ' ');
+    assert.equal((await api.query({ ...query, revision: prior.revision })).body.status, 'stale');
+    assert.equal(stop.mock.callCount(), closed + 1);
+    const next = await api.query(query);
+    assert.notEqual(next.revision, prior.revision);
+    assert.equal(checks.mock.callCount(), closed + 2);
+    prior = next;
+  }
+});
+
+test('an edit during an active query and an exception both close the saved worker', async t => {
+  const { api, query, proof, stop, trials } = fixture(t);
+  const pending = api.query(query);
+  fs.appendFileSync(proof, ' ');
+  assert.equal((await pending).body.status, 'stale');
+  assert.equal(stop.mock.callCount(), 1);
+  trials.mock.mockImplementationOnce(async () => { throw Error('test failure'); });
+  await assert.rejects(api.query(query), /test failure/);
+  assert.equal(stop.mock.callCount(), 2);
 });
 
 test('a revision cannot survive a saved source, dependency, build, toolchain or driver change', async t => {
@@ -142,15 +196,21 @@ test('cancel and dispose reject in-flight work even if the checker has not retur
 });
 
 test('idle time and work limits evict the graph, compiler and trial together', async t => {
-  const { api, query, stop, stopCompiler, checks } = fixture(t);
+  const { api, query, proof, stop, stopCompiler, checks } = fixture(t);
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const { revision } = await api.query(query);
   t.mock.timers.tick(60000);
   assert.equal(stop.mock.callCount(), 1);
   assert.equal((await api.query({ ...query, revision })).body.status, 'stale');
-  const fresh = await api.query(query);
-  for (let i = 1; i < 64; i++)
-    assert.equal((await api.query({ ...query, revision: fresh.revision })).revision, fresh.revision);
+  let fresh = await api.query(query);
+  for (let i = 1; i < 64; i++) {
+    if (i === 32) {
+      fs.appendFileSync(proof, ' ');
+      const rotated = await api.query(query);
+      assert.notEqual(rotated.revision, fresh.revision);
+      fresh = rotated;
+    } else assert.equal((await api.query({ ...query, revision: fresh.revision })).revision, fresh.revision);
+  }
   assert.equal(stop.mock.callCount(), 2);
   assert.equal(stopCompiler.mock.callCount(), 2);
   assert.equal((await api.query({ ...query, revision: fresh.revision })).body.status, 'stale');

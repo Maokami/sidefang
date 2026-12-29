@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { URI } from 'vscode-uri';
 import { crateIndex } from './analysis';
 import { Compiler } from './compiler';
@@ -48,24 +49,60 @@ function stale() {
   return result(2, 'stale', { proofState: 'invalidated' });
 }
 
+// One changed, existing proof module. The worker independently checks the
+// exact lines, declarations, owner and snapshot on the next remaining trial.
+function proofEdit(root: string, before: Graph, after: Graph) {
+  if (before.files.length !== after.files.length) return false;
+  let changed = false;
+  for (const [i, file] of after.files.entries()) {
+    const old = before.files[i];
+    if (file === old) continue;
+    const name = path.relative(root, URI.parse(file.doc.uri).fsPath);
+    if (changed || old.doc.uri !== file.doc.uri || !name.startsWith('proofs/') ||
+        /^proofs\/(Impls|Invariants)(\/|\.antt$)/.test(name)) return false;
+    changed = true;
+  }
+  return changed;
+}
+
 function open(root: string) {
   if (fs.realpathSync(root) !== root) throw Error('Saved crate root changed');
   const index = crateIndex();
-  const graph = index.graph(root, undefined, true);
-  const revision = index.revision();
+  let graph = index.graph(root, undefined, true);
+  let revision = index.revision();
+  let token = randomUUID();
+  const { target, installation } = index;
   const driver = process.env.PROOFLINE_DRIVER;
   const compiler = driver && path.isAbsolute(driver) ? new Compiler(driver) : undefined;
   const trials = new ProofGoals();
   const bench = new Workbench(trials, compiler, () => index.target);
   let current = true;
-  function live() {
+  function savedGraph() {
     try {
-      current &&= fs.realpathSync(root) === root && index.graph(root, undefined, true) === graph;
+      if (current && fs.realpathSync(root) === root) return index.graph(root, undefined, true);
     } catch { current = false; }
-    return current;
+  }
+  function live() {
+    return current &&= savedGraph() === graph;
   }
   return {
-    root, index, graph, revision, bench, live, token: randomUUID(), uses: 0,
+    root, index, bench, trials, live, uses: 0,
+    get graph() { return graph; },
+    get revision() { return revision; },
+    get token() { return token; },
+    // Only rotate between operations. Edits during a query revoke publication
+    // and retire the entire session, as do changes to non-proof inputs.
+    refresh() {
+      const next = savedGraph();
+      if (next === graph) return true;
+      if (!next || !target || target.detached || installation !== index.installation ||
+          !isDeepStrictEqual(target, index.target) || !proofEdit(root, graph, next)) return false;
+      trials.invalidate(true, 'edit');
+      graph = next;
+      revision = index.revision();
+      token = randomUUID();
+      return true;
+    },
     close() {
       current = false;
       trials.stop();
@@ -139,11 +176,8 @@ export class SavedQueries {
     if (this.interrupt) throw Error('Saved query already active');
     signal?.throwIfAborted();
     if (!['goals', 'context', 'locate'].includes(input.command)) throw Error('Expected a read-only query');
+    if (this.session && !this.session.refresh()) this.retire();
     if (input.revision !== undefined && input.revision !== this.session?.token) return stale();
-    if (this.session && !this.session.live()) {
-      this.retire();
-      if (input.revision !== undefined) return stale();
-    }
     const session = this.session ??= open(this.root);
     clearTimeout(this.idle);
     const stopped = new Promise<never>((_, reject) => { this.interrupt = reject; });
@@ -159,8 +193,10 @@ export class SavedQueries {
       }
       return { ...structuredClone(reply), revision: session.token };
     } catch (error) {
-      if (this.session !== session || session.live()) throw error;
+      if (this.session !== session) throw error;
+      const current = session.live();
       this.retire();
+      if (current) throw error;
       return stale();
     } finally {
       signal?.removeEventListener('abort', cancel);
