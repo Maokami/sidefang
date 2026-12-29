@@ -1,4 +1,5 @@
 local M = {}
+local inputs = require('sidefang.inputs')
 local api = vim.api
 local kinds = { reported = 'Reported hole', source = 'Possible hole', unlinked = 'Owner unresolved',
   unread = 'Fields unresolved', answer = 'Answer source' }
@@ -10,11 +11,18 @@ function M.show(buf, client)
     return api.nvim_win_is_valid(win) and api.nvim_win_get_buf(win) == buf
       and api.nvim_buf_get_changedtick(buf) == tick and vim.lsp.buf_is_attached(buf, client.id)
   end
+  local function changed()
+    vim.notify('Proof inputs changed · reopen :RattleDashboard', vim.log.levels.WARN)
+  end
   local function request(done)
+    local before = inputs(client)
+    -- Omitting bufnr flushes pending changes across the crate.
     client:request('proofline/dashboard', params, function(err, view)
       if err then return vim.notify(err.message, vim.log.levels.WARN) end
-      if current() and view and require('sidefang.progress').observe(client, view) then done(view) end
-    end, buf)
+      if not current() or not view then return end
+      if not vim.deep_equal(inputs(client), before) then return changed() end
+      if require('sidefang.progress').observe(client, view) then done(view) end
+    end)
   end
   request(function(view)
     local c = view.counts
@@ -30,9 +38,9 @@ function M.show(buf, client)
     }, function(row)
       if not row or not current() then return end
       request(function(next_view)
-        if next_view.revision ~= view.revision or not vim.tbl_contains(next_view.rows, function(x) return vim.deep_equal(x, row) end, { predicate = true }) then
-          return vim.notify('Proof inputs changed · reopen :RattleDashboard', vim.log.levels.WARN)
-        end
+        local function same(x) return vim.deep_equal(x, row) end
+        if next_view.revision ~= view.revision
+          or not vim.tbl_contains(next_view.rows, same, { predicate = true }) then return changed() end
         if api.nvim_get_current_win() ~= win then return end
         local where = { uri = vim.uri_from_fname(vim.fs.joinpath(client.root_dir, row.file)), range = row.range }
         vim.lsp.util.show_document(where, client.offset_encoding, { focus = true })

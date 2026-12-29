@@ -11,6 +11,25 @@ local function check()
   vim.cmd.edit(vim.fn.fnameescape(root .. '/src/lib.rt'))
   local source = api.nvim_get_current_buf()
   assert(vim.wait(5000, function() return vim.fn.exists(':RattleDashboard') == 2 end))
+  local client = assert(vim.lsp.get_clients({ bufnr = source, name = 'rattle_lsp' })[1])
+  local peer = vim.fn.bufadd(file)
+  vim.fn.bufload(peer)
+  assert(vim.wait(5000, function() return client.attached_buffers[peer] end))
+  local original = client.request
+  local change_during_request = false
+  client.request = function(self, method, params, receive, target)
+    if method == 'proofline/dashboard' then
+      assert(target == nil, 'flush all attached buffers for crate queries')
+      if change_during_request then
+        local callback = receive
+        receive = function(...)
+          api.nvim_buf_set_lines(peer, 0, 0, true, { '-- changed while pending' })
+          callback(...)
+        end
+      end
+    end
+    return original(self, method, params, receive, target)
+  end
   local observed = {}
   local progress = require('sidefang.progress')
   local observe = progress.observe
@@ -35,11 +54,20 @@ local function check()
   select = nil
   vim.cmd.RattleDashboard()
   assert(vim.wait(5000, function() return select ~= nil end))
+  notice = nil
+  change_during_request = true
+  select()
+  assert(vim.wait(5000, function() return notice and notice:find('inputs changed') end), notice)
+  assert(api.nvim_get_current_buf() == source)
+  change_during_request, select = false, nil
+  api.nvim_buf_set_lines(peer, 0, 0, true, { '-- queued input' })
+  vim.cmd.RattleDashboard()
+  assert(vim.wait(5000, function() return select ~= nil end))
   select()
   assert(vim.wait(5000, function() return api.nvim_get_current_buf() ~= source end), notice)
   assert(vim.fn.expand('%:t') == 'A.antt' and vim.fn.getline('.'):sub(vim.fn.col('.')):match('^%?first'))
   assert(vim.wait(5000, function() return vim.fn.exists(':RattleProofDiff') == 2 end))
-  assert(not vim.bo.modified)
+  assert(vim.bo.modified and vim.fn.line('.') == 4)
 end
 local ok, err = xpcall(check, debug.traceback)
 vim.fn.delete(root, 'rf')

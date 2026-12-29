@@ -15,16 +15,7 @@ api.nvim_create_autocmd({ 'LspDetach', 'BufWipeout', 'BufFilePost' }, {
   end,
 })
 
--- Another proof buffer may change while its didChange is still queued.
-local function inputs(client)
-  local stamps = {}
-  for other in pairs(client.attached_buffers or {}) do
-    if api.nvim_buf_is_loaded(other) then
-      stamps[other] = { vim.uri_from_bufnr(other), api.nvim_buf_get_changedtick(other) }
-    end
-  end
-  return stamps
-end
+local inputs = require('sidefang.inputs')
 
 local function hole(range, position, encoding)
   local first, last = range.start, range['end']

@@ -38,15 +38,7 @@ local function compare(buf, previous)
   return after
 end
 
-local function inputs(client)
-  local stamps = {}
-  for buf in pairs(client.attached_buffers) do
-    if api.nvim_buf_is_loaded(buf) then
-      stamps[buf] = { vim.uri_from_bufnr(buf), api.nvim_buf_get_changedtick(buf) }
-    end
-  end
-  return stamps
-end
+local inputs = require('sidefang.inputs')
 
 local function overlay(result, params, encoding)
   local range, pos = result.range, params.position
@@ -144,7 +136,7 @@ function M.setup(buf, client)
       vim.list_extend(lines, diff)
       evidence(lines, result)
       show(lines)
-    end, buf)
+    end)
     if not sent then
       pending = nil
       vim.notify('Sidefang · comparison unavailable')

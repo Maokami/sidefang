@@ -35,7 +35,8 @@ local function check()
   api.nvim_win_set_cursor(0, { 1, start })
   local pos = vim.str_utfindex(first, 'utf-16', start)
   local pending
-  function client:request(method, params, receive)
+  function client:request(method, params, receive, target)
+    assert(target == nil, 'flush all attached buffers for candidate previews')
     assert(method == 'proofline/try' and params.term == 'use proof' and params.apply == false)
     assert(params.position.character == pos and params.textDocument.uri == vim.uri_from_bufnr(buf))
     pending = receive
