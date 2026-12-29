@@ -41,7 +41,9 @@ Omit the last two arguments to inspect all obligations under the cursor. Provide
 
 The [editor adapter](../foundationOrigins.ts) derives the relative path from the open document URI. It checks the exact UTF-8 encoding of the current text against the producer digest. A changed buffer, normalized line endings or a stripped BOM can make the result stale. The adapter never silently substitutes bytes from disk. It returns the document version and zero-based UTF-16 ranges for the original span and optional focus. A macro still denotes the invocation. A supplied answer (`answered`) may have come from a tactic and does not establish a proof verdict.
 
-For [the pinned parity test](../test/foundationOrigins.test.ts), set `PROOFLINE_VEC` to the absolute vec/app directory or `RATTLE_ROOT` to the matching Rattle checkout. Run `npm run build` and `node --test dist/test/foundationOrigins.test.js`. It compares the handwritten offsets above with five cursor positions in the actual source and checks the reverse link of each selected goal.
+For [the pinned parity tests](../test/foundationOrigins.test.ts), set `RATTLE_ROOT` to the absolute path of the matching Rattle checkout. Run `npm run build` and `node --test dist/test/foundationOrigins.test.js`. Setting only `PROOFLINE_VEC` to the vec/app directory runs the vec/app case alone. Both cases use handwritten reports and independently pinned source digests.
+
+The CLI and editor adapter compare five positions in vec/app and four in [blocks](https://github.com/rattle-foundation/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/tests/programs/blocks/src/main.rt#L27-L33). In blocks the `+` on line 32 lies inside both spans. It selects `overflow_add-result` in `main-closure-1-async-block`. The `async` on line 27 selects `async-block-requires` in `main`. The editor checks the reverse links using the [owner names confirmed upstream](https://github.com/rattle-foundation/rattle/issues/820#issuecomment-8160079418). This tests how Sidefang consumes a draft. The live driver still declines the nested addition without an origin report.
 
 ## Reading a proof run
 
