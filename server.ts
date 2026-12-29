@@ -36,7 +36,7 @@ type ProofReply = Record<string, unknown>;
 const connection = createConnection(process.stdin, process.stdout);
 const trials = new ProofGoals();
 const documents = new TextDocuments(TextDocument);
-let revision = 0;
+let revision = 0, edit = 0;
 const index = crateIndex((next) => {
   revision = next;
   if (proofRevision !== undefined || checked.size || crate) clearChecks();
@@ -108,6 +108,7 @@ function publishTrial(base: string, issues: { file: string; diagnostic: Diagnost
   }
 }
 documents.onDidChangeContent(({ document }) => {
+  edit++;
   if (opened.has(document.uri)) trials.invalidate(true);
   clearChecks();
   const file = scan(document);
@@ -115,6 +116,7 @@ documents.onDidChangeContent(({ document }) => {
   publish(document.uri);
 });
 documents.onDidClose(({ document }) => {
+  edit++;
   trials.invalidate(true);
   opened.delete(document.uri);
   clearChecks();
@@ -442,10 +444,10 @@ connection.onRequest<ProofReply, never>(
     const before = graph(file, true);
     if (p.revision !== undefined && p.revision !== revision)
       return { status: 'Sources changed, refresh goals', goals: [], revision };
-    const issued = revision;
+    const issued = revision, issuedEdit = edit;
     const result = await bench.query(root, before, file, p.position, p.remaining === true,
       Number.isSafeInteger(p.panel) ? p.panel : undefined,
-      () => opened.get(file.doc.uri) === file && graph(file, true) === before, issued);
+      () => issuedEdit === edit && issued === revision, issued);
     if (opened.get(file.doc.uri) !== file || graph(file, true) !== before)
       return { status: 'Sources changed, retry', goals: [], revision };
     if (!('ownerOrdinal' in result) || !result.timeline) return { ...result, revision };
@@ -473,8 +475,9 @@ connection.onRequest<ProofReply, never>('proofline/pair', async (p: TextDocument
   const file = active(p);
   if (!root || companion) return { status: 'Open a Rattle crate' };
   const before = graph(file, true);
+  const issued = revision, issuedEdit = edit;
   const result = await bench.pair(root, before, file, p.position,
-    () => opened.get(file.doc.uri) === file && graph(file, true) === before, revision);
+    () => issuedEdit === edit && issued === revision, issued);
   if (opened.get(file.doc.uri) !== file || graph(file, true) !== before)
     return { status: 'Sources changed, retry' };
   return result;

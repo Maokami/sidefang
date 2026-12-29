@@ -36,3 +36,47 @@ test('strict snapshots re-read disk, preserve identical overlay revisions and no
   fs.symlinkSync(file, path.join(dir, 'src/link.rt'));
   assert.throws(read, /Unsupported proof input/);
 });
+
+test('only trial inputs can supply a proof link or consume a strict overlay budget', t => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sidefang-scope-')));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const { graph, opened } = crateIndex();
+  const add = (name: string, text: string) => {
+    const uri = URI.file(path.join(root, name)).toString();
+    const file = scan(TextDocument.create(uri, name.endsWith('.rt') ? 'rattle' : 'antt', 1, text));
+    opened.set(uri, file);
+    return file;
+  };
+  const main = add('src/main.rt', 'fn f() {}');
+  const sibling = add('../other/proofs/Lib.antt', 'pub f : f-needs\nf = record { returns = tt; }');
+  add('src/Wrong.antt', 'pub f : f-needs');
+  add('proofs/unused.rt', 'fn g() {}');
+  fs.writeFileSync(path.join(root, 'Out.antt'), 'pub f : f-needs');
+  const first = graph(root, main, true);
+  assert.deepEqual(first.files.map(f => f.doc.uri), [main.doc.uri]);
+  assert.deepEqual(first.functions[0].answers, []);
+  add('../oversized/proofs/Large.antt', ' '.repeat(512 * 1024 + 1));
+  assert.equal(graph(root, main, true), first);
+  assert.throws(() => graph(root, sibling, true), /outside/);
+});
+
+test('a failed strict read retires prior evidence and recovery creates a new snapshot', t => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sidefang-recover-')));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(root, 'src'));
+  fs.writeFileSync(path.join(root, 'src/main.rt'), 'fn f() {}');
+  const retired: number[] = [];
+  const index = crateIndex(r => retired.push(r));
+  const read = () => index.graph(root, undefined, true);
+  const before = read();
+  assert.ok(index.target);
+  fs.symlinkSync('src', path.join(root, 'proofs'));
+  assert.throws(read, /Unsupported/);
+  assert.equal(index.target, undefined);
+  assert.deepEqual(retired, [1, 2]);
+  assert.throws(read, /Unsupported/);
+  assert.deepEqual(retired, [1, 2]);
+  fs.unlinkSync(path.join(root, 'proofs'));
+  assert.notEqual(read(), before);
+  assert.deepEqual(retired, [1, 2, 3]);
+});

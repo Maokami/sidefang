@@ -19,6 +19,12 @@ export function configureEnvironment() {
   }
 }
 
+function trialPath(root: string, name: string, rt: boolean) {
+  const relative = path.relative(root, name);
+  if (/[\r\n\t]/.test(relative)) return false;
+  return rt ? /^src\/.+\.rt$/.test(relative) : /^(proofs|specs|lemmas)\/.+\.antt$/.test(relative);
+}
+
 // Bound disk reads to the current crate. Open buffers always win over disk.
 function* sources(dir: string, depth = 0, strict = false): Generator<string> {
   let entries;
@@ -50,8 +56,15 @@ export function crateIndex(onChange?: (revision: number) => void) {
   function* files(root: string | null | undefined, current?: Source, strict = false) {
     let budget = 4 * 1024 * 1024,
       count = 0;
+    const included = (file: Source) => {
+      if (!strict || !root) return true;
+      const uri = URI.parse(file.doc.uri);
+      return uri.scheme === 'file' && trialPath(root, uri.fsPath, file.rt);
+    };
+    if (current && !included(current)) throw Error('Document outside the active trial inputs');
     if (current) yield current;
     for (const f of opened.values()) {
+      if (!included(f)) continue;
       if (strict) {
         const size = Buffer.byteLength(f.doc.getText());
         if (++count > 300 || size > 512 * 1024 || (budget -= size) < 0)
@@ -61,6 +74,7 @@ export function crateIndex(onChange?: (revision: number) => void) {
     }
     if (!root || root === path.parse(root).root) return;
     for (const name of sources(root, 0, strict)) {
+      if (strict && !trialPath(root, name, name.endsWith('.rt'))) continue;
       const uri = URI.file(name).toString();
       if (opened.has(uri)) continue;
       if (++count > 300) {
@@ -97,7 +111,18 @@ export function crateIndex(onChange?: (revision: number) => void) {
   let checkedProject: ReturnType<typeof project> | undefined;
   let checkedToolchain: string | undefined;
   function graph(root: string | null | undefined, file?: Source, strict = false) {
-    const all = [...files(root, file, strict)].sort((a, b) => a.doc.uri.localeCompare(b.doc.uri));
+    let all: Source[];
+    try {
+      all = [...files(root, file, strict)].sort((a, b) => a.doc.uri.localeCompare(b.doc.uri));
+    } catch (error) {
+      if (strict && cached) {
+        cached = undefined;
+        checkedProject = undefined;
+        checkedToolchain = undefined;
+        onChange?.(++revision);
+      }
+      throw error;
+    }
     // Strict queries also observe changes outside the open buffers, including
     // BUILD, dependencies and the compiler inputs used by the trial cache.
     let target = checkedProject;
