@@ -38,6 +38,7 @@ def main():
         source = path.read_text()
         for function, before, after in [
             ("current", "live.revision == issued.revision", "true"),
+            ("advance", " || live.owner == 0", ""),
             ("advance", "Phase::Previewed, Event::ExplicitApply", "Phase::Pending, Event::ExplicitApply"),
             ("verified", "Report::CratePassed =>", "Report::Overlay =>"),
         ]:
