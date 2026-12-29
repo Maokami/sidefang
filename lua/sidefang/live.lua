@@ -45,6 +45,28 @@ function M.queue(panel, win, buf, dispatch)
   panel.waiting = timer
 end
 
+-- A complete answer usually has no remaining goal. In a generated view
+-- recover its trace from the same revision without starting a second trial.
+function M.restore(client, params, trial, finish)
+  if not trial.answer or not trial.revision or not trial.ownerOrdinal or not trial.timeline
+    or #trial.goals > 0 then return false end
+  for _, issue in ipairs(trial.issues or {}) do
+    if issue.diagnostic.code == 'hole' then return false end
+  end
+  local request = vim.tbl_extend('force', params, { cachedOnly = true, remaining = false, revision = trial.revision })
+  return client:request('proofline/goals', request, function(err, generated)
+    if err or not generated then return finish(nil, trial) end
+    if generated.revision ~= trial.revision then
+      return finish({ message = 'Sources changed, refresh goals' })
+    end
+    if generated.ownerOrdinal ~= trial.ownerOrdinal or generated.answer ~= trial.answer
+      or not generated.timeline or #(generated.issues or {}) > 0 or #generated.goals ~= 1
+      or generated.goals[1].name ~= trial.answer then return finish(nil, trial) end
+    generated.issues = trial.issues
+    finish(nil, generated, trial)
+  end)
+end
+
 function M.finish(panel, reply)
   panel.warm = reply.worker == 'ready' or reply.held ~= nil
   if reply.cachedMiss then return M.bar(panel, 'no current trial') end

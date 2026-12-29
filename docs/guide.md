@@ -39,7 +39,7 @@ Press `\L` at the first hole. The menu lists visible bindings and earlier helper
 
 ### Edit a proof with live feedback
 
-Open a crate proof under `proofs/` and run `:RattleGoals!` at a hole. Keep the panel open and type in the proof buffer. The header shows **editing** while old links expire, then **checking** during the current trial. A new edit supersedes an older request. The panel also follows edits in a paired workbench or a generated-goals panel. It switches to remaining goals in the edited proof so the checker reads your current answer. Use `:RattleGoals` to inspect generated goals again.
+Open a crate proof under `proofs/` and run `:RattleGoals!` at a hole. Keep the panel open and type in the proof buffer. The header shows **editing** while old links expire, then **checking** during the current trial. A new edit supersedes an older request. The panel also follows edits in a paired workbench or a generated-goals panel. The checker reads the edited proof for remaining goals. In a generated view, if the trial reports no holes and no goal at the answer, the panel can recover the generated goal and its trace from the same revision while keeping current diagnostics. Use `:RattleGoals` to inspect generated goals again.
 
 - The header counts reported holes and other diagnostics. A trial can miss an obligation. Even an empty result gives no theorem verdict.
 - Moving within the proof in remaining mode reads a current trial or joins a pending one. If the new function has no current trial, press `\G` there. `Check details` shows the revision and worker state when available.

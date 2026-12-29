@@ -172,6 +172,31 @@ local function run()
   assert(info.panel().source == split and not info.panel().stale and text():find('⊢ joined'), text())
   event('CursorMoved', peer)
   unchanged(15)
+
+  vim.cmd.RattleGoals()
+  finish(16, 'generated')
+  change('proof', 'TextChangedI', peer)
+  assert(await(17).live)
+  local report = { revision = 17, ownerOrdinal = 3, answer = 'bound', goals = {}, timeline = {},
+    status = 'Trial diagnostics', issues = { issue(0, 'current') } }
+  report.issues[1].diagnostic.code = 'error'
+  requests[17].receive(nil, report)
+  local restore = await(18)
+  assert(restore.cachedOnly and not restore.remaining and restore.revision == 17)
+  local generated = { revision = 17, ownerOrdinal = 3, answer = 'bound', timeline = {}, focus = { 'bound' },
+    goals = { { name = 'bound', line = 1, claim = 'bound', facts = {}, given = {} } } }
+  requests[18].receive(nil, generated)
+  assert(not info.panel().result.remaining and info.panel().goals[1].name == 'bound')
+  assert(text():find('Generated goals') and text():find('current') and bar():find('1 diagnostic'), text())
+
+  change('rewritten', 'TextChangedI', peer)
+  assert(await(19).live)
+  report.revision = 19
+  requests[19].receive(nil, report)
+  assert(await(20).cachedOnly)
+  generated.revision, generated.ownerOrdinal = 19, 4
+  requests[20].receive(nil, generated)
+  assert(info.panel().result.remaining and #info.panel().goals == 0, 'restored another owner')
   vim.cmd.RattleInfo()
   print('Sidefang live edit debounce, peer inputs, scoped feedback and cached cursor follow passed')
 end

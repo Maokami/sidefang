@@ -578,7 +578,7 @@ local function ask(panel, win, reason)
   end
   local pending = { serial = serial, win = win, buf = source, tick = tick, cursor = cursor }
   panel.pending = pending
-  local function finish(err, reply)
+  local function finish(err, reply, live_trial)
     if panel.pending == pending then panel.pending = nil end
     if proof and (panel.serial ~= serial or panel.pinned or panel.request ~= input
       or not focus.owned(panel) or not vim.deep_equal(input.stamps, inputs(client))) then return end
@@ -587,8 +587,8 @@ local function ask(panel, win, reason)
     end
     finish_progress(err, reply)
     result = err and { status = err.message, goals = {} } or reply
-    result.origin, result.remaining = input, remaining
-    if proof and remaining then live.finish(panel, result) end
+    result.origin, result.remaining = input, remaining and not live_trial
+    if proof and remaining then live.finish(panel, not err and live_trial or result) end
     render(rows, result)
   end
   local request = vim.tbl_extend('force', params, { remaining = remaining, panel = panel.win })
@@ -598,7 +598,12 @@ local function ask(panel, win, reason)
     if reason == 'edit' then request.live = true
     elseif reason == 'cursor' then request.cachedOnly = true end
   end
-  if not client:request('proofline/goals', request, finish) then
+  local function receive(err, reply)
+    if proof and remaining and not panel.remaining and not err and reply and panel.serial == serial
+      and panel.request == input and not panel.pinned and live.restore(client, params, reply, finish) then return end
+    finish(err, reply)
+  end
+  if not client:request('proofline/goals', request, receive) then
     finish({ message = 'Could not request Rattle goals' })
   end
 end
