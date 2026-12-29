@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { authorizeCandidate, evidence } from '../engine/host';
+import { admitTrial, authorizeCandidate, evidence } from '../engine/host';
 
 test('a trial, preview or detached check cannot certify a crate', () => {
   const entry = { revision: 9, owner: 0 };
@@ -24,6 +24,21 @@ test('changing revision, owner or the active request invalidates delivery', () =
   assert.equal(evidence(entry, entry, 'invalidate', true, 1), 'invalidated');
   for (const n of [-1, 1.5, Number.MAX_SAFE_INTEGER + 1, NaN])
     assert.throws(() => evidence(entry, { ...entry, revision: n }, 'theorem', true, 1));
+});
+
+test('a retained trial must answer the same check, source and ordered distinct hole lines', () => {
+  const lines = [4, 0, 6, 7, 12, 22, 23, 24];
+  assert.equal(admitTrial(1, 1, [0], [0], true), true);
+  assert.equal(admitTrial(64, 64, lines, [...lines], true), true);
+  assert.equal(admitTrial(2, 1, lines, lines, true), false);
+  assert.equal(admitTrial(1, 2, lines, lines, true), false);
+  assert.equal(admitTrial(1, 1, lines, lines, false), false);
+  for (const actual of [[0, 4], [4], [4, 0, 1], [4, 4], [4, 1]])
+    assert.equal(admitTrial(1, 1, [4, 0], actual, true), false);
+  for (const invalid of [[], [...lines, 25], [0, 0], [-1], [0.5], [Infinity], new Array<number>(1)])
+    assert.equal(admitTrial(1, 1, invalid, invalid, true), false);
+  for (const invalid of [0, 65, NaN, -1, 0.5, 2 ** 53])
+    assert.equal(admitTrial(invalid, invalid, lines, lines, true), false);
 });
 
 test('only an explicit attached success for the current proof attempt grants an edit', () => {

@@ -145,6 +145,28 @@ fn delivery(text: &str) -> Option<u8> {
     Some(evidence(live, focus, issued, owner, event, attached, count))
 }
 
+// The host compares the ordered, distinct hole lines and the submitted source.
+// A retained frame can supply diagnostics only for the expected check.
+#[total]
+pub fn admit_trial(expected: usize, received: usize, count: usize,
+                   positions: usize, source: usize) -> bool
+    ensures { result ≡ true ↔ specs.TrialFrame expected received count positions source }
+{
+    expected > 0 && expected <= 64 && received == expected
+        && count > 0 && count <= 8 && positions == 1 && source == 1
+}
+
+fn trial(text: &str) -> Option<bool> {
+    let mut fields = text.split('\t');
+    let expected = fields.next()?.parse::<usize>().ok()?;
+    let received = fields.next()?.parse::<usize>().ok()?;
+    let count = fields.next()?.parse::<usize>().ok()?;
+    let positions = fields.next()?.parse::<usize>().ok()?;
+    let source = fields.next()?.parse::<usize>().ok()?;
+    if fields.next().is_some() { return None; }
+    Some(admit_trial(expected, received, count, positions, source))
+}
+
 #[derive(Clone, Copy)]
 pub struct CandidateTicket {
     pub crate_id: usize,
@@ -493,6 +515,10 @@ fn answer(line: &str) {
     }
     if query == "@cursor" {
         if let Some(id) = cursor(candidates) { println!("{id}"); } else { println!("invalid"); }
+        return;
+    }
+    if query == "@trial" {
+        if let Some(true) = trial(candidates) { println!("allow"); } else { println!("deny"); }
         return;
     }
     if query == "@candidate" {

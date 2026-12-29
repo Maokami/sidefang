@@ -142,6 +142,18 @@ cases.set('@evidence\t9\t0\t9\t0\t3\t1', 'invalid');
 cases.set('@evidence\t9\t0\t9\t0\t3\t1\t1\t1', 'invalid');
 cases.set('@evidence\tx\t0\t9\t0\t3\t1\t1', 'invalid');
 
+for (const expected of [0, 1, 64, 65]) for (const received of [expected, expected + 1]) {
+  for (const count of [0, 1, 8, 9]) for (const positions of [0, 1, 2]) for (const source of [0, 1, 2]) {
+    const ok = expected >= 1 && expected <= 64 && received === expected &&
+      count >= 1 && count <= 8 && positions === 1 && source === 1;
+    cases.set(['@trial', expected, received, count, positions, source].join('\t'), ok ? 'allow' : 'deny');
+  }
+}
+cases.set('@trial\t2\t1\t1\t1\t1', 'deny');
+cases.set('@trial\t1\t1\t1\t1', 'deny');
+cases.set('@trial\t1\t1\t1\t1\t1\t0', 'deny');
+cases.set('@trial\t1\tx\t1\t1\t1', 'deny');
+
 // All combinations of matching ticket fields and three independent flags.
 const ticket = [3, 9, 2, 7];
 for (let mask = 0; mask < 16; mask++) {
