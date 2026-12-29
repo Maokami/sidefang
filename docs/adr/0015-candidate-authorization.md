@@ -1,6 +1,6 @@
 # 0015 · Require an explicit request before returning a proof edit
 
-**Status** Proposed
+**Status** Accepted
 
 **Date** 2026-12-29
 
