@@ -116,7 +116,7 @@ The Node server supports incremental LSP sync, completion, document/workspace sy
 
 Use **Node.js 20+** and **Neovim 0.11+**. The source index works without a compiler. Choose one installation method.
 
-The [v0.8.0 beta](https://github.com/Maokami/sidefang/releases/tag/v0.8.0-beta.7) includes a [matching compiler driver](design.md#compiler-session) for checked names and read-only rename previews. The [application observer](../research/application/README.md) and [trial worker](../research/worker/README.md) require separate private builds. Both are off by default. Fresh proof diagnostics can still take several seconds. See [measurements and limits](research/incremental-checking.md#edits-through-a-held-trial).
+The [v0.8.0 beta](https://github.com/Maokami/sidefang/releases/tag/v0.8.0-beta.8) includes a [matching compiler driver](design.md#compiler-session) for checked names and read-only rename previews. The [application observer](../research/application/README.md) and [trial worker](../research/worker/README.md) require separate private builds. Both are off by default. Fresh proof diagnostics can still take several seconds. See [measurements and limits](research/incremental-checking.md#edits-through-a-held-trial).
 
 ### lazy.nvim
 
@@ -125,7 +125,7 @@ Add this plugin spec to your [lazy.nvim](https://github.com/folke/lazy.nvim) con
 ```lua
 {
   "Maokami/sidefang",
-  tag = "v0.8.0-beta.7",
+  tag = "v0.8.0-beta.8",
   ft = { "rattle", "antt" },
   build = "npm ci --ignore-scripts --include=dev && npm run build",
 }
@@ -136,7 +136,7 @@ Filetype detection loads before the plugin, so opening a `.rt` or `.antt` file s
 ### Manual installation
 
 ```sh
-git clone --branch v0.8.0-beta.7 https://github.com/Maokami/sidefang.git ~/projects/sidefang
+git clone --branch v0.8.0-beta.8 https://github.com/Maokami/sidefang.git ~/projects/sidefang
 cd ~/projects/sidefang
 npm ci --ignore-scripts --include=dev && npm run build
 ```
