@@ -28,6 +28,8 @@ import { proofSearch, termDefinitions } from './proofSearch';
 import { ProofGoals } from './goals';
 import { describeApplication, observerBuild, type ApplicationEvidence } from './application';
 import { configureEnvironment, crateIndex, holeAt, substitute, validTerm, theoremVerdict } from './analysis';
+import { parseFoundationObligations, type FoundationGoalKey } from './foundation';
+import { foundationOrigins } from './foundationOrigins';
 
 configureEnvironment();
 
@@ -158,6 +160,25 @@ connection.onShutdown(() => {
 process.on('exit', () => {
   trials.stop();
   compiler?.stop();
+});
+
+connection.onRequest<ProofReply, never>('sidefang/origins', (p: TextDocumentPositionParams & {
+  report: string; sha256: string; key?: FoundationGoalKey;
+}) => {
+  const file = active(p);
+  if (!root || companion || !file.rt) return { error: 'Open a Rattle source in its crate' };
+  if (typeof p.report !== 'string' || Buffer.byteLength(p.report) > 16 * 1024 * 1024 ||
+      Buffer.byteLength(file.doc.getText()) > 512 * 1024)
+    return { error: 'Invalid report or input exceeds the size limit' };
+  if (p.key !== undefined && (!p.key || typeof p.key.function !== 'string' || typeof p.key.goal !== 'string'))
+    return { error: 'Invalid function and goal' };
+  try {
+    const report = parseFoundationObligations(p.report);
+    const query = p.key ? { function: p.key.function, goal: p.key.goal } : p.position;
+    return foundationOrigins(report, root, file.doc, query, p.sha256);
+  } catch {
+    return { error: 'Invalid draft report, digest or source position' };
+  }
 });
 
 connection.onRequest(

@@ -59,6 +59,7 @@ Open [vec/app/src/main.rt](https://github.com/anthropics/rattle/blob/3237c1496bb
 | Action | Result |
 | --- | --- |
 | `:RattleInfo` / `:RattlePeek` | Follow the cursor in a side panel or inspect once in a floating preview. Press Enter on a link, `p` to pin, or `q` to close the panel. |
+| `:RattleOrigins {report-file} {producer-sha256} [function goal]` | Inspect [draft Foundation origins](foundation.md#inspecting-a-draft-in-neovim) at the cursor or jump to a unique pair in the current Rattle file. Requires a separately supplied digest. |
 | `:RattleGoals` / `:RattleGoals!` | Inspect [compiler goals](#compiler-goals) and assumptions on the current line, before or after loading proof answers. |
 | `:RattleNextHole` / `:RattlePrevHole` | Visit holes from the current remaining-goals report. |
 | `:RattleSuggest` | Preview a source candidate at a reported hole. The menu shows its origin. |

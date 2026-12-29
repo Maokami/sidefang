@@ -160,6 +160,13 @@ are unchecked. A diagnostic at the candidate refers to the temporary text.
 "Only other holes reported" does not establish that the term was accepted.
 "Inconclusive" means the report cannot settle the question.
 
+On a Rattle source, inspect a local draft Foundation report with
+:RattleOrigins {report-file} {producer-sha256} [function goal]
+Pass the producer's digest of that source. Without a pair the command shows
+matches at the cursor. With both names it jumps within the open file only.
+A changed digest cancels the lookup. An answer in a report does not certify
+the proof. See docs/foundation.md for the experimental format.
+
 Use :RattleTry [term] at a reported hole to check a single-line term in a
 temporary copy. Omit the term for a prompt. This checks the crate theorem,
 so other errors can block it. :RattleTry! [term] checks again and replaces

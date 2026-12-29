@@ -53,6 +53,10 @@ local function commands(buf, id)
   register('RattleInvariant', { invariant = true })
   register('RattleImpact')
   if vim.bo[buf].filetype == 'rattle' then
+    vim.api.nvim_buf_create_user_command(buf, 'RattleOrigins', function(opts)
+      local client = vim.lsp.get_client_by_id(id)
+      if client then require('sidefang.origins').show(buf, client, opts.fargs) end
+    end, { force = true, nargs = '+', complete = 'file' })
     vim.api.nvim_buf_create_user_command(buf, 'RattleRenamePreview', function(opts)
       local client = vim.lsp.get_client_by_id(id)
       if client then require('sidefang.rename').preview(buf, client, opts.args) end
