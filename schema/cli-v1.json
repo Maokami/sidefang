@@ -14,7 +14,7 @@
     },
     "message": { "type": "string" },
     "proofState": {
-      "enum": ["invalidated", "generated", "remaining", "empty", "detached", "crate", "failed", "preview"]
+      "enum": ["invalidated", "generated", "remaining", "empty", "detached", "crate", "failed", "unavailable", "preview"]
     },
     "verified": { "type": "boolean" },
     "focus": { "$ref": "#/$defs/strings" },
@@ -24,6 +24,18 @@
     "diagnostics": { "type": "array" }
   },
   "allOf": [
+    {
+      "if": { "required": ["scope"], "properties": { "scope": { "const": "crate" } } },
+      "then": {
+        "required": ["verified", "proofState"],
+        "oneOf": [
+          { "properties": { "status": { "const": "verified" } } },
+          { "properties": { "status": { "const": "failed" }, "proofState": { "const": "failed" } } },
+          { "properties": { "status": { "const": "detached" }, "proofState": { "const": "detached" } } },
+          { "properties": { "status": { "const": "unavailable" }, "proofState": { "const": "unavailable" } } }
+        ]
+      }
+    },
     {
       "if": { "properties": { "status": { "const": "verified" } } },
       "then": {

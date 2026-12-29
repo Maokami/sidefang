@@ -209,8 +209,17 @@ export function validTerm(term: string) {
   return !!term.trim() && term.length <= 8192 && !/[\r\n\0]/.test(term);
 }
 
-export function theoremVerdict(live: number, issued: number, current: boolean, attached: boolean, passed: boolean) {
-  const proofState = evidence({ revision: live, owner: 0 }, { revision: issued, owner: 0 },
-    current ? 'theorem' : 'invalidate', attached, Number(passed));
+export function theoremVerdict(
+  live: number, issued: number, current: boolean,
+  result: { detached?: boolean; passed: boolean; rejected?: boolean },
+) {
+  const decision = evidence({ revision: live, owner: 0 }, { revision: issued, owner: 0 },
+    current ? 'theorem' : 'invalidate', result.detached === false, Number(result.passed));
+  // Only the checker can reject a proof. The engine's negative decision also
+  // covers a missing result, including an unavailable toolchain.
+  const proofState = decision === 'invalidated' || decision === 'crate' ? decision
+    : result.detached ? 'detached'
+    : result.detached === false && result.rejected ? 'failed'
+    : 'unavailable';
   return { proofState, verified: proofState === 'crate' };
 }

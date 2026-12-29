@@ -104,7 +104,7 @@ test('source navigation cannot change a trial revision by visiting another input
 test('only a current attached theorem can report verified', () => {
   for (const live of [3, 4]) for (const current of [true, false]) {
     for (const attached of [true, false]) for (const passed of [true, false]) {
-      const result = theoremVerdict(live, 3, current, attached, passed);
+      const result = theoremVerdict(live, 3, current, { detached: !attached, passed });
       assert.equal(result.verified, live === 3 && current && attached && passed);
     }
   }
@@ -129,4 +129,18 @@ test('an incorrectly typed buffer or URI alias cannot hide or duplicate a trial 
   assert.deepEqual(read().files.map(file => file.doc.getText()), ['fromEditor']);
   open(uri, 'antt');
   assert.throws(read, /Duplicate/);
+});
+
+test('an absent checker result and a detached run cannot report an attached rejection', () => {
+  for (const outcome of [
+    { passed: false },
+    { passed: false, detached: false, rejected: false },
+    { passed: false, detached: false, rejected: true },
+    { passed: false, detached: true, rejected: true },
+  ]) {
+    const expected = outcome.detached ? 'detached' : outcome.rejected ? 'failed' : 'unavailable';
+    assert.deepEqual(theoremVerdict(3, 3, true, outcome), { verified: false, proofState: expected });
+    assert.equal(theoremVerdict(4, 3, true, outcome).proofState, 'invalidated');
+    assert.equal(theoremVerdict(3, 3, false, outcome).proofState, 'invalidated');
+  }
 });

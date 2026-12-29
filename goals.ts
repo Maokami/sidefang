@@ -168,7 +168,7 @@ async function run(
             if (error || stdout.trim() !== 'crate-theorem')
               return reject(
                 Error(
-                  'Theorem check failed · ' +
+                  'Theorem check unavailable · ' +
                     (stderr.trim() || error?.message || 'Missing compiler evidence').slice(0, 800),
                 ),
               );
@@ -402,10 +402,11 @@ export class ProofGoals {
         } else if (candidate) {
           reason = 'Candidate inconclusive · ' + reason;
         }
+        const rejected = isRejection(result.failure);
         return {
-          status: 'Theorem check failed · ' + reason.slice(0, 800) +
+          status: (rejected ? 'Theorem check failed · ' : 'Theorem check unavailable · ') + reason.slice(0, 800) +
             (detached ? ' · detached snapshot, BUILD not used' : ''),
-          evidence, detached, passed: false, rejected: isRejection(result.failure),
+          evidence, detached, passed: false, rejected,
         };
       }
       return {

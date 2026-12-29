@@ -382,10 +382,10 @@ connection.onRequest<ProofReply, never>('proofline/verify', async (p: { textDocu
   const issued = revision;
   const result = await trials.verify(root, before.files, name);
   const current = opened.get(file.doc.uri) === file && graph(file, true) === before;
-  const { verified, proofState } = theoremVerdict(revision, issued, current, result.detached === false, result.passed);
+  const { verified, proofState } = theoremVerdict(revision, issued, current, result);
   if (proofState === 'invalidated')
     return { verified: false, stale: true, proofState, revision, status: 'Sources changed, retry' };
-  return { status: result.status, detached: result.detached, rejected: result.rejected, verified, revision, proofState };
+  return { status: result.status, detached: result.detached, rejected: proofState === 'failed', verified, revision, proofState };
 });
 
 function reportedHole(file: Source, position: Position) {

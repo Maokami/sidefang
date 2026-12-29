@@ -43,6 +43,7 @@ test('no installed compiler yields a diagnostic, never a proof', t => {
   assert.equal(goals.revision, undefined);
   const attempt = run(2, 'verify');
   assert.equal(attempt.status, 'unavailable');
+  assert.equal(attempt.proofState, 'unavailable');
   assert.equal(attempt.verified, false);
 });
 

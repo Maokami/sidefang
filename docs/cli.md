@@ -33,6 +33,8 @@ Every invocation except `--help` prints one [versioned JSON object](../schema/cl
 | `verify` | Run a fresh theorem step for the unique crate entry. Only exit 0 with `status: "verified"`, `verified: true` and `proofState: "crate"` is a current success. It covers compiler-selected obligations under dependency contracts. It gives no verdict on the executable or the quality of the specification. |
 | `prove-report` and `origins` | Read [Foundation data](foundation.md) offline. Neither command issues a current theorem verdict. |
 
+For a `verify` response with `scope: "crate"`, a negative `status` and `proofState` agree. Only `failed` (exit 1) reports an attached compiler rejection. A missing checker or an interrupted run without rejection evidence gives `unavailable` (exit 2). A run without the BUILD graph gives `detached` (exit 2). Both leave correctness unknown.
+
 `--remaining` runs the remaining-goal trial for goals, context or locate. An empty result can reflect existing proofs or tactics. It gives no theorem verdict. A detached snapshot omits the workspace BUILD graph. Set the workspace explicitly and recheck before relying on the crate.
 
 ## Trying a proof

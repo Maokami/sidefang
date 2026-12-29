@@ -124,11 +124,9 @@ async function run(input: ReturnType<typeof options>) {
       if (entries.length !== 1) throw Error('Expected a unique src/main.rt or src/lib.rt');
       const checked = await trials.verify(root, before.files, entries[0]);
       if (!live()) return stale();
-      const { proofState, verified } = theoremVerdict(index.revision(), revision, true,
-        checked.detached === false, checked.passed);
-      const failed = checked.rejected && checked.detached === false;
-      return result(verified ? 0 : failed ? 1 : 2,
-        verified ? 'verified' : failed ? 'failed' : checked.detached ? 'detached' : 'unavailable',
+      const { proofState, verified } = theoremVerdict(index.revision(), revision, true, checked);
+      if (proofState === 'invalidated') return stale();
+      return result(verified ? 0 : proofState === 'failed' ? 1 : 2, verified ? 'verified' : proofState,
         { verified, proofState, message: checked.status, scope: 'crate', dependencies: 'contracts' });
     }
 
