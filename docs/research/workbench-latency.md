@@ -149,3 +149,20 @@ Use the same environment as the editor measurement above. Copy
 `tools/bench-cold.ts` into the comparison checkout before building. Run
 `node dist/tools/bench-cold.js` once per sample in each checkout, alternating
 the order. Keep the Docker image local.
+
+### One paired replay on December 29
+
+On an arm64 Mac with Node 26 and the Linux amd64 Docker toolchain pinned to
+`3237c1496`, both queries selected `overflow_add-total` and linked to
+`Nodes.antt` line 70.
+
+| Scheduling | Trial adapter launch | Typed rows returned | Saved result |
+| --- | ---: | ---: | ---: |
+| Serialized | 1,764 ms | 1,731 ms | 36.71 s |
+| Concurrent | 154 ms | 1,920 ms | 44.08 s |
+
+The adapter started before the driver returned in the concurrent run.
+The second run was slower overall. These are individual samples on a heavily
+loaded host with other builds running. They establish the order of dispatch
+only. A repeat with isolated resources is needed to estimate the effect on
+end-to-end latency. This path does not shorten the worker's own startup.
