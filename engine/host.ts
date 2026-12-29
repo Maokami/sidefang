@@ -75,6 +75,19 @@ export function evidence(
   return states[Number(raw)];
 }
 
+export type CandidateTicket = Scope & { crate: number; attempt: number };
+
+export function authorizeCandidate(
+  live: CandidateTicket, issued: CandidateTicket, attached: boolean, passed: boolean, apply: boolean,
+): boolean {
+  const fields = (t: CandidateTicket) => [t.crate, t.revision, t.owner, t.attempt];
+  const ids = [...fields(live), ...fields(issued)];
+  if (!ids.every(n => Number.isInteger(n) && n >= 0 && n <= 0xffffffff)) return false;
+  const flags = [attached, passed, apply].map(value => value === true ? '1' : '0');
+  const [decision] = batch([['@candidate', ...ids.map(String), ...flags]]);
+  return decision === 'allow';
+}
+
 export const guide = (operation: string, fields: string[]) => portable.guide(run, operation, fields);
 export const compareTerms = (base: string[], current: string[], owner = '', next = '') =>
   portable.compareTerms(run, base, current, owner, next);

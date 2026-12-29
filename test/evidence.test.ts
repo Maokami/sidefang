@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { evidence } from '../engine/host';
+import { authorizeCandidate, evidence } from '../engine/host';
 
 test('a trial, preview or detached check cannot certify a crate', () => {
   const entry = { revision: 9, owner: 0 };
@@ -24,4 +24,26 @@ test('changing revision, owner or the active request invalidates delivery', () =
   assert.equal(evidence(entry, entry, 'invalidate', true, 1), 'invalidated');
   for (const n of [-1, 1.5, Number.MAX_SAFE_INTEGER + 1, NaN])
     assert.throws(() => evidence(entry, { ...entry, revision: n }, 'theorem', true, 1));
+});
+
+test('only an explicit attached success for the current proof attempt grants an edit', () => {
+  const ticket = { crate: 3, revision: 9, owner: 2, attempt: 7 };
+  assert.equal(authorizeCandidate(ticket, { ...ticket }, true, true, true), true);
+  assert.equal(authorizeCandidate(ticket, ticket, true, true, false), false);
+  assert.equal(authorizeCandidate(ticket, ticket, false, true, true), false);
+  assert.equal(authorizeCandidate(ticket, ticket, true, false, true), false);
+  for (const key of ['crate', 'owner', 'attempt'] as const) {
+    const absent = { ...ticket, [key]: 0 };
+    assert.equal(authorizeCandidate(absent, absent, true, true, true), false, key);
+  }
+  for (const key of ['crate', 'revision', 'owner', 'attempt'] as const) {
+    const changed = { ...ticket, [key]: ticket[key] + 1 };
+    assert.equal(authorizeCandidate(changed, ticket, true, true, true), false, key);
+    for (const n of [NaN, -1, 0.5, 2 ** 32, Infinity]) {
+      const invalid = { ...ticket, [key]: n };
+      assert.equal(authorizeCandidate(invalid, invalid, true, true, true), false, key);
+    }
+  }
+  const last = { crate: 1, revision: 0, owner: 0xffffffff, attempt: 0xffffffff };
+  assert.equal(authorizeCandidate(last, last, true, true, true), true);
 });

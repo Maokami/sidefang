@@ -64,6 +64,53 @@ fn delivery(text: &str) -> Option<u8> {
     Some(evidence(live, focus, issued, owner, event, attached, count))
 }
 
+#[derive(Clone, Copy)]
+pub struct CandidateTicket {
+    pub crate_id: usize,
+    pub revision: usize,
+    pub owner: usize,
+    pub attempt: usize,
+}
+
+// The host binds each attempt to one exact hole, term and open document.
+#[total]
+pub fn authorize_candidate(live: CandidateTicket, issued: CandidateTicket,
+                           attached: usize, passed: usize, apply: usize) -> bool
+    ensures {
+        result ≡ true ↔ specs.Authorized
+            (live.crate_id, live.revision, live.owner, live.attempt)
+            (issued.crate_id, issued.revision, issued.owner, issued.attempt)
+            attached passed apply
+    }
+{
+    live.crate_id != 0 && live.crate_id == issued.crate_id
+        && live.revision == issued.revision
+        && live.owner != 0 && live.owner == issued.owner
+        && live.attempt != 0 && live.attempt == issued.attempt
+        && attached == 1 && passed == 1 && apply == 1
+}
+
+fn candidate(text: &str) -> Option<bool> {
+    let mut fields = text.split('\t');
+    let live = CandidateTicket {
+        crate_id: fields.next()?.parse::<usize>().ok()?,
+        revision: fields.next()?.parse::<usize>().ok()?,
+        owner: fields.next()?.parse::<usize>().ok()?,
+        attempt: fields.next()?.parse::<usize>().ok()?,
+    };
+    let issued = CandidateTicket {
+        crate_id: fields.next()?.parse::<usize>().ok()?,
+        revision: fields.next()?.parse::<usize>().ok()?,
+        owner: fields.next()?.parse::<usize>().ok()?,
+        attempt: fields.next()?.parse::<usize>().ok()?,
+    };
+    let attached = fields.next()?.parse::<usize>().ok()?;
+    let passed = fields.next()?.parse::<usize>().ok()?;
+    let apply = fields.next()?.parse::<usize>().ok()?;
+    if fields.next().is_some() { return None; }
+    Some(authorize_candidate(live, issued, attached, passed, apply))
+}
+
 // One distinct term, with its multiplicity in each snapshot.
 #[total]
 pub fn diff_counts(base: usize, current: usize) -> (usize, usize, usize)
@@ -357,6 +404,10 @@ fn answer(line: &str) {
     };
     if query == "@bundle" {
         if let Some(true) = bundle(candidates) { println!("reuse"); } else { println!("fresh"); }
+        return;
+    }
+    if query == "@candidate" {
+        if let Some(true) = candidate(candidates) { println!("allow"); } else { println!("deny"); }
         return;
     }
     if query == "@evidence" {
