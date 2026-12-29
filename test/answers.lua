@@ -210,7 +210,13 @@ local function check()
   vim.cmd.RattlePin()
   assert(preview:find('- ?goal\n+ ' .. term, 1, true) and preview:find('Diagnostic here · known.requires', 1, true), preview)
   assert(#holes() == 1)
-  local applied = attempt('RattleTry! ' .. term, 'Applied in this buffer', original)
+  local input = vim.ui.input
+  vim.ui.input = function(opts, submit)
+    assert(opts.default == term, vim.inspect(opts))
+    submit(opts.default)
+  end
+  local applied = attempt('RattleTry!', 'Applied in this buffer', original)
+  vim.ui.input = input
   assert(checked.apply and checked.result.passed and checked.result.edit.newText == term)
   client.request = previousRequest
   assert(applied:find('Temporary check passed', 1, true), applied)

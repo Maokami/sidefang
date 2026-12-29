@@ -25,8 +25,10 @@ The goal comes from the matching checker diagnostic when available. The revision
 | Temporary check passed | The theorem check succeeded on the temporary copy under dependency contracts. |
 | Detached preview | The checker did not use BUILD. Sidefang cannot apply the expression, even if the temporary check finished successfully. |
 
-**No preview verifies the open crate.** To apply a candidate, run `:RattleTry!` with the expression again. This starts a fresh check. A preview request carries no edit, even on success. [The Rattle engine](adr/0015-candidate-authorization.md) checks authorization before the server returns a replacement. Only success on current inputs in an attached crate can replace the hole, and the edit stays unsaved. Run `:RattleVerify` from the crate entry file for a separate theorem result.
+**No preview verifies the open crate.** At the same hole, run `:RattleTry` again to edit the last expression or `:RattleTry!` to check and apply it. Both prompts offer the full expression. Review or change it, then press Enter to start a fresh check. Escape cancels. You can still pass a term directly to either command.
 
-Sidefang keeps short descriptions in memory for the last reviewed hole in each buffer. Comparisons require the same language server, document URI, buffer change counter, hole range and workspace revision. Missing source or revision metadata prevents both comparison and application. Moving the cursor or changing an attached buffer while a check runs can discard the response. Refresh the holes and retry.
+A preview request carries no edit, even on success. [The Rattle engine](adr/0015-candidate-authorization.md) checks authorization before the server returns a replacement. Only success on current inputs in an attached crate can replace the hole, and the edit stays unsaved. Run `:RattleVerify` from the crate entry file for a separate theorem result.
+
+Sidefang keeps the latest term and short descriptions in memory for the last reviewed hole in each buffer. The prompt offers that term only when the server, document, hole text and attached buffers still match. The server checks the original workspace revision again on submission. Moving the cursor or changing an attached buffer while a check runs can discard the response. Refresh the holes and retry.
 
 See [the candidate evidence decision](adr/0004-candidate-evidence.md) for the limits of diagnostic attribution.
