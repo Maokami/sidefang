@@ -204,7 +204,7 @@ test('idle time and work limits evict the graph, compiler and trial together', a
   assert.equal(stop.mock.callCount(), 1);
   assert.equal((await api.query({ ...query, revision })).body.status, 'stale');
   let fresh = await api.query(query);
-  for (let i = 1; i < 64; i++) {
+  for (let i = 1; i < 63; i++) {
     if (i === 32) {
       fs.appendFileSync(proof, ' ');
       const rotated = await api.query(query);
@@ -212,6 +212,9 @@ test('idle time and work limits evict the graph, compiler and trial together', a
       fresh = rotated;
     } else assert.equal((await api.query({ ...query, revision: fresh.revision })).revision, fresh.revision);
   }
+  const lastReply = await api.query({ ...query, revision: fresh.revision });
+  assert.equal(lastReply.body.status, 'reported');
+  assert.equal(lastReply.revision, undefined);
   assert.equal(stop.mock.callCount(), 2);
   assert.equal(stopCompiler.mock.callCount(), 2);
   assert.equal((await api.query({ ...query, revision: fresh.revision })).body.status, 'stale');
@@ -227,4 +230,49 @@ test('repeated reads keep strict entry and exit checks without re-indexing at di
   const count = reads.mock.calls.filter(({ arguments: args }) => args[0] === path.join(dep, 'src/lib.rt')).length;
   // Two strict snapshots plus driver launch and publication. The trial is mocked.
   assert.ok(count >= 2 && count <= 4, 'dependency reads per warm query: ' + count);
+});
+
+test('an explicit check always runs fresh and cannot outlive its saved inputs', async t => {
+  const { api, dep, source } = fixture(t);
+  const { revision } = await api.inventory();
+  assert(revision);
+  const verify = t.mock.method(ProofGoals.prototype, 'verify', async () =>
+    ({ passed: true, detached: false, status: 'fixture' }));
+  const run = () => api.check({ command: 'verify' }, revision);
+  for (let i = 0; i < 2; i++) {
+    const reply = await run();
+    assert.equal(reply.body.status, 'verified');
+    assert.equal(reply.body.scope, 'crate');
+  }
+  assert.equal(verify.mock.callCount(), 2);
+  verify.mock.mockImplementationOnce(async () => {
+    fs.appendFileSync(path.join(dep, 'src/lib.rt'), ' ');
+    return { passed: true, detached: false, status: 'old success' };
+  });
+  assert.deepEqual((await run()).body, { schema: 'sidefang.cli.v1', status: 'stale', proofState: 'invalidated' });
+  assert.equal((await run()).body.status, 'stale');
+  assert.equal(verify.mock.callCount(), 3);
+  const fresh = await api.inventory();
+  fs.appendFileSync(source, ' ');
+  assert.equal((await api.check({ command: 'verify' }, fresh.revision)).body.status, 'stale');
+  assert.equal(verify.mock.callCount(), 3);
+});
+
+test('cancelled explicit checks revoke the revision and cannot return a late success', async t => {
+  const { api, stop } = fixture(t);
+  const { revision } = await api.inventory();
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  t.mock.method(ProofGoals.prototype, 'verify', async () => {
+    await pending;
+    return { passed: true, detached: false, status: 'late' };
+  });
+  const abort = new AbortController();
+  const checking = api.check({ command: 'verify' }, revision, abort.signal);
+  await assert.rejects(api.inventory(), /already active/);
+  abort.abort();
+  release();
+  await assert.rejects(checking, /aborted/);
+  assert.equal(stop.mock.callCount(), 1);
+  assert.equal((await api.inventory(revision)).body.status, 'stale');
 });
