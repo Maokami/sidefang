@@ -1,5 +1,6 @@
 // Explicit benchmark of the opt-in held trial, through the production LSP over stdio.
 // bench-held.js [EDITS] times warm edits. bench-held.js --changes runs the invalidation controls.
+// bench-held.js --multi [PROJECT] [EDITS] compares edits to two open answers with fresh controls.
 // bench-held.js --live checks real edit feedback during startup and on an unsupported edit.
 // bench-held.js --burst supersedes edits already sent to the worker.
 // bench-held.js --controls runs only the ordinary half and needs no worker build.
@@ -17,7 +18,7 @@ import { digest, type Held } from '../heldTrial';
 import { examples, fixtures, pin, reinstall } from './bench-incremental';
 
 type Reply = { status: string; revision: number; reused?: boolean; held?: Held; worker?: string; issues?: unknown[] };
-type Fixture = { project: string; root: string; uri: string; original: string; dependency: string; texts: Map<string, string> };
+type Fixture = { holes: number; project: string; root: string; uri: string; original: string; dependency: string; texts: Map<string, string> };
 
 function load(workspace: string, [project, file, field, helper, dep]: string[]): Fixture {
   const root = path.join(workspace, 'tests/programs', project);
@@ -28,7 +29,7 @@ function load(workspace: string, [project, file, field, helper, dep]: string[]):
   const put = (body: string, source = original) => source.replace(answer, '$1' + body + ';');
   const moved = original.replaceAll(helper, helper + '_edited').replace(helper + '_edited', '\n' + helper + '_edited');
   return {
-    project, root, uri: URI.file(proof).toString(), original,
+    holes: 1, project, root, uri: URI.file(proof).toString(), original,
     dependency: path.resolve(root, '..', dep, 'src/lib.rt'),
     // The second text keeps the hole's byte range and changes only the binder in the message.
     texts: new Map([
@@ -37,6 +38,18 @@ function load(workspace: string, [project, file, field, helper, dep]: string[]):
       ['earlier', put('known. ?short', moved)], ['grouped', put('known. (?grouped)')],
     ]),
   };
+}
+
+function secondHole(fixture: Fixture) {
+  const field = fixture.project === 'vec/app' ? 'overflow_add-index' : 'returns';
+  const next = new RegExp('(\\?\\w+;\\n +' + field + ' = λ )known\\.[^;]+;');
+  for (const name of ['known', 'prior', 'utf8', 'longer']) {
+    const source = fixture.texts.get(name)!;
+    assert.match(source, next);
+    const other = name === 'utf8' ? 'κ. ?second' : 'known. ?other';
+    fixture.texts.set(name, source.replace(next, '$1' + other + ';'));
+  }
+  fixture.holes = 2;
 }
 
 async function connect(fixture: Fixture, workspace: string, toolchain: string, build: string, minutes: number, observe = false) {
@@ -82,7 +95,9 @@ async function connect(fixture: Fixture, workspace: string, toolchain: string, b
       const current = published as PublishDiagnosticsParams | undefined;
       assert(current && current.version === version, reply.status);
       assert.equal(seen.length - count, 1, 'expected just one publication for this edit');
-      assert.equal(current.diagnostics.length, 1);
+      assert.equal(current.diagnostics.length, fixture.holes);
+      assert.equal(reply.issues?.length, fixture.holes);
+      assert(current.diagnostics.every((d) => d.code === 'hole'));
       return { reply, ms: elapsed, evidence: JSON.stringify([current.diagnostics, reply.issues]) };
     },
     async serverPeak() {
@@ -154,7 +169,7 @@ async function timing(fixture: Fixture, workspace: string, toolchain: string, bu
   for (let i = 0; i < n; i++) {
     const base = choices[i % choices.length];
     const name = base + i;
-    fixture.texts.set(name, fixture.texts.get(base)!.replace(/\?\w+/, (hole) => hole + Math.floor(i / 4)));
+    fixture.texts.set(name, fixture.texts.get(base)!.replace(/\?\w+/g, (hole) => hole + Math.floor(i / 4)));
     names.push(name);
   }
   assert.equal(new Set(names.map((name) => fixture.texts.get(name))).size, n + 2);
@@ -189,7 +204,7 @@ async function timing(fixture: Fixture, workspace: string, toolchain: string, bu
   ms.sort((a, b) => a - b);
   const median = (ms[Math.floor((n - 1) / 2)] + ms[Math.floor(n / 2)]) / 2;
   console.log(JSON.stringify({
-    project: fixture.project, n, first, median, p95: ms[Math.ceil(0.95 * n) - 1], max: ms[n - 1],
+    project: fixture.project, holes: fixture.holes, n, first, median, p95: ms[Math.ceil(0.95 * n) - 1], max: ms[n - 1],
     serverPeakKiB, workerPeakKiB: peak, workerLastKiB: retained,
   }));
 }
@@ -349,7 +364,7 @@ async function main() {
   assert(RATTLE_ROOT && PROOFLINE_TOOLCHAIN);
   assert(mode === '--controls' || SIDEFANG_WORKER_BUILD && path.isAbsolute(SIDEFANG_WORKER_BUILD));
   assert.equal(fs.readFileSync(path.join(PROOFLINE_TOOLCHAIN, 'UPSTREAM_COMMIT'), 'utf8').trim(), pin);
-  const n = mode.startsWith('--') ? 0 : Number(mode);
+  const n = mode === '--multi' ? Number(process.argv[4] ?? 4) : mode.startsWith('--') ? 0 : Number(mode);
   // One worker answers at most 64 texts, including the control and the first edit.
   assert(mode === '--controls' || mode === '--changes' || mode === '--burst' || mode === '--live' || (Number.isSafeInteger(n) && n > 0 && n <= 60));
   const chosen = examples.filter(([project]) => !only || project === only);
@@ -365,6 +380,7 @@ async function main() {
     };
     for (const row of chosen) {
       const fixture = load(workspace, row);
+      if (mode === '--multi') secondHole(fixture);
       if (mode === '--controls')
         await controls(fixture, workspace, PROOFLINE_TOOLCHAIN, ['known', 'prior', 'utf8', 'longer', 'earlier', 'dependency']);
       else if (mode === '--live') await live(fixture, workspace, PROOFLINE_TOOLCHAIN, SIDEFANG_WORKER_BUILD!);

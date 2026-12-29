@@ -39,7 +39,7 @@ test('a frame becomes exactly the ordinary diagnostic', () => {
   for (const source of [text, text.replace('known', 'π'), text.replace('?goal', '?a_longer')]) {
     const bytes = Buffer.from(source);
     const reply = readFrame(frame(bytes), 1, file, bytes)!;
-    assert.deepEqual([reply.issue], ordinary(source).issues);
+    assert.deepEqual(reply.issues, ordinary(source).issues);
     assert.deepEqual(reply.held, { check: 1, rss: 10, peak: 12 });
   }
   // SHA-256 over an 8-byte little-endian length and the bytes, written out here.
@@ -68,7 +68,7 @@ test('a partial frame waits and any doubtful one is an error', () => {
 test('only one located hole in an authored answer can be held', () => {
   const data = new Map([['app/' + file, text]]);
   const report = ordinary(text);
-  assert.deepEqual(target(report, data), { file, line: 1, issue: report.issues[0] });
+  assert.deepEqual(target(report, data), { file, lines: [1], issues: report.issues });
   const [issue] = report.issues;
   const { start, end } = issue.diagnostic.range;
   const shortened = { start, end: { ...end, character: end.character - 1 } };
