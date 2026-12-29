@@ -6,6 +6,7 @@ use std::io::{BufRead, Read, Write};
 const MAX_TEXT: usize = 1 << 20;
 const MAX_MESSAGE: usize = 1 << 18;
 const MAX_REQUESTS: usize = 64;
+const MAX_HOLES: usize = 8;
 
 fn trace(stage: &str) {
     if std::env::var_os("SIDEFANG_TRIAL_DEBUG").is_some() {
@@ -60,22 +61,47 @@ fn answer(line: &str) -> Option<(&str, bool)> {
     Some((head, term.ends_with(';')))
 }
 
-// Edits elsewhere can affect another module, change selection or require a new
-// resolver. Only a single answer line with a hole is eligible for this path.
-fn around(text: &str, error: &Error) -> Option<(usize, usize)> {
-    let (start, end) = (error.start() as usize, error.end() as usize);
-    let hole = text.get(start..end)?;
-    if !error.has_range()
-        || !error.message().starts_with("this hole needs `")
-        || error.message().len() > MAX_MESSAGE
-        || !hole.starts_with('?')
-        || hole.chars().any(char::is_whitespace)
-    {
+// Fix one set of answer lines for the lifetime of the session. Every
+// diagnostic, including the last one, must belong to that set and file.
+fn lines(text: &str, location: u32, errors: &[Error]) -> Option<Vec<usize>> {
+    if !(1..=MAX_HOLES).contains(&errors.len()) {
         return None;
     }
-    let before = text[..start].rfind('\n').map_or(0, |i| i + 1);
-    let after = text[end..].find('\n').map_or(text.len(), |i| end + i);
-    Some((before, after))
+    let mut rows = Vec::new();
+    let mut space = MAX_MESSAGE;
+    for error in errors {
+        space = space.checked_sub(error.message().len())?;
+        let (start, end) = (error.start() as usize, error.end() as usize);
+        let hole = text.get(start..end)?;
+        if error.location_id() != location
+            || !error.has_range()
+            || !error.message().starts_with("this hole needs `")
+            || !hole.starts_with('?')
+            || hole.chars().any(char::is_whitespace)
+        {
+            return None;
+        }
+        let before = text[..start].rfind('\n').map_or(0, |i| i + 1);
+        let after = text[end..].find('\n').map_or(text.len(), |i| end + i);
+        answer(&text[before..after])?;
+        let line = text[..before].bytes().filter(|&b| b == b'\n').count();
+        if rows.contains(&line) {
+            return None;
+        }
+        rows.push(line);
+    }
+    Some(rows)
+}
+
+fn eligible(source: &str, current: &str, holes: &[usize]) -> Option<()> {
+    let mut after = current.split('\n');
+    for (line, old) in source.split('\n').enumerate() {
+        let new = after.next()?;
+        if old != new && (!holes.contains(&line) || answer(old)? != answer(new)?) {
+            return None;
+        }
+    }
+    after.next().is_none().then_some(())
 }
 
 fn memory(key: &str, status: &str) -> Option<u64> {
@@ -88,21 +114,32 @@ fn memory(key: &str, status: &str) -> Option<u64> {
         .ok()
 }
 
-fn reply(sequence: usize, text: &str, error: &Error) -> Option<()> {
+fn reply(sequence: usize, text: &str, errors: &[Error]) -> Option<()> {
     let status = std::fs::read_to_string("/proc/self/status").ok()?;
     let (rss, peak) = (memory("VmRSS:", &status)?, memory("VmHWM:", &status)?);
     let digest = sha256(text.as_bytes());
     let mut output = std::io::stdout().lock();
-    writeln!(
-        output,
-        "hole\t{sequence}\t{}\t{}\t{}\t{}\t{rss}\t{peak}",
-        digest.strip_prefix("sha256:")?,
-        error.start(),
-        error.end(),
-        error.message().len()
-    )
-    .ok()?;
-    output.write_all(error.message().as_bytes()).ok()?;
+    let hash = digest.strip_prefix("sha256:")?;
+    if let [error] = errors {
+        writeln!(
+            output,
+            "hole\t{sequence}\t{hash}\t{}\t{}\t{}\t{rss}\t{peak}",
+            error.start(),
+            error.end(),
+            error.message().len()
+        )
+        .ok()?;
+    } else {
+        let spans = errors
+            .iter()
+            .map(|e| format!("{}:{}:{}", e.start(), e.end(), e.message().len()))
+            .collect::<Vec<_>>()
+            .join(",");
+        writeln!(output, "holes\t{sequence}\t{hash}\t{spans}\t{rss}\t{peak}").ok()?;
+    }
+    for error in errors {
+        output.write_all(error.message().as_bytes()).ok()?;
+    }
     output.flush().ok()
 }
 
@@ -123,17 +160,11 @@ impl Trial {
         intact: impl Fn() -> Result<(), Vec<Error>> + Sync,
     ) -> Option<()> {
         trace("checking the cold diagnostic");
-        let [cold] = observed else { return None };
         let target = &self.name;
         let location = *modules.get(target)?;
-        if cold.location_id() != location {
-            return None;
-        }
         let initial = checked.module(target)?;
         let source = initial.src.clone();
-        let (before, after) = around(&source, cold)?;
-        let shape = answer(&source[before..after])?;
-        let (left, right) = (&source[..before], &source[after..]);
+        let holes = lines(&source, location, observed)?;
         let mut id = 1;
         trace("waiting for the initial text");
         let mut current = request(&mut std::io::stdin().lock(), id)?;
@@ -156,32 +187,25 @@ impl Trial {
                 return None;
             }
             trace("comparing diagnostics");
-            let mut errors = rows
+            let errors: Vec<_> = rows
                 .iter()
-                .flat_map(|m| errors_in(m, modules.get(&m.name).copied(), names, handles));
-            let error = errors.next()?;
-            if errors.next().is_some()
-                || error.location_id() != location
-                || (id == 1 && error != *cold)
+                .flat_map(|m| errors_in(m, modules.get(&m.name).copied(), names, handles))
+                .take(MAX_HOLES + 1)
+                .collect();
+            if lines(&current, location, &errors)? != holes
+                || (id == 1 && errors.as_slice() != observed)
             {
                 return None;
             }
-            let (lo, hi) = around(&current, &error)?;
-            if &current[..lo] != left || &current[hi..] != right {
-                return None;
-            }
             drop(rows);
-            trace("sending the checked hole");
-            reply(id, &current, &error)?;
+            trace("sending the checked holes");
+            reply(id, &current, &errors)?;
             if id >= MAX_REQUESTS {
                 return None;
             }
             id += 1;
             current = request(&mut std::io::stdin().lock(), id)?;
-            let edited = current.strip_prefix(left)?.strip_suffix(right)?;
-            if answer(edited)? != shape {
-                return None;
-            }
+            eligible(&source, &current, &holes)?;
             Some(current.clone())
         };
         trace("opening the named session");
