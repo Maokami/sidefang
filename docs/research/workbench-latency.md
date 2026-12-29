@@ -68,3 +68,25 @@ do
   node dist/tools/bench-workbench.js
 done
 ```
+
+## Measuring the editor path
+
+[The Neovim benchmark](../../tools/bench-cursor.lua) sends real synchronous
+requests over stdio. It checks the four obligations on vec/app line 47, the
+AnTT answer at line 70 and the selected names under `+=`, `at` and `sum`.
+Every warm response must reuse both typed steps and the trial. It excludes
+debounce, drawing and input events. Use the same driver, workspace and
+toolchain environment as [the operation corpus](operation-links.md#repeat-the-measurement)
+and set `PROOFLINE_VEC` to the absolute vec/app directory.
+
+```sh
+npm run build
+nvim --headless -n -i NONE -u nvim.lua -c 'luafile tools/bench-cursor.lua'
+```
+
+One local run on Apple Silicon with Node 26, Neovim 0.11.6 and the pinned
+Linux amd64 Docker tools took 11.30 seconds for the first goal request.
+The following 60 requests had median 7.67 ms, p95 11.14 ms and maximum
+14.85 ms. These timings document a single warm session. They do not measure
+fresh diagnostics after an edit, the time to draw the panel, or the cost of
+starting a separate CLI process.
