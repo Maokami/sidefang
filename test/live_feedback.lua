@@ -160,6 +160,18 @@ local function run()
   assert(moved.live and moved.position.character == 2, 'lost the edit when switching views of one buffer')
   finish(13, 'same buffer')
   assert(info.panel().source == same and not info.panel().stale)
+
+  -- WinEnter can be the only event when both views have the same cursor.
+  change('?pending', 'TextChangedI', peer)
+  assert(await(14).live)
+  api.nvim_win_set_cursor(split, api.nvim_win_get_cursor(same))
+  api.nvim_set_current_win(split)
+  assert(await(15).cachedOnly, 'a second view should join the pending trial')
+  finish(14, 'late')
+  finish(15, 'joined')
+  assert(info.panel().source == split and not info.panel().stale and text():find('⊢ joined'), text())
+  event('CursorMoved', peer)
+  unchanged(15)
   vim.cmd.RattleInfo()
   print('Sidefang live edit debounce, peer inputs, scoped feedback and cached cursor follow passed')
 end

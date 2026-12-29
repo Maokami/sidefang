@@ -538,6 +538,7 @@ local function ask(panel, win, reason)
     panel.request = input
     panel.serial = panel.serial + 1
     serial = panel.serial
+    input.win, input.serial = win, serial
   end
   local function render(rows, result)
     if panel and (not focus.owned(panel) or panel.serial ~= serial or panel.request ~= input or panel.pinned) then return end
@@ -776,20 +777,24 @@ function M.attach(buf)
   for cmd, fn in pairs(cmds) do api.nvim_buf_create_user_command(buf, cmd, fn, { force = true }) end
 end
 
-api.nvim_create_autocmd({ 'CursorMoved', 'CursorMovedI', 'BufEnter', 'LspAttach', 'DiagnosticChanged', 'TextChanged', 'InsertLeave' }, {
+api.nvim_create_autocmd({ 'CursorMoved', 'CursorMovedI', 'WinEnter', 'BufEnter', 'LspAttach', 'DiagnosticChanged', 'TextChanged', 'InsertLeave' }, {
   group = api.nvim_create_augroup('SidefangInfo', { clear = true }),
   callback = function(event)
     local panel = M.panel()
     if not panel or panel.pinned or event.buf == panel.buf or event.buf ~= api.nvim_get_current_buf() then return end
     local proof = live.proof(panel, event.buf)
-    local cursor = event.event == 'CursorMoved' or event.event == 'CursorMovedI'
+    local view = event.event == 'WinEnter'
+    local request = panel.request
+    if view and not (proof and request and request.buf == event.buf) then return end
+    local cursor = view or event.event == 'CursorMoved' or event.event == 'CursorMovedI'
     if proof then
       -- The edit listener owns proof checks. Other events must neither hurry
       -- a typing burst nor start another trial when diagnostics are published.
       if event.event == 'TextChanged' or event.event == 'InsertLeave' or event.event == 'DiagnosticChanged'
         or panel.waiting and panel.follow == event.buf then return end
-      if cursor and panel.request and panel.request.buf == event.buf
-        and vim.deep_equal(panel.request.cursor, api.nvim_win_get_cursor(0)) then return end
+      if cursor and request and request.serial == panel.serial and request.buf == event.buf
+        and request.win == api.nvim_get_current_win()
+        and vim.deep_equal(request.cursor, api.nvim_win_get_cursor(0)) then return end
     elseif event.event == 'CursorMovedI' then return end
     -- The server publishes diagnostics before replying. The pending request
     -- already reads them at render time. Reissuing it would hide its origin.
