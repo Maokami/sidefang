@@ -4,6 +4,8 @@
 
 Ship the cross-language resolver as [Rattle source](../engine/src/main.rt) and a matching WebAssembly module. Keep one Node process running the TypeScript host for JSON-RPC, incremental text sync, indexing, UTF-16 source ranges and Neovim requests. This lets Apple Silicon users run the same resolver without installing the Linux compiler. Keep upstream AnTT in charge of standalone project diagnostics.
 
+The [CLI](cli.md) uses the same index and workbench with a saved disk snapshot. See the [architecture review](research/tooling-architecture.md) for editor and agent responsibilities, performance budgets and release criteria.
+
 ## A query from end to end
 
 1. The host masks comments and literals, pairs delimiters and collects functions from the crate and unsaved buffers. In vec/app it sends the path `impl Node::sum` to the Rattle program.

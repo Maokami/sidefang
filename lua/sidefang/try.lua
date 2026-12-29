@@ -1,16 +1,109 @@
 local api = vim.api
-local active = {}
+local active, history = {}, {}
+local diff = api.nvim_create_namespace('sidefang.candidate')
 local M = {}
 
 api.nvim_create_autocmd({ 'LspDetach', 'BufWipeout', 'BufFilePost' }, {
   group = api.nvim_create_augroup('SidefangTry', { clear = true }),
   callback = function(event)
-    local request = active[event.buf]
-    if request and (event.event ~= 'LspDetach' or event.data.client_id == request.client_id) then
-      active[event.buf] = nil
+    for _, records in ipairs({ active, history }) do
+      local record = records[event.buf]
+      if record and (event.event ~= 'LspDetach' or event.data.client_id == record.client_id) then
+        records[event.buf] = nil
+      end
     end
   end,
 })
+
+-- Another proof buffer may change while its didChange is still queued.
+local function inputs(client)
+  local stamps = {}
+  for other in pairs(client.attached_buffers or {}) do
+    if api.nvim_buf_is_loaded(other) then
+      stamps[other] = { vim.uri_from_bufnr(other), api.nvim_buf_get_changedtick(other) }
+    end
+  end
+  return stamps
+end
+
+local function hole(range, position, encoding)
+  local first, last = range.start, range['end']
+  if first.line ~= position.line or last.line ~= position.line
+    or position.character < first.character or position.character >= last.character then return end
+  local text = api.nvim_get_current_line()
+  local start = vim.str_byteindex(text, encoding, first.character, true)
+  local stop = vim.str_byteindex(text, encoding, last.character, true)
+  if text:sub(start + 1, start + 1) == '?' and vim.str_utfindex(text, encoding, start) == first.character
+    and vim.str_utfindex(text, encoding, stop) == last.character then
+    return text:sub(start + 1, stop)
+  end
+end
+
+local outcomes = {
+  atCandidate = 'Diagnostic here', otherHoles = 'Only other holes reported', inconclusive = 'Inconclusive',
+}
+
+-- Keep compact descriptions only. No entry can be replayed as an edit.
+local function compare(buf, client_id, tick, params, result, range, lines)
+  local key = { uri = params.textDocument.uri, tick = tick, range = range, revision = result.revision }
+  local previous = history[buf]
+  local attempts = {}
+  if previous and previous.client_id == client_id and vim.deep_equal(key, previous.key) then
+    attempts = previous.attempts
+    table.insert(lines, 'Earlier attempts · same hole · newest first')
+    vim.list_extend(lines, attempts)
+  end
+  local label = outcomes[(result.evidence or {}).kind] or 'Inconclusive'
+  if result.edit and result.detached == false then label = 'Temporary check passed' end
+  if result.detached then label = 'Detached preview' end
+  table.insert(attempts, 1, '  ' .. label .. ' · ' .. require('sidefang.focus').clip(params.term, 64))
+  if #attempts > 3 then table.remove(attempts) end
+  history[buf] = { client_id = client_id, key = key, attempts = attempts }
+end
+
+local function review(buf, client, tick, params, result, bang)
+  local edit = result.edit
+  local range = result.range
+  local lines = vim.split(result.status, '\n')
+  if not range and not edit then
+    history[buf] = nil
+    return vim.lsp.util.open_floating_preview(lines, 'plaintext', { border = 'rounded' })
+  end
+  local ok, original = pcall(hole, range, params.position, client.offset_encoding)
+  if not ok or not original or result.stale or result.proofState ~= 'preview'
+    or type(result.revision) ~= 'number' or result.revision < 0 or result.revision % 1 ~= 0
+    or (params.revision and params.revision ~= result.revision) or original ~= result.original
+    or (edit and (not vim.deep_equal(edit.range, range) or edit.newText ~= params.term)) then
+    history[buf] = nil
+    return vim.notify('Sidefang · candidate no longer matches this hole, refresh with :RattleGoals!')
+  end
+  local action = 'Buffer unchanged · no verification update'
+  local apply = edit and result.detached == false and bang and vim.bo[buf].modifiable and not vim.bo[buf].readonly
+  if result.detached or (edit and result.detached ~= false) then
+    action = 'Preview only · attached crate required to apply'
+  elseif apply then
+    action = 'Applied in this buffer · unsaved · verify the edited crate separately'
+  elseif edit then
+    action = bang and 'Preview only · buffer is read-only' or 'Preview only · use :RattleTry! to check and apply'
+  end
+  table.insert(lines, 2, action)
+  table.insert(lines, ('Replacement · line %d · temporary check only'):format(range.start.line + 1))
+  local row = #lines
+  table.insert(lines, '- ' .. original)
+  table.insert(lines, '+ ' .. params.term)
+  compare(buf, client.id, tick, params, result, range, lines)
+  if apply then
+    history[buf] = nil
+    vim.lsp.util.apply_text_edits({ edit }, buf, client.offset_encoding)
+  end
+  local preview = vim.lsp.util.open_floating_preview(lines, 'plaintext', {
+    border = 'rounded', title = ' Sidefang · candidate review ', max_width = 96, max_height = 22,
+  })
+  if preview then
+    api.nvim_buf_set_extmark(preview, diff, row, 0, { line_hl_group = 'Removed' })
+    api.nvim_buf_set_extmark(preview, diff, row + 1, 0, { line_hl_group = 'Added' })
+  end
+end
 
 function M.run(buf, opts)
   local client = vim.lsp.get_clients({ bufnr = buf, name = 'rattle_lsp' })[1]
@@ -29,24 +122,16 @@ function M.run(buf, opts)
     if active[buf] then return vim.notify('Sidefang · a candidate is already being checked') end
     local request = { client_id = client.id }
     active[buf] = request
+    local before = inputs(client)
     params.term = term
     vim.notify('Sidefang · checking a temporary proof candidate…')
     local sent = client:request('proofline/try', params, function(err, result)
       if active[buf] ~= request then return end
       active[buf] = nil
-      if not current() then return vim.notify('Sidefang · cursor or buffer changed, discarded candidate') end
-      local status = err and err.message or result.status
-      if not err and result.edit then
-        if opts.bang and vim.bo[buf].modifiable and not vim.bo[buf].readonly then
-          vim.lsp.util.apply_text_edits({ result.edit }, buf, client.offset_encoding)
-          status = status .. '\nApplied in this buffer · unsaved'
-        elseif opts.bang then
-          status = status .. '\nPreview only · buffer is read-only'
-        else
-          status = status .. '\nPreview only · use :RattleTry! to check and apply'
-        end
+      if not current() or not vim.deep_equal(inputs(client), before) then
+        return vim.notify('Sidefang · cursor or buffer changed, discarded candidate')
       end
-      vim.lsp.util.open_floating_preview(vim.split(status, '\n'), 'plaintext', { border = 'rounded' })
+      review(buf, client, tick, params, err and { status = err.message } or result, opts.bang)
     end)
     if not sent and active[buf] == request then
       active[buf] = nil

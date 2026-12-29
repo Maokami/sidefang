@@ -1,0 +1,102 @@
+#![total]
+
+#[derive(Clone, Copy)]
+pub struct Ticket {
+    pub crate_id: usize,
+    pub revision: usize,
+    pub owner: usize,
+    pub attempt: usize,
+}
+
+fn current(live: Ticket, issued: Ticket) -> bool
+    ensures { result ≡ true ↔ specs.Current live issued }
+{
+    live.crate_id != 0 && live.crate_id == issued.crate_id
+        && live.revision == issued.revision && live.owner == issued.owner
+        && live.attempt != 0 && live.attempt == issued.attempt
+}
+
+#[derive(Drop)]
+pub enum Phase {
+    Invalid,
+    Proposed,
+    Pending,
+    Rejected,
+    Inconclusive,
+    Previewed,
+    Authorized,
+    Applied(usize),
+}
+
+#[derive(Drop)]
+pub enum Event {
+    Start,
+    Reject,
+    Uncertain,
+    OverlayPassed(bool, usize),
+    ExplicitApply,
+    Edited(usize),
+}
+
+// The ticket stays with its phase. Edited carries a successful write's new revision.
+pub fn advance(live: Ticket, issued: Ticket, phase: Phase, event: Event) -> Phase
+    ensures stale { ¬ (specs.Current live issued) → result ≡ types.Invalid }
+    ensures initial { result ≢ types.Proposed }
+    ensures start {
+        result ≡ types.Pending ↔
+          (specs.Current live issued) × (phase ≡ types.Proposed) × (event ≡ types.Start)
+    }
+    ensures reject {
+        result ≡ types.Rejected ↔
+          (specs.Current live issued) × (phase ≡ types.Pending) × (event ≡ types.Reject)
+    }
+    ensures inconclusive {
+        result ≡ types.Inconclusive ↔
+          (specs.Current live issued) × (phase ≡ types.Pending) × specs.Incomplete event
+    }
+    ensures preview {
+        result ≡ types.Previewed ↔
+          (specs.Current live issued) × (phase ≡ types.Pending) × (event ≡ types.OverlayPassed true 1)
+    }
+    ensures authorize {
+        result ≡ types.Authorized ↔
+          (specs.Current live issued) × (phase ≡ types.Previewed) × (event ≡ types.ExplicitApply)
+    }
+    ensures applied {
+        (next : ℕ) → (result ≡ types.Applied next ↔
+          (specs.Current live issued) × (phase ≡ types.Authorized)
+            × (event ≡ types.Edited next) × (live.revision < next))
+    }
+{
+    if !current(live, issued) { return Phase::Invalid; }
+    match (phase, event) {
+        (Phase::Proposed, Event::Start) => Phase::Pending,
+        (Phase::Pending, Event::Reject) => Phase::Rejected,
+        (Phase::Pending, Event::Uncertain) => Phase::Inconclusive,
+        (Phase::Pending, Event::OverlayPassed(attached, count)) => {
+            if attached && count == 1 { Phase::Previewed } else { Phase::Inconclusive }
+        }
+        (Phase::Previewed, Event::ExplicitApply) => Phase::Authorized,
+        (Phase::Authorized, Event::Edited(next)) => {
+            if live.revision < next { Phase::Applied(next) } else { Phase::Invalid }
+        }
+        _ => Phase::Invalid,
+    }
+}
+
+#[derive(Drop)]
+pub enum Report {
+    Trial,
+    Overlay,
+    CrateFailed,
+    CratePassed,
+}
+
+pub fn verified(live: Ticket, issued: Ticket, report: Report, attached: bool, count: usize) -> bool
+    ensures { result ≡ true ↔ specs.Verified live issued report attached count }
+{
+    match report {
+        Report::CratePassed => current(live, issued) && live.owner == 0 && attached && count == 1,
+        _ => false,
+    }
+}

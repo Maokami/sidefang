@@ -12,6 +12,7 @@ import { isHole, type TrialIssue } from './trialIssues';
 const maxText = 1 << 20;
 const maxMessage = 1 << 18;
 const maxChecks = 64;
+const drainMs = 250;
 const header = /^hole\t([1-9]\d{0,2})\t([0-9a-f]{64})\t(0|[1-9]\d{0,7})\t([1-9]\d{0,7})\t([1-9]\d{0,6})\t([1-9]\d{0,9})\t([1-9]\d{0,9})$/;
 
 export type Limits = { boot: number; warm: number; idle: number; checks: number };
@@ -129,6 +130,7 @@ class Session {
       this.input = Buffer.concat([this.input, bytes]);
       const reply = readFrame(this.input, this.sequence, this.file, this.waiting.source);
       if (!reply) return;
+      if (reply.issue.diagnostic.range.start.line !== this.line) throw Error('Worker answered another hole');
       const { resolve } = this.waiting;
       this.waiting = undefined;
       this.input = Buffer.alloc(0);
@@ -190,7 +192,14 @@ class Session {
     if (this.error) return Promise.reject(this.error);
     if (this.waiting) return Promise.reject(Error('Worker is busy'));
     const source = Buffer.from(text);
-    const cancel = () => this.retire(Error('Trial superseded'));
+    let drain: NodeJS.Timeout | undefined;
+    const cancel = () => {
+      const expire = () => this.retire(Error('Trial superseded'));
+      // On a new edit the queue can briefly wait for this complete frame. Leave
+      // the original watchdog in place and never return the obsolete answer.
+      if (signal?.reason === 'edit') drain = setTimeout(expire, drainMs).unref();
+      else expire();
+    };
     return new Promise<HeldReply>((resolve, reject) => {
       if (signal?.aborted) return reject(Error('Trial superseded'));
       this.waiting = { source, resolve, reject };
@@ -199,7 +208,10 @@ class Session {
       signal?.addEventListener('abort', cancel, { once: true });
       this.child.stdin.write(`edit\t${this.sequence}\t${source.length}\n`);
       this.child.stdin.write(source);
-    }).finally(() => signal?.removeEventListener('abort', cancel));
+    }).finally(() => {
+      clearTimeout(drain);
+      signal?.removeEventListener('abort', cancel);
+    });
   }
 
   kill() {
@@ -282,14 +294,15 @@ export class HeldTrial {
     if (this.session && suits === 'yes') {
       const session = this.session;
       await started(session.ready, trial.signal);
+      let reply: HeldReply | undefined;
       try {
         await session.ready;
-        const reply = await session.check(trial.data.get('app/' + session.file)!, trial.signal);
-        return { all: [], issues: [reply.issue], held: reply.held };
+        reply = await session.check(trial.data.get('app/' + session.file)!, trial.signal);
       } catch {
         await this.drop();
-        if (trial.signal.aborted) throw Error('Trial superseded');
       }
+      if (trial.signal.aborted) throw Error('Trial superseded');
+      if (reply) return { all: [], issues: [reply.issue], held: reply.held };
     }
     const report = await cold();
     if (this.session || trial.signal.aborted) return report;

@@ -1,6 +1,7 @@
 import { SymbolKind } from 'vscode-languageserver/node';
 import { URI } from 'vscode-uri';
 import * as engine from './engine/host';
+import { recordSites } from './proofRefs';
 import type { Source, Token, Declaration } from './language';
 import type { Location, Range } from 'vscode-languageserver/node';
 type Site = { name: string; loc: Location };
@@ -75,7 +76,7 @@ function owners(file: Source): Owner[] {
     for (const m of body.matchAll(
       /(?:'(\w+):\s*)?\b(?:while\s+(\w+)|for\s+&?(?:mut\s+)?(\w+)\s+in\b|loop\b)/g,
     )) {
-      if (file.inProof(fn.body + m.index)) continue;
+      if (file.inProof(fn.body + m.index) || file.inNestedBody(fn.body + m.index)) continue;
       const label = m[1] === 'given' ? 'loop-given' : m[1] || 'loop-' + (m[2] || m[3] || '');
       if (label !== 'loop-') loops.push({ name: label, loc: mark(file, fn.body + m.index, m[0]) });
     }
@@ -86,35 +87,31 @@ function owners(file: Source): Owner[] {
 // A proof record may live in a helper module, far from proofs/Lib.antt.
 function declarations(file: Source) {
   const items: Answer[] = [];
-  for (const symbol of file.symbols) {
+  // A typed record field such as "turns : ℕ;" is indexed for navigation,
+  // but its semicolon distinguishes it from an AnTT declaration.
+  const symbols = file.symbols.filter(({ name, detail, selectionRange }) => {
+    if (!detail.startsWith(name)) return true;
+    const start = file.doc.offsetAt(selectionRange.start);
+    return !file.text.slice(start, start + detail.length).trimEnd().endsWith(';');
+  });
+  for (const [i, symbol] of symbols.entries()) {
     const at = file.doc.offsetAt(symbol.selectionRange.start);
-    const line = symbol.detail;
-    const target = line.match(/:\s*.*?([\w-]+-(?:needs|given|goal|requires))\b/)?.[1];
+    const target = symbol.detail.match(/:\s*.*?([\w-]+-(?:needs|given|goal|requires))\b/)?.[1];
     const query = target || (/-size$|-by_hand$/.test(symbol.name) ? symbol.name : null);
-    if (query)
-      items.push({
-        file,
-        symbol,
-        at,
-        query,
-        until: file.text.length,
-        fields: [],
-        loc: location(file, symbol.selectionRange),
-      });
-  }
-  for (const item of items) {
-    const next = file.symbols.find((s) => file.doc.offsetAt(s.selectionRange.start) > item.at);
-    item.until = next
+    if (!query) continue;
+    const next = symbols[i + 1];
+    const until = next
       ? file.doc.offsetAt({ line: next.selectionRange.start.line, character: 0 })
       : file.text.length;
-
-    const section = file.text.slice(item.at, item.until);
-    for (const m of section.matchAll(/(?:^|\{|;)\s*([\w-]+)\s*=\s*λ/gm)) {
-      item.fields.push({
-        name: m[1],
-        loc: mark(file, item.at + m.index + m[0].indexOf(m[1]), m[1]),
-      });
-    }
+    items.push({
+      file,
+      symbol,
+      at,
+      query,
+      until,
+      fields: recordSites(file, at, until),
+      loc: location(file, symbol.selectionRange),
+    });
   }
   return items;
 }
@@ -143,6 +140,7 @@ export function index(files: Source[]) {
 }
 
 export function focus(graph: Graph, file: Source, at: number) {
+  if (file.inNestedBody(at)) return;
   if (file.rt)
     return graph.functions.find((f) => f.file === file && f.fn.at <= at && at <= f.fn.until);
   return graph.items.find((i) => i.file === file && i.at <= at && at < i.until)?.owner;
@@ -176,7 +174,11 @@ export function origin(graph: Graph, file: Source, token: Token) {
     if (op && place && /^\w+$/.test(place)) {
       const body = owner.file.text.slice(owner.fn.body, owner.fn.until);
       const hits = [...body.matchAll(new RegExp('\\b' + place + '\\s*\\' + op + '=', 'g'))];
-      if (hits.length === 1) return [mark(owner.file, owner.fn.body + hits[0].index, place)];
+      const local = hits.filter(hit => {
+        const at = owner.fn.body + hit.index;
+        return !owner.file.inNestedBody(at) && !owner.file.inProof(at);
+      });
+      if (local.length === 1) return [mark(owner.file, owner.fn.body + local[0].index, place)];
       return [];
     }
   }
@@ -196,7 +198,8 @@ export function related(graph: Graph, file: Source, at: number) {
   const { fn, file: source } = owner;
   for (const m of source.text
     .slice(fn.at, fn.body)
-    .matchAll(/\b(requires|ensures|total_if|panics_only_if)\b/g)) {
+    .matchAll(/\b(requires|ensures|canceled|always|spec|total_if|panics_only_if)\b(?=\s*\*?(?:\s+[\p{L}_][\p{L}\p{N}_]*)?\s*\{)/gu)) {
+    if (source.inProof(fn.at + m.index)) continue;
     add('contract', m[1], mark(source, fn.at + m.index, m[1]));
   }
   const seen = new Set();
@@ -369,7 +372,7 @@ export function operationAt(
   scope: 'line' | 'function' = 'line',
 ) {
   const { file, fn } = owner;
-  if (at < fn.body || at >= fn.until || file.inProof(at) || /\s/.test(file.text[at])) return;
+  if (at < fn.body || at >= fn.until || file.inProof(at) || file.inNestedBody(at) || /\s/.test(file.text[at])) return;
   const line = file.doc.positionAt(at).line;
   const start =
     scope === 'function' ? fn.body : Math.max(fn.body, file.doc.offsetAt({ line, character: 0 }));
@@ -389,7 +392,7 @@ export function operationAt(
   const text = file.text.slice(start, end);
   for (const m of text.matchAll(/\b([a-zA-Z_]\w*)[^\S\r\n]*(?:([+*-])=|\()/g)) {
     const begin = start + m.index;
-    if (file.inProof(begin)) continue;
+    if (file.inProof(begin) || file.inNestedBody(begin)) continue;
     const [, id, op] = m;
     const last = begin + m[0].length - 1;
     const hit = at >= begin && at <= last;

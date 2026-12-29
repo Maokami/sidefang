@@ -1,5 +1,6 @@
 // Explicit benchmark of the opt-in held trial, through the production LSP over stdio.
 // bench-held.js [EDITS] times warm edits. bench-held.js --changes runs the invalidation controls.
+// bench-held.js --burst supersedes edits already sent to the worker.
 // bench-held.js --controls runs only the ordinary half and needs no worker build.
 import assert from 'node:assert/strict';
 import childProcess from 'node:child_process';
@@ -37,9 +38,9 @@ function load(workspace: string, [project, file, field, helper, dep]: string[]):
   };
 }
 
-async function connect(fixture: Fixture, workspace: string, toolchain: string, build: string, minutes: number) {
+async function connect(fixture: Fixture, workspace: string, toolchain: string, build: string, minutes: number, observe = false) {
   const { uri } = fixture;
-  const server = childProcess.fork(__filename, ['--server'], {
+  const server = childProcess.fork(__filename, observe ? ['--server', '--burst'] : ['--server'], {
     silent: true, env: { ...process.env, SIDEFANG_WORKSPACE: workspace, SIDEFANG_DRIVER: '',
       SIDEFANG_TOOLCHAIN: toolchain, SIDEFANG_WORKER_BUILD: build },
   });
@@ -69,6 +70,7 @@ async function connect(fixture: Fixture, workspace: string, toolchain: string, b
   };
   return {
     seen, change, request, version: () => version,
+    sent: () => once(server, 'message', { signal: AbortSignal.timeout(30000) }),
     // Time from sending the edit to receiving its versioned diagnostic.
     async ask(text: string, edit = true) {
       published = undefined;
@@ -191,6 +193,56 @@ async function timing(fixture: Fixture, workspace: string, toolchain: string, bu
   }));
 }
 
+// Observe only the discarded edit, after the production adapter wrote it to the
+// worker. Two back-to-back LSP messages could otherwise cancel before dispatch.
+function observeBurst() {
+  childProcess.spawn = new Proxy(childProcess.spawn, {
+    apply(target, receiver, args) {
+      const child = Reflect.apply(target, receiver, args) as childProcess.ChildProcessWithoutNullStreams;
+      if (path.basename(args[0]) !== 'run-trial-worker.sh') return child;
+      child.stdin.write = new Proxy(child.stdin.write, {
+        apply(write, stream, data) {
+          const result = Reflect.apply(write, stream, data);
+          if (Buffer.isBuffer(data[0]) && data[0].includes('?a_longer_hole')) process.send!('sent');
+          return result;
+        },
+      });
+      return child;
+    },
+  });
+}
+
+async function burst(fixture: Fixture, workspace: string, toolchain: string, build: string) {
+  const expected = await controls(fixture, workspace, toolchain, ['known', 'prior']);
+  const text = (name: string) => fixture.texts.get(name)!;
+  await using(await connect(fixture, workspace, toolchain, build, 10, true), async (client) => {
+    const cold = await client.ask(text('known'));
+    assert.equal(cold.evidence, expected.get('known'));
+    assert.equal(cold.reply.held, undefined);
+    const warm = await client.ask(text('prior'));
+    assert.equal(warm.evidence, expected.get('prior'));
+    assert.equal(warm.reply.held?.check, 2);
+    console.log(JSON.stringify({ project: fixture.project, coldMs: cold.ms, firstEditMs: warm.ms }));
+    for (let i = 0; i < 30; i++) {
+      const count = client.seen.length;
+      await client.change(text('longer'));
+      const sent = client.sent();
+      const stale = client.request(text('longer'));
+      assert.equal((await sent)[0], 'sent');
+      const name = i % 2 ? 'prior' : 'known';
+      const { reply, evidence, ms } = await client.ask(text(name));
+      assert.match((await stale).status, /Sources changed|superseded/);
+      assert.equal(client.seen.length, count + 1);
+      assert.equal(reply.held?.check, 4 + 2 * i);
+      assert.equal(reply.reused, false);
+      assert.equal(evidence, expected.get(name));
+      console.log(JSON.stringify({ project: fixture.project, burst: i, name, version: client.version(),
+        ms: +ms.toFixed(2), ...reply.held }));
+    }
+  });
+  await gone(build);
+}
+
 function replace(file: string) {
   fs.copyFileSync(file, file + '.next', fs.constants.COPYFILE_FICLONE | fs.constants.COPYFILE_EXCL);
   fs.renameSync(file + '.next', file);
@@ -256,7 +308,7 @@ async function main() {
   assert.equal(fs.readFileSync(path.join(PROOFLINE_TOOLCHAIN, 'UPSTREAM_COMMIT'), 'utf8').trim(), pin);
   const n = mode.startsWith('--') ? 0 : Number(mode);
   // One worker answers at most 64 texts, including the control and the first edit.
-  assert(mode === '--controls' || mode === '--changes' || (Number.isSafeInteger(n) && n > 0 && n <= 60));
+  assert(mode === '--controls' || mode === '--changes' || mode === '--burst' || (Number.isSafeInteger(n) && n > 0 && n <= 60));
   const chosen = examples.filter(([project]) => !only || project === only);
   assert(chosen.length);
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sidefang-held-bench-')));
@@ -272,6 +324,7 @@ async function main() {
       const fixture = load(workspace, row);
       if (mode === '--controls')
         await controls(fixture, workspace, PROOFLINE_TOOLCHAIN, ['known', 'prior', 'utf8', 'longer', 'earlier', 'dependency']);
+      else if (mode === '--burst') await burst(fixture, workspace, PROOFLINE_TOOLCHAIN, SIDEFANG_WORKER_BUILD!);
       else if (n) await timing(fixture, workspace, PROOFLINE_TOOLCHAIN, SIDEFANG_WORKER_BUILD!, n);
       else {
         const suffix = row[0].replace('/', '-');
@@ -288,6 +341,7 @@ async function main() {
   }
 }
 if (process.argv[2] === '--server') {
+  if (process.argv[3] === '--burst') observeBurst();
   process.once('message', () => process.send!(process.resourceUsage().maxRSS));
   require('../server');
 } else {

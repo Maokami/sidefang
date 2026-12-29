@@ -1,0 +1,27 @@
+from Rattle.candidate_policy.types use Ticket, Event, OverlayPassed, Uncertain, Report, Overlay, CratePassed
+from RattleGenerated.Prelude use Bool, false, true, ℕ, ⊤, ◌<◌, ◌≡◌, ◌≢◌, ◌⊎◌
+
+abbrev pub Current : Ticket → Ticket → Type 0
+Current live issued =
+  (live.crate_id ≢ 0) × (live.crate_id ≡ issued.crate_id) × (live.revision ≡ issued.revision)
+    × (live.owner ≡ issued.owner) × (live.attempt ≢ 0) × (live.attempt ≡ issued.attempt)
+
+abbrev pub Incomplete : Event → Type 0
+Incomplete Uncertain = ⊤
+Incomplete (OverlayPassed attached count) = (attached ≡ false) ⊎ (count ≢ 1)
+Incomplete _ = ⊥
+
+abbrev pub Verified : Ticket → Ticket → Report → Bool → ℕ → Type 0
+Verified live issued report attached count =
+  (Current live issued) × (live.owner ≡ 0) × (report ≡ CratePassed) × (attached ≡ true) × (count ≡ 1)
+
+pub prior-ticket-retired : (live issued : Ticket) → issued.revision < live.revision → ¬ (Current live issued)
+prior-ticket-retired live issued newer current = grind
+
+pub prior-check-retired : (live issued : Ticket) (p : Report) (a : Bool) (n : ℕ)
+  → issued.revision < live.revision → ¬ (Verified live issued p a n)
+prior-check-retired live issued p a n newer checked = grind
+
+pub preview-never-verifies : (live issued : Ticket) (a : Bool) (n : ℕ)
+  → ¬ (Verified live issued Overlay a n)
+preview-never-verifies live issued a n checked = grind

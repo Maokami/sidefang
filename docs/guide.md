@@ -59,6 +59,7 @@ Open [vec/app/src/main.rt](https://github.com/anthropics/rattle/blob/3237c1496bb
 | Action | Result |
 | --- | --- |
 | `:RattleInfo` / `:RattlePeek` | Follow the cursor in a side panel or inspect once in a floating preview. Press Enter on a link, `p` to pin, or `q` to close the panel. |
+| `:RattleOrigins {report-file} {producer-sha256} [function goal]` | Inspect [draft Foundation origins](foundation.md#inspecting-a-draft-in-neovim) at the cursor or jump to a unique pair in the current Rattle file. Requires a separately supplied digest. |
 | `:RattleGoals` / `:RattleGoals!` | Inspect [compiler goals](#compiler-goals) and assumptions on the current line, before or after loading proof answers. |
 | `:RattleNextHole` / `:RattlePrevHole` | Visit holes from the current remaining-goals report. |
 | `:RattleSuggest` | Preview a source candidate at a reported hole. The menu shows its origin. |
@@ -222,7 +223,7 @@ The [reverse search](../revisit.ts) uses the Rattle traversal behind `:RattleImp
 
 ### Try a replacement
 
-In an answer under `proofs/`, `:RattleGoals!` can report the expected type of a hole such as `?goal`. Place the cursor on it and run `:RattleTry <term>` to check a single-line expression on a temporary snapshot. The command runs the full crate theorem step, so an unrelated error can block a replacement. `:RattleTry! <term>` checks again and applies the edit only on success while the buffer and cursor still match. It never writes to disk or marks the original crate as verified.
+In an answer under `proofs/`, `:RattleGoals!` can report the expected type of a hole such as `?goal`. Place the cursor on it and run `:RattleTry <term>` to check a single-line expression on a temporary snapshot. The command runs the full crate theorem step, so an unrelated error can block a replacement. `:RattleTry! <term>` checks again and applies the edit only on success while the buffer and cursor still match. The [candidate review popup](candidate-review.md) shows the replacement and up to three previous attempts at the same hole. A detached check cannot grant an edit. No preview writes to disk or marks the original crate as verified.
 
 With a private [application observer](../research/application/README.md) in `SIDEFANG_APPLICATION_BUILD`, a rejected preview adds the checker's own answer about that term. It can say that a finished term fits its hole, show the expected and found types of a refusal, or list the goals inside an unfinished term such as `rw p ?rest`. It says *undecided* when the checker leaves anything open. This runs one more trial. It never enables an edit. [ADR 0010](adr/0010-application-evidence.md) explains the limits.
 

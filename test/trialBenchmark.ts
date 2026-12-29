@@ -52,7 +52,7 @@ async function benchmark(workspace: string) {
       : await service.query(root, files, 'src/main.rt', 'impl-Node-sum', false, 47);
     console.log(example, state, Math.round(performance.now() - start), 'ms', result.status);
     assert.equal(state, expected);
-    if ('verified' in result) assert(result.verified, result.status);
+    if ('passed' in result) assert(result.passed, result.status);
     else {
       assert.equal(result.goals.length, 4);
       return result.goals;

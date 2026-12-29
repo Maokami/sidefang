@@ -4,6 +4,17 @@ Start at a Rattle operation. Read its contract and the obligation the compiler g
 
 [Live roadmap and progress](https://github.com/Maokami/sidefang/issues/13) · [Milestones](https://github.com/Maokami/sidefang/milestones) · [Decisions](adr/README.md) · [Releases](https://github.com/Maokami/sidefang/releases)
 
+## Current work
+
+| Milestone | Work and acceptance criteria |
+| --- | --- |
+| [Proof clients and responsive editing](https://github.com/Maokami/sidefang/milestone/6) | [CLI](https://github.com/Maokami/sidefang/issues/61), [overlapping edits](https://github.com/Maokami/sidefang/issues/62), [Foundation origins](https://github.com/Maokami/sidefang/issues/63), [cursor latency](https://github.com/Maokami/sidefang/issues/64) and [operation corpus](https://github.com/Maokami/sidefang/issues/68) |
+| [Agent sessions and proof review](https://github.com/Maokami/sidefang/milestone/7) | [Read-only agent sessions](https://github.com/Maokami/sidefang/issues/65), [candidate review](https://github.com/Maokami/sidefang/issues/66) and [checked state transitions](https://github.com/Maokami/sidefang/issues/67) |
+
+The [retained checker gate](https://github.com/Maokami/sidefang/issues/37) stays separate. It needs a second compatible compiler revision. A [draft import](foundation.md) also cannot settle live parity with the [upstream report](https://github.com/rattle-foundation/rattle/issues/820). The [candidate policy](../research/candidate-policy/README.md) is an independently checked experiment.
+
+## Release sequence
+
 Versions below are targets. Each linked issue owns its acceptance criteria, dependencies and current state. The [v0.5.0 walkthrough](https://github.com/Maokami/sidefang/blob/v0.5.0/docs/neovim.ko.md) is the starting point.
 
 ## P0 · [v0.6.0 · Proof Workbench](https://github.com/Maokami/sidefang/milestone/1)
@@ -33,6 +44,8 @@ Carry a goal from the compiler to the editor with its origin, context and scope 
 - [Check freshness and scope transitions in Rattle and AnTT](https://github.com/Maokami/sidefang/issues/25).
 - [Preserve full contexts through replay and comparison](https://github.com/Maokami/sidefang/issues/26), including duplicate and withdrawn facts.
 - [Check edited answers in under a second](https://github.com/Maokami/sidefang/issues/37). The [optional worker](adr/0011-held-trial.md) met the [warm edit target](research/incremental-checking.md#edits-through-a-held-trial) for one open expression on both pinned fixtures. Startup is expensive. Keep the ordinary path available and repeat on a second supported upstream revision before closing the gate. [Cursor navigation](research/check-latency.md) is measured separately.
+
+The [second operation corpus](research/operation-links-v2.md) tracks async and repeated expressions separately. The [CLI preview](cli.md) shares proof queries with the editor. The [Foundation adapters](foundation.md) read imported reports offline. Integrating a live origins producer still requires a pinned compiler sample and editor parity tests. See [production criteria](research/tooling-architecture.md#release-criteria-and-execution-order).
 
 ## P3 · [v0.9.0 · Semantic proof explorer](https://github.com/Maokami/sidefang/milestone/4)
 

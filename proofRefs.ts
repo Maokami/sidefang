@@ -1,4 +1,5 @@
 import type { Location } from 'vscode-languageserver/node';
+import type { Source } from './language';
 import type { Graph } from './navigation';
 import { localBinding, shadowed } from './proofContext';
 
@@ -10,6 +11,91 @@ function parameters(body: string, offset: number, args = '') {
   const bound = (lambda?.[1] ?? args).trim();
   const binder = bound.split(/\s+/)[0] || undefined;
   return { binder, bound, expression: offset + (lambda?.[0].length ?? 0) };
+}
+
+// Only peel simple outer lets. A record in an initializer, application or
+// projection is not itself the answer. Never search ahead for a likely record.
+function answerRecord(file: Source, at: number, until: number) {
+  const lets: string[] = [];
+  const binding = /let\s+([\p{L}_][\p{L}\p{N}_'-]*)\s+=\s+/uy;
+  const token = /[^\s(){}⦃⦄.,;]+|[(){}⦃⦄.,;]/gu;
+  while (at < until) {
+    binding.lastIndex = at;
+    const m = binding.exec(file.text);
+    if (!m) break;
+    lets.push(m[1]);
+    const value = binding.lastIndex;
+    token.lastIndex = value;
+    let previous: string | undefined;
+    for (;;) {
+      const part = token.exec(file.text);
+      if (!part || part.index >= until) return;
+      const end = file.pairs.get(part.index);
+      if (end !== undefined) {
+        token.lastIndex = end + 1;
+        previous = file.text[end];
+        continue;
+      }
+      if (part[0] === 'in' && /\s/.test(file.text[part.index - 1])) {
+        if (!previous || previous === '.') return;
+        at = token.lastIndex;
+        while (at < until && /\s/.test(file.text[at])) at++;
+        break;
+      }
+      if (/^(?:let|=|[(){}⦃⦄,;])$/.test(part[0])) return;
+      previous = part[0];
+    }
+  }
+  const head = /^record\s*\{/.exec(file.text.slice(at, until));
+  if (!head) return;
+  const start = at + head[0].length;
+  const end = file.pairs.get(start - 1);
+  if (end === undefined || end >= until) return;
+  const tail = file.text.slice(end + 1, until).trimStart();
+  if (tail.startsWith('.') || (lets.length && tail)) return;
+  return { start, end, lets };
+}
+
+function* recordFields(file: Source, start: number, end: number) {
+  let from = start;
+  for (let i = start; i <= end; i++) {
+    if (i !== end && file.text[i] !== ';') {
+      i = file.pairs.get(i) ?? i;
+      continue;
+    }
+    const field = file.text.slice(from, i);
+    const head = /^\s*([\w-]+)\s*=\s*/.exec(field);
+    if (head) {
+      const name = head[1];
+      const start = from + head[0].indexOf(name);
+      const offset = from + head[0].length;
+      const body = file.text.slice(offset, i);
+      const loc = { uri: file.doc.uri, range: file.range(start, name.length) };
+      yield { file, offset, body, name, loc, start, end: i };
+    }
+    from = i + 1;
+  }
+}
+
+// Navigation can show fields from several pattern equations. Only answerFields
+// below can identify a unique equation and bind its parameters for a proof.
+export function recordSites(file: Source, at: number, until: number) {
+  const sites = [];
+  for (let i = at; i < until; i++) {
+    if (file.text[i] !== '=' || !/\s/.test(file.text[i - 1])) {
+      i = file.pairs.get(i) ?? i;
+      continue;
+    }
+    let rhs = i + 1;
+    while (rhs < until && /\s/.test(file.text[rhs])) rhs++;
+    const record = answerRecord(file, rhs, until);
+    if (!record) return [];
+    for (const { body, name, loc } of recordFields(file, record.start, record.end)) {
+      if (body.startsWith('λ')) sites.push({ name, loc });
+    }
+    i = record.end;
+  }
+  return sites;
 }
 
 export function answerFields(answer: Owner['answers'][number], given = false) {
@@ -26,6 +112,8 @@ export function answerFields(answer: Owner['answers'][number], given = false) {
   if (equations.length !== 1) return [];
   const [eq] = equations;
   const rhs = at + eq.index + eq[0].length;
+  const args = eq[2].trim() ? eq[2].trim().split(/\s+/) : [];
+  const outer = args.map(name => ({ name, kind: 'parameter' as const }));
   if (named) {
     const name = symbol.name.slice(ownerKey.length + 1);
     const start = at + eq.index + eq[1].length;
@@ -39,44 +127,24 @@ export function answerFields(answer: Owner['answers'][number], given = false) {
         offset: rhs,
         body,
         ...parameters(body, rhs, eq[2]),
+        outer,
         loc: { uri: file.doc.uri, range: file.range(start, symbol.name.length) },
       },
     ];
   }
-  const head = /^record\s*\{/.exec(file.text.slice(rhs, until));
-  if (!head) return [];
-  const start = rhs + head[0].length;
-  const end = file.pairs.get(start - 1);
-  if (end === undefined || end >= until) return [];
+  const result = answerRecord(file, rhs, until);
+  if (!result) return [];
+  const { start, end, lets } = result;
+  const bindings = [...outer, ...lets.map(name => ({ name, kind: 'let' as const }))];
   const matches = [];
-  let from = start;
-  for (let i = start; i <= end; i++) {
-    if (i !== end && file.text[i] !== ';') {
-      i = file.pairs.get(i) ?? i;
-      continue;
-    }
-    const field = file.text.slice(from, i);
-    const head = /^\s*([\w-]+)\s*=\s*/.exec(field);
-    if (head) {
-      const name = head[1];
-      const start = from + head[0].indexOf(name);
-      const offset = from + head[0].length;
-      const body = file.text.slice(offset, i);
-      const loc = { uri: file.doc.uri, range: file.range(start, name.length) };
-      const params = parameters(body, offset);
-      matches.push({
-        file,
-        offset,
-        body,
-        name,
-        loc,
-        start,
-        end: i,
-        ...params,
-        bound: (eq[2] + ' ' + params.bound).trim(),
-      });
-    }
-    from = i + 1;
+  for (const field of recordFields(file, start, end)) {
+    const params = parameters(field.body, field.offset);
+    matches.push({
+      ...field,
+      ...params,
+      outer: bindings,
+      bound: [eq[2], ...lets, params.bound].join(' ').trim(),
+    });
   }
   return matches;
 }

@@ -1,0 +1,107 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Sidefang CLI v1 response",
+  "type": "object",
+  "required": ["schema", "status"],
+  "properties": {
+    "schema": { "const": "sidefang.cli.v1" },
+    "status": {
+      "enum": [
+        "configured", "incomplete", "reported", "none", "unresolved", "ambiguous",
+        "passed", "rejected", "inconclusive", "verified", "failed", "detached",
+        "imported", "focus", "span", "missing-digest", "stale", "unavailable", "error"
+      ]
+    },
+    "message": { "type": "string" },
+    "proofState": {
+      "enum": ["invalidated", "generated", "remaining", "empty", "detached", "crate", "failed", "preview"]
+    },
+    "verified": { "type": "boolean" },
+    "focus": { "$ref": "#/$defs/strings" },
+    "goals": { "type": "array" },
+    "owner": { "type": "string" },
+    "detached": { "type": "boolean" },
+    "diagnostics": { "type": "array" }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "status": { "const": "verified" } } },
+      "then": {
+        "required": ["verified", "proofState", "scope", "dependencies"],
+        "properties": {
+          "verified": { "const": true }, "proofState": { "const": "crate" },
+          "scope": { "const": "crate" }, "dependencies": { "const": "contracts" }
+        }
+      },
+      "else": {
+        "properties": { "verified": { "const": false }, "proofState": { "not": { "const": "crate" } } }
+      }
+    },
+    {
+      "if": { "properties": { "status": { "enum": ["passed", "rejected", "inconclusive"] } } },
+      "then": {
+        "required": ["proofState", "scope", "range"],
+        "properties": {
+          "proofState": { "const": "preview" }, "scope": { "const": "temporary" },
+          "range": { "$ref": "#/$defs/range" }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "status": { "const": "reported" } } },
+      "then": {
+        "required": ["owner", "proofState", "focus", "goals", "diagnostics", "detached"],
+        "properties": {
+          "goals": { "minItems": 1, "items": { "$ref": "#/$defs/goal" } },
+          "proofState": { "enum": ["generated", "remaining", "detached"] }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "status": { "const": "imported" } } },
+      "then": {
+        "required": ["source", "version", "freshness", "summary", "goals", "diagnostics"],
+        "properties": {
+          "source": { "const": "foundation/prove" }, "version": { "const": 1 },
+          "freshness": { "const": "unknown" },
+          "summary": {
+            "type": "object", "required": ["verdict"],
+            "properties": { "verdict": { "enum": ["proved", "failed", "refused", "timed_out"] } }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "status": { "enum": ["focus", "span", "missing-digest"] } } },
+      "then": {
+        "required": ["source", "format", "goals"],
+        "properties": { "source": { "const": "foundation/obligations-draft" }, "format": { "const": 1 } }
+      }
+    }
+  ],
+  "$defs": {
+    "strings": { "type": "array", "items": { "type": "string" } },
+    "position": {
+      "type": "object", "required": ["line", "character"],
+      "properties": { "line": { "type": "integer", "minimum": 0 }, "character": { "type": "integer", "minimum": 0 } }
+    },
+    "range": {
+      "type": "object", "required": ["start", "end"],
+      "properties": { "start": { "$ref": "#/$defs/position" }, "end": { "$ref": "#/$defs/position" } }
+    },
+    "location": {
+      "type": "object", "required": ["uri", "range"],
+      "properties": {
+        "uri": { "type": "string" }, "range": { "$ref": "#/$defs/range" }, "anchor": { "$ref": "#/$defs/position" }
+      }
+    },
+    "goal": {
+      "type": "object", "required": ["name", "line", "claim"],
+      "properties": {
+        "name": { "type": "string" }, "line": { "type": "integer", "minimum": 0 }, "claim": { "type": "string" },
+        "source": { "$ref": "#/$defs/location" }, "proof": { "$ref": "#/$defs/location" },
+        "facts": { "$ref": "#/$defs/strings" }, "given": { "$ref": "#/$defs/strings" }, "hints": { "$ref": "#/$defs/strings" }
+      }
+    }
+  }
+}
