@@ -111,8 +111,8 @@ async function run(workspace: string, fixture: string[]) {
   fs.writeFileSync(answer, original);
   files = sources();
   const start = performance.now();
-  const verified = await service.verify(root, files, 'src/main.rt');
-  assert(verified.verified, verified.status);
+  const checked = await service.verify(root, files, 'src/main.rt');
+  assert(checked.passed, checked.status);
   sample(name + '/verify', start, 'fresh', name + '/verify');
   fs.appendFileSync(main, '\n// Superseded edit\n');
   files = sources();

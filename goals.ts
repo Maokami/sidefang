@@ -399,7 +399,7 @@ export class ProofGoals {
         return {
           status: 'Theorem check failed · ' + reason.slice(0, 800) +
             (detached ? ' · detached snapshot, BUILD not used' : ''),
-          evidence, detached, verified: false, rejected: isRejection(result.failure),
+          evidence, detached, passed: false, rejected: isRejection(result.failure),
         };
       }
       return {
@@ -407,10 +407,10 @@ export class ProofGoals {
           'Crate theorem checked for compiler-selected obligations under dependency contracts · no executable verdict' +
           (result.detached ? ' · detached snapshot, BUILD not used' : ''),
         detached: result.detached,
-        verified: true,
+        passed: true,
       };
     } catch (error) {
-      return { status: String(error), verified: false };
+      return { status: String(error), passed: false };
     }
   }
 

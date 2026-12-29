@@ -135,8 +135,8 @@ test('retry errors and run the full theorem check independently on every explici
   const query = () => service.query('/project', sources(), file, 'add', true, 7);
   assert.ok(!('lines' in (await query())));
   assert.deepEqual((await query()).lines, []);
-  assert.equal((await service.verify('/project', sources(), file)).verified, false);
-  assert.equal((await service.verify('/project', sources(), file)).verified, true);
+  assert.equal((await service.verify('/project', sources(), file)).passed, false);
+  assert.equal((await service.verify('/project', sources(), file)).passed, true);
   assert.deepEqual(modes, ['remaining', 'remaining', 'verify', 'verify']);
 });
 
@@ -194,8 +194,8 @@ test('only completed generated trials survive ordinary answer edits', async (t) 
   files[1] = add('proofs/Nodes', 'second');
   assert.equal((await query()).reused, true);
   assert.equal((await query(true)).reused, false);
-  assert.ok((await service.verify('/project', files, file)).verified);
-  assert.ok((await service.verify('/project', files, file)).verified);
+  assert.ok((await service.verify('/project', files, file)).passed);
+  assert.ok((await service.verify('/project', files, file)).passed);
   assert.deepEqual(modes, ['generated', 'remaining', 'remaining', 'verify', 'verify']);
   for (const name of [
     'proofs/Invariants',
@@ -270,7 +270,7 @@ test('detached snapshots disclose scope and configured BUILD roots constrain ope
   assert.match((await verify()).status, /detached/);
   fs.writeFileSync(path.join(root, 'BUILD'), 'rattle_binary(name = "example")');
   process.env.PROOFLINE_WORKSPACE = root;
-  assert.equal((await verify()).verified, false);
+  assert.equal((await verify()).passed, false);
   assert.equal(calls, 1);
   fs.writeFileSync(path.join(root, 'BUILD'), 'rattle_library(name = "example")');
   assert.equal((await verify()).detached, false);
@@ -303,11 +303,11 @@ test('checking a candidate leaves the original trial snapshot and diagnostics re
   const query = () => service.query('/project', files, file, 'f', true, 1);
   assert.equal((await query()).reused, false);
   const attempt = () => service.verify('/project', files, proof, { file: proof, text: 'refl' });
-  assert.ok((await attempt()).verified);
-  assert.ok((await attempt()).verified);
+  assert.ok((await attempt()).passed);
+  assert.ok((await attempt()).passed);
   assert.equal((await query()).reused, true);
   assert.equal(files[1].doc.getText(), '?hole');
-  assert.equal((await service.verify('/project', files, file, { file, text: '' })).verified, false);
+  assert.equal((await service.verify('/project', files, file, { file, text: '' })).passed, false);
   assert.deepEqual(calls, ['remaining:?hole', 'verify:refl', 'verify:refl']);
 });
 
@@ -360,11 +360,11 @@ test('a crate check tells a rejection from a failed run', async (t) => {
     return { all: [], failure: outcomes.shift() };
   });
   const verify = async () => {
-    const { verified, rejected } = await service.verify('/project', sources(), file);
-    return { verified, rejected };
+    const { passed, rejected } = await service.verify('/project', sources(), file);
+    return { passed, rejected };
   };
-  assert.deepEqual(await verify(), { verified: false, rejected: true });
-  assert.deepEqual(await verify(), { verified: false, rejected: false });
-  assert.deepEqual(await verify(), { verified: true, rejected: undefined });
-  assert.deepEqual(await verify(), { verified: false, rejected: undefined });
+  assert.deepEqual(await verify(), { passed: false, rejected: true });
+  assert.deepEqual(await verify(), { passed: false, rejected: false });
+  assert.deepEqual(await verify(), { passed: true, rejected: undefined });
+  assert.deepEqual(await verify(), { passed: false, rejected: undefined });
 });

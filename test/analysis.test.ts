@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { URI } from 'vscode-uri';
 import { TextDocument } from 'vscode-languageserver-textdocument';
-import { crateIndex } from '../analysis';
+import { crateIndex, theoremVerdict } from '../analysis';
 import { scan } from '../language';
 
 test('strict snapshots re-read disk, preserve identical overlay revisions and notice new inputs', (t) => {
@@ -99,4 +99,13 @@ test('source navigation cannot change a trial revision by visiting another input
   graph(root, changed);
   assert.notEqual(graph(root, changed, true), original);
   assert.ok(revision() > id);
+});
+
+test('only a current attached theorem can report verified', () => {
+  for (const live of [3, 4]) for (const current of [true, false]) {
+    for (const attached of [true, false]) for (const passed of [true, false]) {
+      const result = theoremVerdict(live, 3, current, attached, passed);
+      assert.equal(result.verified, live === 3 && current && attached && passed);
+    }
+  }
 });

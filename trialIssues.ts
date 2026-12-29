@@ -2,11 +2,10 @@ import type { Range } from 'vscode-languageserver/node';
 import { anttBoundary, type TextDiagnostic } from './language';
 
 export type TrialIssue = { file: string; diagnostic: TextDiagnostic };
-export type CandidateEvidence = {
-  kind: 'atCandidate' | 'otherHoles' | 'inconclusive';
-  // These ranges refer to the temporary overlay, never the open buffer.
-  issues: TrialIssue[];
-};
+// These ranges refer to the temporary overlay, never the open buffer.
+export type CandidateEvidence =
+  | { kind: 'atCandidate'; issues: [TrialIssue, ...TrialIssue[]] }
+  | { kind: 'otherHoles' | 'inconclusive'; issues: TrialIssue[] };
 
 export function isHole(line: string, start: number, end: number) {
   return Number.isInteger(start) && Number.isInteger(end) && start >= 0 && start < end &&

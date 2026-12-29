@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { URI } from 'vscode-uri';
-import { configureEnvironment, crateIndex, holeAt, substitute, validTerm } from './analysis';
+import { configureEnvironment, crateIndex, holeAt, substitute, validTerm, theoremVerdict } from './analysis';
 import { Compiler } from './compiler';
 import { evidence } from './engine/host';
 import { parseFoundationObligations, parseFoundationProve, selectFoundationGoals } from './foundation';
@@ -126,12 +126,12 @@ async function run(input: ReturnType<typeof options>) {
   const root = fs.realpathSync(input.crate ?? '.');
   const index = crateIndex();
   const before = index.graph(root, undefined, true);
-  const live = () => index.graph(root, undefined, true) === before;
   const revision = index.revision();
+  const live = () => index.graph(root, undefined, true) === before && index.revision() === revision;
   const scope = { revision, owner: 0 };
   const stale = () => result(2, 'stale', { proofState: 'invalidated' });
   const trials = new ProofGoals();
-  const driver = process.env.PROOFLINE_DRIVER;
+  const driver = command === 'try' || command === 'verify' ? undefined : process.env.PROOFLINE_DRIVER;
   const compiler = driver && path.isAbsolute(driver) ? new Compiler(driver) : undefined;
   try {
     if (command === 'verify') {
@@ -140,8 +140,8 @@ async function run(input: ReturnType<typeof options>) {
       if (entries.length !== 1) throw Error('Expected a unique src/main.rt or src/lib.rt');
       const checked = await trials.verify(root, before.files, entries[0]);
       if (!live()) return stale();
-      const proofState = evidence(scope, scope, 'theorem', checked.detached === false, Number(checked.verified));
-      const verified = proofState === 'crate' && checked.verified;
+      const { proofState, verified } = theoremVerdict(index.revision(), revision, true,
+        checked.detached === false, checked.passed);
       const failed = checked.rejected && checked.detached === false;
       return result(verified ? 0 : failed ? 1 : 2,
         verified ? 'verified' : failed ? 'failed' : checked.detached ? 'detached' : 'unavailable',
@@ -164,16 +164,17 @@ async function run(input: ReturnType<typeof options>) {
       const text = substitute(file.doc, range, term!);
       const checked = await trials.verify(root, before.files, name, { file: name, text, range });
       if (!live()) return stale();
-      const passed = checked.detached === false && checked.verified;
+      const passed = checked.detached === false && checked.passed;
       const rejected = checked.detached === false && checked.evidence?.kind === 'atCandidate';
-      const proofState = evidence(scope, scope, 'preview', checked.detached === false, Number(passed));
+      const proofState = evidence({ revision: index.revision(), owner: 0 }, scope, 'preview',
+        checked.detached === false, Number(passed));
       return result(passed ? 0 : rejected ? 1 : 2, passed ? 'passed' : rejected ? 'rejected' : 'inconclusive',
         { proofState, scope: 'temporary', range, message: checked.status, evidence: checked.evidence });
     }
 
     const owner = { revision, owner: reply.ownerOrdinal };
-    const proofState = evidence(owner, owner, remaining ? 'remaining' : 'generated',
-      reply.detached === false, reply.goals.length);
+    const proofState = evidence({ revision: index.revision(), owner: reply.ownerOrdinal }, owner,
+      remaining ? 'remaining' : 'generated', reply.detached === false, reply.goals.length);
     const focus = reply.focus;
     const atCursor = reply.goals.filter(g => focus.includes(g.name) && g.observation);
     const selected = command === 'goals' ? reply.goals : atCursor;

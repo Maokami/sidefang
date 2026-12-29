@@ -10,6 +10,7 @@ import { snapshot } from './compiler';
 import * as navigation from './navigation';
 import { toolchainIdentity } from './trialSession';
 import { isHole } from './trialIssues';
+import { evidence } from './engine/host';
 
 export function configureEnvironment() {
   // Older driver and trial subprocesses still read the original environment keys.
@@ -198,4 +199,10 @@ export function substitute(doc: TextDocument, range: Range, term: string) {
 
 export function validTerm(term: string) {
   return !!term.trim() && term.length <= 8192 && !/[\r\n\0]/.test(term);
+}
+
+export function theoremVerdict(live: number, issued: number, current: boolean, attached: boolean, passed: boolean) {
+  const proofState = evidence({ revision: live, owner: 0 }, { revision: issued, owner: 0 },
+    current ? 'theorem' : 'invalidate', attached, Number(passed));
+  return { proofState, verified: proofState === 'crate' };
 }

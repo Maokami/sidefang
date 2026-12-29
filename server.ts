@@ -27,7 +27,7 @@ import { fieldAt, proofField, proofRefs } from './proofRefs';
 import { proofSearch, termDefinitions } from './proofSearch';
 import { ProofGoals } from './goals';
 import { describeApplication, observerBuild, type ApplicationEvidence } from './application';
-import { configureEnvironment, crateIndex, holeAt, substitute, validTerm } from './analysis';
+import { configureEnvironment, crateIndex, holeAt, substitute, validTerm, theoremVerdict } from './analysis';
 
 configureEnvironment();
 
@@ -355,14 +355,13 @@ connection.onRequest<ProofReply, never>('proofline/verify', async (p: { textDocu
   const before = graph(file, true);
   if (p.revision !== undefined && p.revision !== revision)
     return { verified: false, stale: true, status: 'Sources changed, refresh goals' };
-  const issued = { revision, owner: 0 };
+  const issued = revision;
   const result = await trials.verify(root, before.files, name);
   const current = opened.get(file.doc.uri) === file && graph(file, true) === before;
-  const proofState = evidence({ revision, owner: 0 }, issued, current ? 'theorem' : 'invalidate',
-    result.detached === false, Number(result.verified));
+  const { verified, proofState } = theoremVerdict(revision, issued, current, result.detached === false, result.passed);
   if (proofState === 'invalidated')
     return { verified: false, stale: true, proofState, revision, status: 'Sources changed, retry' };
-  return { ...result, revision, proofState };
+  return { status: result.status, detached: result.detached, rejected: result.rejected, verified, revision, proofState };
 });
 
 function reportedHole(file: Source, position: Position) {
@@ -391,9 +390,9 @@ connection.onRequest<ProofReply, never>('proofline/suggestions', (p: TextDocumen
 // without accepting it. A failed observation only says so.
 async function applicationAt(
   before: navigation.Graph, file: Source, position: Position, proof: string, range: Range, term: string,
-  result: { verified: boolean; detached?: boolean; evidence?: unknown },
+  result: { passed: boolean; detached?: boolean; evidence?: unknown },
 ): Promise<{ lines: string[]; application?: ApplicationEvidence }> {
-  if (!observerBuild() || result.verified || !result.evidence || result.detached !== false) return { lines: [] };
+  if (!observerBuild() || result.passed || !result.evidence || result.detached !== false) return { lines: [] };
   const owner = navigation.focus(before, file, file.doc.offsetAt(position));
   const prefix = owner && before.keys[before.functions.indexOf(owner)];
   if (!prefix || before.keys.indexOf(prefix) !== before.keys.lastIndexOf(prefix)) return { lines: [] };
@@ -429,9 +428,9 @@ connection.onRequest<ProofReply, never>(
     return {
       status: ['Temporary proof candidate · ' + result.status, ...seen.lines].join('\n'),
       application: seen.application,
-      proofState: evidence({ revision, owner: 0 }, issued, 'preview', result.detached === false, Number(result.verified)),
+      proofState: evidence({ revision, owner: 0 }, issued, 'preview', result.detached === false, Number(result.passed)),
       evidence: result.evidence,
-      edit: result.verified ? { range, newText: p.term } : undefined,
+      edit: result.passed ? { range, newText: p.term } : undefined,
     };
   },
 );
