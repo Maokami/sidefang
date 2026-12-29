@@ -119,15 +119,9 @@ export function answerScope(graph: Graph, file: Source, at: number): Scope | und
   const frames = enclosing(file, field.offset, at - prefix.length);
   if (!frames) return;
   const locals: Binding[] = [];
-  // field.bound includes the first lambda, which is parsed again with the body.
-  const lambda =
-    field.expression > field.offset
-      ? field.body.slice(1, field.expression - field.offset - 1).trim()
-      : '';
-  const args = field.bound.slice(0, field.bound.length - lambda.length).trim();
-  for (const name of args ? args.split(/\s+/) : []) {
-    if (!isName(name)) return;
-    if (name !== '_') locals.push({ name, kind: 'parameter' });
+  for (const binding of field.outer) {
+    if (!isName(binding.name)) return;
+    if (binding.name !== '_') locals.push(binding);
   }
   for (const frame of frames) if (!bind(frame, locals)) return;
   const visible = new Map<string, Binding>();

@@ -27,6 +27,7 @@ type Span = [number, number];
 export const docs: Record<string, string> = {
   requires: 'Precondition proved by every verified caller.',
   ensures: 'Postcondition on normal return. Use result for the returned value.',
+  canceled: 'Postcondition on cancellation of a future.',
   result: 'Returned value in an ensures clause.',
   now: 'Value behind a shared reference.',
   old: 'Value behind a mutable reference on entry.',
@@ -42,10 +43,13 @@ export const docs: Record<string, string> = {
   simp: 'Simplify using the supplied lemmas.',
 };
 const rtWords =
-  'fn pub impl trait struct enum mod type const static use as let mut match if else while loop for in return break continue async await unsafe move self Self where pin level requires ensures total_if panics_only_if ghost prove never_panics total partial unconfined';
+  'fn pub impl trait struct enum mod type const static use as let mut match if else while loop for in return break continue async await unsafe move self Self where pin level requires ensures canceled total_if panics_only_if ghost prove never_panics total partial unconfined';
 const proofWords =
   'abbrev pub unfoldable unfolding unfold data record mod where from use as instance ruleset axiom Type elim let in grind grind_qf omega rw simp grw cc search hlevel only first_of absurd';
 const clauses = /\b(?:requires|ensures|ghost|prove!|total_if|panics_only_if)\s*[^{};]*$/;
+// Unlike requires/ensures, these clause names are also legal identifiers.
+const contextualClause =
+  /(?:^|[\r\n)}|]|\basync(?:\s+move)?|\)\s*->[^{};]*)\s*(?:canceled|always|spec)(?:\s+[\p{L}_][\p{L}\p{N}_]*)?\s*$/u;
 const close = new Map([
   ['(', ')'],
   ['[', ']'],
@@ -70,6 +74,54 @@ const kinds: Record<string, S> = {
   record: S.Struct,
   ruleset: S.Object,
 };
+
+function contains(spans: Span[], i: number) {
+  let lo = 0, hi = spans.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (spans[mid][1] < i) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo < spans.length && spans[lo][0] <= i;
+}
+
+// The compiler can attribute a closure/async creation to its enclosing function,
+// but operations inside have a different owner. Record disjoint body ranges once.
+function nestedBodies(text: string, pairs: Map<number, number>, inProof: (i: number) => boolean) {
+  const spans: Span[] = [];
+  const intro = /\basync\b(?:\s+move\b)?|\|\||\|/g;
+  const boundary = /(?:^|[=([{,:;]|=>|\b(?:move|return|async))\s*$/;
+  const signature = /^\s*(?:->|(?:requires|ensures|canceled|always|spec|total_if|panics_only_if|ghost)\b)/;
+  for (let m; (m = intro.exec(text)); ) {
+    if (inProof(m.index)) continue;
+    const asyncBlock = m[0].startsWith('async');
+    let start = intro.lastIndex;
+    if (!asyncBlock) {
+      // A logical or bitwise OR follows an operand, not an expression boundary.
+      if (!boundary.test(text.slice(Math.max(0, m.index - 128), m.index))) continue;
+      if (m[0] === '|') {
+        const args = /^[^|;{}]*\|/.exec(text.slice(start));
+        if (!args) continue;
+        start += args[0].length;
+      }
+    }
+    const header = signature.test(text.slice(start));
+    if (asyncBlock && !header && !/^\s*\{/.test(text.slice(start))) continue;
+    let i = start;
+    while (i < text.length && !',;)]}'.includes(text[i])) {
+      if ((asyncBlock || header) && text[i] === '{' && !inProof(i + 1)) {
+        i = (pairs.get(i) ?? text.length) + 1;
+        break;
+      }
+      i = (pairs.get(i) ?? i) + 1;
+    }
+    if (i > start) {
+      spans.push([start, i - 1]);
+      intro.lastIndex = i;
+    }
+  }
+  return spans;
+}
 
 // Keep UTF-16 offsets unchanged when hiding non-code from the index.
 export function scan(doc: TextDocument) {
@@ -127,7 +179,8 @@ export function scan(doc: TextDocument) {
       } else i += end.length;
     } else {
       if (close.has(c)) {
-        const contract = !proof && c === '{' && clauses.test(raw.slice(Math.max(0, i - 150), i));
+        const prefix = !proof && c === '{' && raw.slice(Math.max(0, i - 150), i);
+        const contract = !!prefix && (clauses.test(prefix) || contextualClause.test(prefix));
         stack.push({ at, end: close.get(c)!, contract });
         if (contract) {
           proof = true;
@@ -156,17 +209,8 @@ export function scan(doc: TextDocument) {
     last = b;
   }
   text += raw.slice(last);
-  function inProof(i: number) {
-    if (!rt) return true;
-    let lo = 0,
-      hi = contracts.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >>> 1;
-      if (contracts[mid][1] < i) lo = mid + 1;
-      else hi = mid;
-    }
-    return lo < contracts.length && contracts[lo][0] <= i;
-  }
+  const inProof = (i: number) => !rt || contains(contracts, i);
+  const nested = rt ? nestedBodies(text, pairs, inProof) : [];
   const symbols: Declaration[] = [],
     functions = [],
     locals: (Pick<Declaration, 'name' | 'selectionRange' | 'detail' | 'kind'> & {
@@ -303,6 +347,7 @@ export function scan(doc: TextDocument) {
     symbols,
     diagnostics,
     inProof,
+    inNestedBody: (i: number) => contains(nested, i),
     tokens,
     hidden,
     locals,

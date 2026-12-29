@@ -117,8 +117,10 @@ export function stepAnchor(owner: Owner, step: Step, steps: Step[]) {
     : step.kind === 'loop' ? /\b(?:while|loop|for)\b/g
     : /[+*%\-/]=?|<<|>>/g;
   for (const match of text.matchAll(marker)) {
+    if (owner.file.inProof(start + match.index) || owner.file.inNestedBody(start + match.index)) continue;
     const pos = doc.positionAt(start + match.index);
     if (operationAtCursor(steps, pos)?.range === step.range) return pos;
   }
-  if (operationAtCursor(steps, step.range.start)?.range === step.range) return step.range.start;
+  if (!owner.file.inNestedBody(start) && !owner.file.inProof(start) &&
+      operationAtCursor(steps, step.range.start)?.range === step.range) return step.range.start;
 }

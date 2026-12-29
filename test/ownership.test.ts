@@ -1,0 +1,125 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import test from 'node:test';
+import { TextDocument } from 'vscode-languageserver-textdocument';
+import { ProofGoals } from '../goals';
+import { Workbench } from '../workbench';
+import { answerScope } from '../answerScope';
+import { scan } from '../language';
+import { focus, index, operationAt, origin, related } from '../navigation';
+import { fieldAt, proofField, proofRefs } from '../proofRefs';
+import { stepAnchor } from '../operations';
+
+function source(name: string, text: string) {
+  return scan(TextDocument.create('file:///example/' + name, name.endsWith('.rt') ? 'rattle' : 'antt', 1, text));
+}
+function program(name: string, file: string) {
+  return source(file, readFileSync(join(process.env.RATTLE_ROOT!, 'rattle/tests/programs', name, file), 'utf8'));
+}
+const upstream = { skip: !process.env.RATTLE_ROOT };
+
+test('cancellation clauses and let-bound proof records in cancel', upstream, () => {
+  const rt = program('cancel', 'src/main.rt');
+  const proof = program('cancel', 'proofs/Callers.antt');
+  const graph = index([rt, proof, program('cancel', 'proofs/Tickets.antt')]);
+  const ticket = rt.text.indexOf('*next +=');
+  const owner = focus(graph, rt, ticket)!;
+  assert.equal(owner.path, 'take_ticket');
+  assert.equal(proofField(owner, 'overflow_add-next')!.loc.range.start.line + 1, 13);
+  assert.equal(proofField(owner, 'overflow_sub-result')!.loc.range.start.line + 1, 14);
+  assert.equal(focus(graph, rt, rt.text.indexOf('first + second'))?.path, 'take_two');
+  assert.ok(rt.inProof(rt.text.indexOf('canceled { next.new') + 'canceled { '.length));
+  assert.ok(related(graph, rt, ticket).some(site => site.kind === 'contract' && site.label === 'canceled'));
+  const poll = focus(graph, rt, rt.text.indexOf('polls -= 1'))!;
+  const answer = proofField(poll, 'overflow_sub-polls')!;
+  assert.equal(answer.file, proof);
+  assert.equal(answer.loc.range.start.line + 1, 36);
+  assert.equal(fieldAt(poll, proof, answer.expression)?.name, 'overflow_sub-polls');
+  assert.deepEqual(proofRefs(graph, poll, 'overflow_sub-polls').map(ref => ref.label), ['known.loop-polls-test.is']);
+});
+
+test('async body does not inherit the call or block creation goal', upstream, () => {
+  const file = program('blocks', 'src/main.rt');
+  const graph = index([file, program('blocks', 'proofs/Lib.antt')]);
+  assert.equal(focus(graph, file, file.text.indexOf('run(async'))?.path, 'main');
+  assert.equal(focus(graph, file, file.text.indexOf('async move'))?.path, 'main');
+  assert.equal(focus(graph, file, file.text.lastIndexOf('+')), undefined);
+  assert.equal(focus(graph, file, file.text.indexOf('nothing().await')), undefined);
+});
+
+test('thread closures and effect clauses respect function boundaries', upstream, () => {
+  for (const [programName, name, clause, outside, inside] of [
+    ['local', 'main', 'ensures', '40 + 4', 'visit()'],
+    ['printers', 'main', 'always', 'io::stdout_session', 'say(other'],
+    ['endless', 'start_worker', 'spec', 'thread::spawn_endless', 'serve()'],
+  ]) {
+    const file = program(programName, 'src/main.rt');
+    const graph = index([file]);
+    const at = file.text.indexOf(outside);
+    assert.equal(focus(graph, file, at)?.path, name, programName);
+    assert.ok(related(graph, file, at).some(s => s.kind === 'contract' && s.label === clause));
+    const body = file.text.lastIndexOf(inside);
+    assert.ok(body >= 0 && file.inNestedBody(body), programName);
+    assert.equal(focus(graph, file, body), undefined);
+  }
+});
+
+test('nested bodies cannot supply operation hints or anchors to the enclosing function', async () => {
+  const text = [
+    'async fn push(canceled: bool) {',
+    '  if canceled || ready { before(); }',
+    '  let f = |x: u8| x + 1;',
+    '  call(move || { n += 1; while wait {} }, |y| y * 3);',
+    '  let a = async move ensures { result ≡ 2 } { helper() + 1 };',
+    '  let b = async { run() };',
+    '  after();',
+    '}',
+  ].join('\n');
+  const file = source('src/lib.rt', text);
+  const proof = source('proofs/Lib.antt', 'pub push : push-needs\npush = record { overflow_add-n = λ _. refl }');
+  const graph = index([file, proof]);
+  const owner = graph.functions[0];
+  for (const word of ['before', 'call(', 'async move', 'after'])
+    assert.equal(focus(graph, file, text.indexOf(word)), owner, word);
+  for (const word of ['x +', 'n +=', 'wait', 'y *', 'helper', 'run()'])
+    assert.equal(focus(graph, file, text.indexOf(word)), undefined, word);
+  const bench = new Workbench(new ProofGoals());
+  const result = await bench.query('/example', graph, file, file.doc.positionAt(text.indexOf('n +=')), false);
+  assert.deepEqual(result.goals, []);
+  assert.ok(!('owner' in result));
+  assert.deepEqual(owner.loops, []);
+  assert.equal(operationAt(owner, text.indexOf('n +='), ['overflow_add-n']), undefined);
+  const token = [...proof.tokens()].find(t => t.name === 'overflow_add-n')!;
+  assert.deepEqual(origin(graph, proof, token), []);
+  const start = text.indexOf('async move');
+  const range = file.range(start, text.indexOf('};', start) + 1 - start);
+  const step = { range, kind: 'call' as const, label: 'async-block' };
+  assert.equal(stepAnchor(owner, step, [step])?.line, range.start.line);
+  assert.equal(stepAnchor(owner, step, [step])?.character, range.start.character);
+});
+
+test('let wrappers skip initializers, preserve scope and refuse ambiguous or malformed records', () => {
+  const file = source('src/lib.rt', 'fn sum() {}');
+  const wrap = (rhs: string) => source('proofs/Lib.antt',
+    'helper : Type\nhelper = Set\npub sum : sum-needs\nsum = ' + rhs);
+  const proof = wrap('let helper = record { returns = λ k. k.fake; } in\n' +
+    '  let local = (helper, helper) in record { returns = λ k. local helper k.real; }');
+  const graph = index([file, proof]);
+  const owner = graph.functions[0];
+  assert.equal(fieldAt(owner, proof, proof.text.indexOf('k.fake')), undefined);
+  assert.equal(proofField(owner, 'returns')?.body, 'λ k. local helper k.real');
+  assert.deepEqual(proofRefs(graph, owner, 'returns').map(ref => ref.label), ['k.real']);
+  assert.deepEqual(answerScope(graph, proof, proof.text.indexOf('k.real'))?.locals.map(v => [v.name, v.kind]),
+    [['k', 'lambda'], ['local', 'let'], ['helper', 'let']]);
+  const record = 'record { returns = λ k. k.args; }';
+  for (const rhs of [
+    'let x = ' + record + ' in x',
+    'let x = in ' + record,
+    'let x = y ' + record,
+    'let x = f in wrap ' + record,
+    'let x = f in ' + record + '.returns',
+    'let x = y in ' + record + '\nsum = ' + record,
+    'let x = f.in ' + record,
+  ]) assert.equal(proofField(index([file, wrap(rhs)]).functions[0], 'returns'), undefined, rhs);
+});

@@ -12,6 +12,45 @@ function parameters(body: string, offset: number, args = '') {
   return { binder, bound, expression: offset + (lambda?.[0].length ?? 0) };
 }
 
+// Only peel simple outer lets. A record in an initializer, application or
+// projection is not itself the answer. Never search ahead for a likely record.
+function answerRecord(file: Owner['file'], at: number, until: number) {
+  const lets: string[] = [];
+  const binding = /let\s+([\p{L}_][\p{L}\p{N}_'-]*)\s+=\s+/uy;
+  const token = /[^\s(){}⦃⦄.,;]+|[(){}⦃⦄.,;]/gu;
+  while (at < until) {
+    binding.lastIndex = at;
+    const m = binding.exec(file.text);
+    if (!m) break;
+    lets.push(m[1]);
+    const value = binding.lastIndex;
+    token.lastIndex = value;
+    for (;;) {
+      const part = token.exec(file.text);
+      if (!part || part.index >= until) return;
+      const end = file.pairs.get(part.index);
+      if (end !== undefined) {
+        token.lastIndex = end + 1;
+        continue;
+      }
+      if (part[0] === 'in' && /\s/.test(file.text[part.index - 1])) {
+        if (part.index === value) return;
+        at = token.lastIndex;
+        while (at < until && /\s/.test(file.text[at])) at++;
+        break;
+      }
+      if (/^(?:let|=|[(){}⦃⦄,;])$/.test(part[0])) return;
+    }
+  }
+  const head = /^record\s*\{/.exec(file.text.slice(at, until));
+  if (!head) return;
+  const start = at + head[0].length;
+  const end = file.pairs.get(start - 1);
+  if (end === undefined || end >= until) return;
+  if (lets.length && file.text.slice(end + 1, until).trim()) return;
+  return { start, end, lets };
+}
+
 export function answerFields(answer: Owner['answers'][number], given = false) {
   const { file, at, until, symbol, query, ownerKey } = answer;
   if (!ownerKey || !/^[\w-]+$/.test(symbol.name)) return [];
@@ -26,6 +65,8 @@ export function answerFields(answer: Owner['answers'][number], given = false) {
   if (equations.length !== 1) return [];
   const [eq] = equations;
   const rhs = at + eq.index + eq[0].length;
+  const args = eq[2].trim() ? eq[2].trim().split(/\s+/) : [];
+  const outer = args.map(name => ({ name, kind: 'parameter' as const }));
   if (named) {
     const name = symbol.name.slice(ownerKey.length + 1);
     const start = at + eq.index + eq[1].length;
@@ -39,15 +80,15 @@ export function answerFields(answer: Owner['answers'][number], given = false) {
         offset: rhs,
         body,
         ...parameters(body, rhs, eq[2]),
+        outer,
         loc: { uri: file.doc.uri, range: file.range(start, symbol.name.length) },
       },
     ];
   }
-  const head = /^record\s*\{/.exec(file.text.slice(rhs, until));
-  if (!head) return [];
-  const start = rhs + head[0].length;
-  const end = file.pairs.get(start - 1);
-  if (end === undefined || end >= until) return [];
+  const result = answerRecord(file, rhs, until);
+  if (!result) return [];
+  const { start, end, lets } = result;
+  const bindings = [...outer, ...lets.map(name => ({ name, kind: 'let' as const }))];
   const matches = [];
   let from = start;
   for (let i = start; i <= end; i++) {
@@ -73,7 +114,8 @@ export function answerFields(answer: Owner['answers'][number], given = false) {
         start,
         end: i,
         ...params,
-        bound: (eq[2] + ' ' + params.bound).trim(),
+        outer: bindings,
+        bound: [eq[2], ...lets, params.bound].join(' ').trim(),
       });
     }
     from = i + 1;
