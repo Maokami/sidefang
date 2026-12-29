@@ -106,6 +106,17 @@ local function check()
   if observing then
     candidate('rw known.sum.ensures.value ?inner', 'Candidate inconclusive', 'unfinished term')
   end
+  assert(vim.fn.exists(':RattleProofDiff') == 2)
+  preview = nil
+  vim.cmd('RattleProofDiff ' .. term)
+  assert(vim.wait(310000, function() return preview ~= nil end), contents())
+  assert(preview:find('-' .. edits[1], 1, true) and preview:find('+' .. original[1], 1, true), preview)
+  assert(preview:find('Only other holes reported', 1, true) and preview:find('proofs/Nodes.antt:71', 1, true), preview)
+  assert(preview:find('no theorem verdict', 1, true), preview)
+  assert(preview:find(observing and 'Fits selected hole only' or 'Local checker unavailable', 1, true), preview)
+  assert(vim.deep_equal(edits, api.nvim_buf_get_lines(buf, 69, 71, true)))
+  assert(#diagnostics() == 2)
+  assert(#api.nvim_buf_get_extmarks(buf, api.nvim_create_namespace('sidefang.theorem'), 0, -1, {}) == 0)
   vim.lsp.util.open_floating_preview = show
   assert(vim.deep_equal(disk, vim.fn.readfile(file)))
   print('Sidefang two-hole navigation, candidate attribution and unchanged theorem state passed')
