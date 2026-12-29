@@ -22,7 +22,7 @@ function fixture(t: TestContext) {
   const source = path.join(root, 'src/lib.rt');
   const proof = path.join(root, 'proofs/Lib.antt');
   fs.mkdirSync(path.dirname(proof));
-  fs.writeFileSync(proof, 'pub repeat : repeat-needs\nrepeat = record { overflow_add-n = ?goal; }');
+  fs.writeFileSync(proof, '');
   const bytes = fs.readFileSync(source);
   const field = 'overflow_add-n';
   const start = bytes.indexOf('n +=');
@@ -87,6 +87,7 @@ test('saved reads share a workbench and scope tokens to one object', async t => 
 
 test('only an unpinned query can resume after a saved answer edit', async t => {
   const { api, query, proof, checks, trials, stop } = fixture(t);
+  fs.writeFileSync(proof, 'pub repeat : repeat-needs\nrepeat = record { overflow_add-n = ?goal; }');
   const first = await api.query(query);
   assert(first.revision);
   const before = trials.mock.calls[0].this;
