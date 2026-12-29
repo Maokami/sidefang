@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import { admitTrial } from './engine/host';
 import { isHole, type TrialIssue } from './trialIssues';
 
 // The opt-in worker keeps one selected trial's module environment between edits
@@ -53,14 +54,14 @@ function readIssue(file: string, source: Buffer, lines: string[], start: number,
 
 // The original one-hole header remains valid. In a group, the complete
 // descriptor list and all the messages belong to a single checked source.
-export function readFrame(input: Buffer, sequence: number, file: string, source: Buffer): HeldReply | undefined {
+export function readFrame(input: Buffer, sequence: number, file: string, source: Buffer,
+    expectedLines?: number[]): HeldReply | undefined {
   const end = input.indexOf(10);
   if ((end < 0 ? input.length : end) > maxHeader) throw Error('Oversized worker header');
   if (end < 0) return;
   const fields = input.toString('latin1', 0, end).split('\t');
   const [kind, request, hash] = fields;
-  if (request !== String(sequence) || sequence < 1 || sequence > maxChecks || hash !== digest(source))
-    throw Error('Worker answered another text');
+  if (!unsigned.test(request) || !/^[0-9a-f]{64}$/.test(hash)) throw Error('Invalid worker identity');
   const spans = kind === 'hole' && fields.length === 8 ? [fields.slice(3, 6)] :
     kind === 'holes' && fields.length === 6 ? fields[3].split(',').map((span) => span.split(':')) : [];
   const memory = fields.slice(-2);
@@ -83,7 +84,9 @@ export function readFrame(input: Buffer, sequence: number, file: string, source:
   const lines = decode(source).split('\n');
   const issues = rows.map(({ start, until, offset, size }) =>
     readIssue(file, source, lines, start, until, body.subarray(offset, offset + size)));
-  if (new Set(holeLines(issues)).size !== issues.length) throw Error('Repeated hole line');
+  const actual = holeLines(issues);
+  if (!admitTrial(sequence, Number(request), expectedLines ?? actual, actual, hash === digest(source)))
+    throw Error('Worker answered a different request, source or set of holes');
   return { issues, held: { check: sequence, rss, peak } };
 }
 
@@ -153,9 +156,8 @@ class Session {
     try {
       if (!this.waiting) throw Error('Unexpected worker output');
       this.input = Buffer.concat([this.input, bytes]);
-      const reply = readFrame(this.input, this.sequence, this.file, this.waiting.source);
+      const reply = readFrame(this.input, this.sequence, this.file, this.waiting.source, this.lines);
       if (!reply) return;
-      if (!isDeepStrictEqual(holeLines(reply.issues), this.lines)) throw Error('Worker answered another hole');
       const { resolve } = this.waiting;
       this.waiting = undefined;
       this.input = Buffer.alloc(0);

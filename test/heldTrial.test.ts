@@ -100,7 +100,7 @@ test('grouped frames bind every UTF-8 range and message before releasing any dia
   const spans = header.split('\t')[3];
   const [first, second] = spans.split(',');
   const duplicate = first.slice(0, first.lastIndexOf(':')) + second.slice(second.lastIndexOf(':'));
-  assert.throws(() => decode(Buffer.from(whole.toString().replace(spans, first + ',' + duplicate))), /Repeated hole line/);
+  assert.throws(() => decode(Buffer.from(whole.toString().replace(spans, first + ',' + duplicate))), /set of holes/);
   for (const wrong of [first, first + ',0:1:2', first + ',' + second + ':1',
     first + ',' + second.replace(/:\d+$/, ':262144'), Array(9).fill(first).join(',')]) {
     assert.throws(() => decode(Buffer.from(whole.toString().replace(spans, wrong))));
