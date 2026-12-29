@@ -69,13 +69,23 @@ export class Workbench {
     };
     const { owner, name, prefix, at, field } = selected;
     const doc = owner.file.doc;
-    const { rows, driver } = await this.steps(root, graph).catch(() => ({ rows: [], driver: 'unavailable' }));
-    if (!current()) return { status: 'Sources changed, retry', goals: [] };
-    const steps = rows.at(-1) === 'ok' ? stepsFor(rows, name, owner) : [];
-    const hit = file.rt && !file.inProof(at) && /\S/.test(file.text[at] ?? '')
-      ? operationAtCursor(steps, position) : undefined;
-    const line = field?.name ?? (hit?.range.start.line ?? position.line) + 1;
-    const result = await this.trials.query(root, graph.files, name, prefix, remaining, line, panel);
+    const typed = this.steps(root, graph)
+      .catch(() => ({ rows: [], driver: 'unavailable' }))
+      .then(({ rows, driver }) => {
+        const steps = rows.at(-1) === 'ok' ? stepsFor(rows, name, owner) : [];
+        const hit = file.rt && !file.inProof(at) && /\S/.test(file.text[at] ?? '')
+          ? operationAtCursor(steps, position) : undefined;
+        return { rows, driver, steps, hit };
+      });
+    // Queue the independent trial beside the driver. Recheck before dispatch
+    // so an already superseded request never starts a second process.
+    const trial = Promise.resolve().then(() => {
+      if (!current()) return;
+      const line = typed.then(({ hit }) => field?.name ?? (hit?.range.start.line ?? position.line) + 1);
+      return this.trials.query(root, graph.files, name, prefix, remaining, line, panel);
+    });
+    const [{ rows, driver, steps, hit }, result] = await Promise.all([typed, trial]);
+    if (!result) return { status: 'Sources changed, retry', goals: [] };
     if (rows.at(-1) === 'ok') {
       const checked = this.checked;
       if (!checked || await checked.rows !== rows ||

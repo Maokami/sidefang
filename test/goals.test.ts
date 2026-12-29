@@ -4,6 +4,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { TextDocument } from 'vscode-languageserver-textdocument';
+import { Compiler } from '../compiler';
+import { Workbench } from '../workbench';
+import { index } from '../navigation';
 import { scan } from '../language';
 import { ProofGoals, readGoals } from '../goals';
 
@@ -384,4 +387,77 @@ test('a crate check tells a rejection from a failed run', async (t) => {
   assert.deepEqual(await verify(), { passed: false, rejected: false });
   assert.deepEqual(await verify(), { passed: true, rejected: undefined });
   assert.deepEqual(await verify(), { passed: false, rejected: undefined });
+});
+
+function overlap(t: TestContext) {
+  toolchain(t);
+  const text = 'fn f() {\n  child(\n    x\n  );\n}';
+  const [source] = sources(text);
+  const graph = index([source]);
+  const rows = [
+    ['step', file, text.indexOf('f()'), text.indexOf('child('), 'child(\n    x\n  )'.length, 'call', 'child'].join('\t'),
+    'ok',
+  ];
+  const cursor = source.doc.positionAt(text.indexOf('x'));
+  const driver = new Compiler('/unused');
+  let finish!: (rows: string[]) => void;
+  driver.check = () => new Promise<string[]>(resolve => { finish = resolve; });
+  let calls = 0;
+  const service = new ProofGoals(async () => {
+    calls++;
+    return { all: [
+      { line: 2, name: 'child-requires', claim: 'x', facts: [], given: [], hints: [] },
+      { line: 3, name: 'cursor-line', claim: 'y', facts: [], given: [], hints: [] },
+    ] };
+  });
+  const bench = new Workbench(service, driver);
+  const ask = () => bench.query('/project', graph, source, cursor, false);
+  return { ask, service, calls: () => calls, finish: () => finish(rows), unavailable: () => finish(['error']) };
+}
+
+test('start the trial before typed steps finish, then select the start of a multiline operation', async t => {
+  const run = overlap(t);
+  const pending = run.ask();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(run.calls(), 1);
+  run.finish();
+  const result = await pending;
+  assert.deepEqual(result.goals.map(goal => goal.name), ['child-requires']);
+  assert('focus' in result);
+  assert.deepEqual(result.focus, ['child-requires']);
+});
+
+test('a failed driver keeps cursor-line goals, without pretending the position is precise', async t => {
+  const run = overlap(t);
+  const pending = run.ask();
+  run.unavailable();
+  const result = await pending;
+  assert.deepEqual(result.goals.map(goal => goal.name), ['cursor-line']);
+  assert('driver' in result);
+  assert.equal(result.driver, 'failed');
+  assert.deepEqual(result.focus, []);
+});
+
+test('an edit between the trial and typed steps discards the old result', async t => {
+  const run = overlap(t);
+  const pending = run.ask();
+  await new Promise(resolve => setImmediate(resolve));
+  run.service.invalidate(true, 'edit');
+  run.finish();
+  const result = await pending;
+  assert.match(result.status, /superseded/);
+  assert.deepEqual(result.goals, []);
+  assert.equal(run.calls(), 1);
+});
+
+test('a toolchain change while a typed result is pending invalidates the trial', async t => {
+  const run = overlap(t);
+  const pending = run.ask();
+  await new Promise(resolve => setImmediate(resolve));
+  fs.appendFileSync(path.join(process.env.PROOFLINE_TOOLCHAIN!, 'goal-reader'), 'replacement');
+  run.finish();
+  const result = await pending;
+  assert.match(result.status, /inputs changed/);
+  assert.deepEqual(result.goals, []);
+  assert.equal(run.calls(), 1);
 });

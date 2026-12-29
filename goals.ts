@@ -24,7 +24,11 @@ export type Goal = {
   given: string[];
   hints: string[];
 };
+type Selection = number | string | Promise<number | string>;
 type Candidate = { file: string; text: string; range?: Range };
+type TrialRequest =
+  | { mode: 'generated' | 'remaining'; selection: Selection; panel?: number; cachedOnly: boolean }
+  | { mode: 'verify'; candidate?: Candidate };
 type Report = { all: Goal[]; issues?: TrialIssue[]; failure?: string; held?: Held };
 type Result = {
   issues?: TrialIssue[];
@@ -223,11 +227,11 @@ export class ProofGoals {
     files: Source[],
     file: string,
     prefix: string,
-    mode: 'generated' | 'remaining' | 'verify',
-    panel?: number,
-    cachedOnly = false,
-    candidate?: Candidate,
+    request: TrialRequest,
   ) {
+    const { mode } = request;
+    const candidate = request.mode === 'verify' ? request.candidate : undefined;
+    const { selection, panel, cachedOnly } = request.mode === 'verify' ? {} : request;
     const toolchain = process.env.PROOFLINE_TOOLCHAIN;
     if (
       !toolchain ||
@@ -252,7 +256,7 @@ export class ProofGoals {
     if (candidate) {
       const key = 'app/' + candidate.file;
       if (
-        mode !== 'verify' || file !== candidate.file ||
+        file !== candidate.file ||
         !key.startsWith('app/proofs/') || !snapshot.data.has(key)
       )
         throw Error('Expected a proof file in the current snapshot');
@@ -304,7 +308,9 @@ export class ProofGoals {
       this.cache.delete(oldest);
       this.waiting.delete(oldest);
     }
-    const report = await trial;
+    // The typed driver picks the line, but the trial computes the entire owner.
+    // Validate both inputs after the slower side returns, in either order.
+    const [report, line] = await Promise.all([trial, selection]);
     if (snapshot !== this.snapshot) throw Error('Trial superseded');
     const latest = inputs(root, files);
     if (
@@ -319,7 +325,7 @@ export class ProofGoals {
       report.failure !== undefined && edit
         ? candidateEvidence(report.failure, trialData, file, edit)
         : undefined;
-    return { ...report, evidence, reused, detached, crate: args[0] };
+    return { ...report, line, evidence, reused, detached, crate: args[0] };
   }
 
   // Share cancellation and scheduling with the trial that issued the selected
@@ -382,7 +388,7 @@ export class ProofGoals {
 
   async verify(root: string, files: Source[], file: string, candidate?: Candidate) {
     try {
-      const result = await this.execute(root, files, file, 'crate', 'verify', undefined, false, candidate);
+      const result = await this.execute(root, files, file, 'crate', { mode: 'verify', candidate });
       if (!result) throw Error('Missing theorem result');
       if (result.failure !== undefined) {
         const { evidence, detached } = result;
@@ -420,22 +426,16 @@ export class ProofGoals {
     file: string,
     prefix: string,
     remaining: boolean,
-    line: number | string,
+    selection: Selection,
     panel?: number,
     cachedOnly = false,
   ): Promise<Result> {
     try {
-      const response = await this.execute(
-        root,
-        files,
-        file,
-        prefix,
-        remaining ? 'remaining' : 'generated',
-        panel,
-        cachedOnly,
-      );
-      if (!response) return { status: 'Run :RattleGoals to load the proof context', goals: [] };
-      const { all, reused, issues } = response;
+      const response = await this.execute(root, files, file, prefix, {
+        mode: remaining ? 'remaining' : 'generated', panel, cachedOnly, selection,
+      });
+      if (response?.line === undefined) return { status: 'Run :RattleGoals to load the proof context', goals: [] };
+      const { all, reused, issues, line } = response;
       const unlocated = all.filter((g) => !g.line);
       const goals = typeof line === 'number'
         ? [...all.filter((g) => g.line === line && g.line > 0), ...unlocated]

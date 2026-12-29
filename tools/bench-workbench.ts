@@ -31,12 +31,15 @@ async function measure(lines: number, calls: number, chain = false) {
   const timeline = fields.map((name, i) => ({
     name, line: lines + 2 + (chain ? 0 : i), facts: 0, given: 0, added: [], removed: [],
   }));
-  trials.query = async (_root, _files, _file, _prefix, _remaining, line) => ({
-    status: 'trial', crate: 'app', timeline,
-    goals: timeline.filter((row) => row.line === line).map((row) => ({
-      ...row, claim: 'test', facts: [], given: [], hints: [],
-    })),
-  });
+  trials.query = async (_root, _files, _file, _prefix, _remaining, selection) => {
+    const line = await selection;
+    return {
+      status: 'trial', crate: 'app', timeline,
+      goals: timeline.filter((row) => row.line === line).map((row) => ({
+        ...row, claim: 'test', facts: [], given: [], hints: [],
+      })),
+    };
+  };
   const bench = new Workbench(trials, compiler);
   const samples: number[] = [];
   for (let turn = -5; turn < 40; turn++) {
