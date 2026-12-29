@@ -9,7 +9,7 @@ import { answerScope } from '../answerScope';
 import { scan } from '../language';
 import { focus, index, operationAt, origin, related } from '../navigation';
 import { fieldAt, proofField, proofRefs } from '../proofRefs';
-import { stepAnchor } from '../operations';
+import { stepAnchor, stepIndex } from '../operations';
 
 function source(name: string, text: string) {
   return scan(TextDocument.create('file:///example/' + name, name.endsWith('.rt') ? 'rattle' : 'antt', 1, text));
@@ -95,8 +95,7 @@ test('nested bodies cannot supply operation hints or anchors to the enclosing fu
   const start = text.indexOf('async move');
   const range = file.range(start, text.indexOf('};', start) + 1 - start);
   const step = { range, kind: 'call' as const, label: 'async-block' };
-  assert.equal(stepAnchor(owner, step, [step])?.line, range.start.line);
-  assert.equal(stepAnchor(owner, step, [step])?.character, range.start.character);
+  assert.deepEqual(stepAnchor(owner, step, stepIndex([step])), range.start);
 });
 
 test('let wrappers skip initializers, preserve scope and refuse ambiguous or malformed records', () => {

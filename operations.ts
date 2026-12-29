@@ -100,16 +100,61 @@ export function containsCursor({ range, kind }: Step, cursor: Position) {
     !before(cursor, range.start) && before(cursor, range.end);
 }
 
+// A winner must attain both bounds of the intersection. Crossing or tied
+// spans do not imply an ordering, even if one range is shorter.
+function narrowest<T extends Step>(hits: T[] | Map<number, T>) {
+  let start: Position | undefined, end: Position | undefined;
+  for (const { range } of hits.values()) {
+    if (!start || before(start, range.start)) start = range.start;
+    if (!end || before(range.end, end)) end = range.end;
+  }
+  if (!start || !end) return;
+  let winner: T | undefined;
+  for (const step of hits.values()) {
+    if (before(step.range.start, start) || before(end, step.range.end)) continue;
+    if (winner || step.label.includes('!')) return;
+    winner = step;
+  }
+  return winner;
+}
+
 export function operationAtCursor<T extends Step>(ops: T[], cursor: Position) {
-  const hits = ops.filter((step) => containsCursor(step, cursor));
-  const narrowest = hits.filter(({ range }) => hits.every((other) =>
-    !before(range.start, other.range.start) && !before(other.range.end, range.end)));
-  if (narrowest.length === 1 && !narrowest[0].label.includes('!')) return narrowest[0];
+  return narrowest(ops.filter(step => containsCursor(step, cursor)));
+}
+
+// The active steps change only at endpoints. Loops participate on their
+// first line but compete using the full span. Keep unmatched steps as blockers.
+export function stepIndex(steps: Step[]) {
+  const events = steps.flatMap(({ range, kind }, id) => {
+    if (!before(range.start, range.end)) return [];
+    const end = kind === 'loop' && range.end.line > range.start.line
+      ? { line: range.start.line + 1, character: 0 } : range.end;
+    return [{ at: range.start, id, open: true }, { at: end, id, open: false }];
+  });
+  events.sort((a, b) => a.at.line - b.at.line || a.at.character - b.at.character);
+  const active = new Map<number, Step>();
+  const spans: { at: Position; winner?: Step }[] = [];
+  for (const [i, event] of events.entries()) {
+    if (event.open) active.set(event.id, steps[event.id]);
+    else active.delete(event.id);
+    if (i + 1 < events.length && !before(event.at, events[i + 1].at)) continue;
+    const winner = narrowest(active);
+    spans.push({ at: event.at, winner });
+  }
+  return (cursor: Position) => {
+    let lo = 0, hi = spans.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (before(cursor, spans[mid].at)) hi = mid;
+      else lo = mid + 1;
+    }
+    return spans[lo - 1]?.winner;
+  };
 }
 
 // A chained call can start at exactly the same byte as its receiver. Jump to
 // an operator or callee whose cursor selection round-trips to this very step.
-export function stepAnchor(owner: Owner, step: Step, steps: Step[]) {
+export function stepAnchor(owner: Owner, step: Step, lookup: ReturnType<typeof stepIndex>) {
   const { doc } = owner.file;
   const start = doc.offsetAt(step.range.start);
   const text = owner.file.text.slice(start, doc.offsetAt(step.range.end));
@@ -119,8 +164,8 @@ export function stepAnchor(owner: Owner, step: Step, steps: Step[]) {
   for (const match of text.matchAll(marker)) {
     if (owner.file.inProof(start + match.index) || owner.file.inNestedBody(start + match.index)) continue;
     const pos = doc.positionAt(start + match.index);
-    if (operationAtCursor(steps, pos)?.range === step.range) return pos;
+    if (lookup(pos)?.range === step.range) return pos;
   }
   if (!owner.file.inNestedBody(start) && !owner.file.inProof(start) &&
-      operationAtCursor(steps, step.range.start)?.range === step.range) return step.range.start;
+      lookup(step.range.start)?.range === step.range) return step.range.start;
 }

@@ -15,11 +15,12 @@ checker, see [checker latency](check-latency.md).
   The workbench now indexes each record once for these links, and looks up
   operations by goal name. Duplicate fields stay ambiguous, including when the
   same name occurs three or more times.
+- Each reverse jump used to scan every step at each possible target. The
+  workbench now sorts step endpoints and records the cursor selection between
+  successive endpoints. Reverse jumps look up these selections by binary search.
 
-Both indexes live for one query. They retain no document, proof location or
-verdict across edits. Existing snapshot and revision checks still run. Reverse
-jump anchors still search other steps for overlaps, so a large number of
-operations can still produce quadratic work.
+All three indexes live for one query. They retain no document, proof location
+or verdict across edits. Existing snapshot and revision checks still run.
 
 ## Replay
 
@@ -50,10 +51,42 @@ graph construction, compiler execution, goal generation, LSP transport and
 editor rendering. These generated fixtures exercise scaling. Actual timings
 depend on file shape and system load.
 
+## Reverse anchors
+
+A proof should take you back to a position that selects its original step.
+For a chain like `x.child().child()`, the two calls start at the same byte.
+The second answer must jump to the second `child`. A step wins only if its
+range fits inside every other active range and it is the unique such step.
+An unlinked inner step can block a jump. A winning macro expansion yields no
+target. Loops participate only on the header line and compete using their
+full range.
+
+The following replay isolates the effect of indexing reverse anchors against
+`77a478c`, which already includes the first two improvements. The machine
+and sampling method match the replay above, with five pairs of runs and
+the additional `--scale` cases. All times are in milliseconds.
+
+| Calls | Prefix lines | Before median / p95 | Indexed median / p95 |
+| --- | ---: | ---: | ---: |
+| 8 separate | 0 | 0.076 / 0.111 | 0.079 / 0.126 |
+| 20 separate | 2000 | 0.654 / 0.884 | 0.698 / 0.925 |
+| 100 separate | 2000 | 1.059 / 1.323 | 1.018 / 1.221 |
+| 250 separate | 2000 | 2.278 / 2.689 | 1.858 / 2.139 |
+| 1000 separate | 2000 | 15.328 / 17.812 | 5.247 / 7.415 |
+| 100 in one chain | 0 | 5.692 / 6.168 | 0.828 / 1.018 |
+
+The two smallest cases were slightly slower. The index stores O(n) endpoints
+and each lookup takes O(log n) time for n steps. Finding the winner at each
+endpoint scans the active steps, so dense nesting can still take quadratic
+time to index. Searching each expression for a suitable anchor can also
+revisit earlier calls in a chain.
+
 ## Reproduce
 
 From the repository root, build the current tree and a baseline with the
-same replay script. The baseline lives in a temporary directory.
+same replay script. The baseline lives in a temporary directory. For the
+reverse anchor comparison, replace `07552e2` with `77a478c`, use five runs,
+and pass `--scale` to both invocations of `bench-workbench.js`.
 
 ```sh
 npm ci --ignore-scripts

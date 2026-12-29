@@ -3,7 +3,7 @@ import test from 'node:test';
 import { TextDocument } from 'vscode-languageserver-textdocument';
 import { scan } from '../language';
 import { index } from '../navigation';
-import { operations as match, operationAtCursor, stepAnchor, stepsFor } from '../operations';
+import { containsCursor, operations as match, operationAtCursor, stepAnchor, stepIndex, stepsFor, type Step } from '../operations';
 
 const source = '// 𝓁한\r\nfn f() { n += child(a); n += child(b); }';
 const file = 'src/lib.rt';
@@ -59,7 +59,8 @@ test('a reverse jump lands on the requested operation in a nested expression', (
     row('n += xs.at(i).sum()', 'overflow_add-n', 'compute'),
     row('xs.at(i)', 'at'), row('xs.at(i).sum()', 'sum'),
   ], file, owner);
-  assert.deepEqual(steps.map((s) => stepAnchor(owner, s, steps)?.character),
+  const lookup = stepIndex(steps);
+  assert.deepEqual(steps.map((s) => stepAnchor(owner, s, lookup)?.character),
     ['+=', 'at(', 'sum('].map((text) => source.lastIndexOf(text)));
 });
 
@@ -79,4 +80,58 @@ test('step conversion preserves driver order and UTF-16 positions across nested 
   assert.deepEqual(steps.map((s) => doc.getText(s.range)), [
     'child(\r\n    x)', 'n += child(\r\n    x)', '🐍', 'n += child(',
   ]);
+});
+
+test('indexed selection agrees with cursor scanning for overlaps, loops, macros and duplicate spans', () => {
+  const pos = (i: number) => ({ line: Math.floor(i / 12), character: i % 12 });
+  const at = (p: ReturnType<typeof pos>) => p.line * 12 + p.character;
+  let seed = 42;
+  const next = (mod: number) => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return (seed >>> 5) % mod;
+  };
+  for (let count = 1; count <= 50; count++) {
+    const steps: Step[] = Array.from({ length: count }, (_, i) => {
+      const start = next(72);
+      return {
+        kind: (['call', 'compute', 'loop'] as const)[next(3)], label: i % 9 ? 'call-' + i : 'macro!',
+        range: { start: pos(start), end: pos(start + 1 + next(30)) },
+      };
+    });
+    if (count % 2 === 0) steps.push({ ...steps[1], kind: 'loop' });
+    if (count % 3 === 0) steps.push(steps[2]);
+    if (count % 5 === 0) steps.push({ ...steps[0], range: { start: pos(20), end: pos(18) } });
+    const lookup = stepIndex(steps);
+    for (let p = 0; p <= 102; p++) {
+      const cursor = pos(p);
+      const hits = steps.filter(s => containsCursor(s, cursor));
+      const winners = hits.filter(s => hits.every(t =>
+        at(s.range.start) >= at(t.range.start) && at(s.range.end) <= at(t.range.end)));
+      const expected = winners.length === 1 && !winners[0].label.includes('!') ? winners[0] : undefined;
+      assert.equal(operationAtCursor(steps, cursor), expected);
+      assert.equal(lookup(cursor), expected, 'count=' + count + ' cursor=' + p);
+    }
+  }
+});
+
+test('unlinked and macro calls still block a broader reverse anchor, and loop bodies remain selectable', () => {
+  const text = 'fn f() { while check() {\r\n  x.inner().wrap().outer();\r\n} }';
+  const doc = TextDocument.create('file:///src/lib.rt', 'rattle', 1, text);
+  const owner = index([scan(doc)]).functions[0];
+  const call = (name: string, expr: string, kind: Step['kind'] = 'call'): Step => ({
+    kind, label: name, range: owner.file.range(text.indexOf(expr), expr.length),
+  });
+  const steps = [
+    call('outer', 'x.inner().wrap().outer()'),
+    call('loop-x', text.slice(text.indexOf('while'), text.indexOf('}') + 1), 'loop'),
+    call('inner', 'x.inner()'),
+    call('generated!', 'x.inner().wrap()'),
+  ];
+  const lookup = stepIndex(steps);
+  const cursor = (word: string) => doc.positionAt(text.indexOf(word));
+  assert.equal(lookup(cursor('inner')), steps[2]);
+  assert.equal(lookup(cursor('wrap')), undefined);
+  assert.equal(lookup(cursor(';')), undefined);
+  assert.deepEqual(stepAnchor(owner, steps[0], lookup), cursor('outer'));
+  assert.deepEqual(stepAnchor(owner, steps[1], lookup), cursor('while'));
 });

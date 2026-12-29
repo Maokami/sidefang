@@ -4,7 +4,7 @@ import type { Location, Position } from 'vscode-languageserver/node';
 import { Compiler, driverProject, sameProject, snapshot } from './compiler';
 import { sameSnapshot } from './workspace';
 import { focus, operationAt, type Graph } from './navigation';
-import { containsCursor, operations, operationAtCursor, stepAnchor, stepsFor, type Operation } from './operations';
+import { containsCursor, operations, operationAtCursor, stepAnchor, stepIndex, stepsFor, type Operation } from './operations';
 import { Observations } from './observations';
 import { scaffold } from './scaffold';
 import { answerFields, fieldAt } from './proofRefs';
@@ -120,7 +120,11 @@ export class Workbench {
     }
     const byGoal = new Map<string, Operation>();
     for (const op of ops) for (const name of op.goals) byGoal.set(name, op);
-    const anchors = new Map(ops.map((op) => [op, stepAnchor(owner, op, steps)]));
+    const anchors = new Map<Operation, Position | undefined>();
+    if (ops.length) {
+      const lookup = stepIndex(steps);
+      for (const op of ops) anchors.set(op, stepAnchor(owner, op, lookup));
+    }
     const source = (line: number, op?: Operation): (Location & { anchor?: Position }) | undefined => {
       if (line <= scope.start.line || line > scope.end.line + 1) return;
       const start = { line: line - 1, character: 0 };
