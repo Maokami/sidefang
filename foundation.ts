@@ -1,3 +1,4 @@
+import { originRanks } from './engine/host';
 import { isUtf8 } from 'node:buffer';
 import { createHash } from 'node:crypto';
 
@@ -31,7 +32,7 @@ export type FoundationObligation = {
   answered: boolean;
   span?: Site;
   focus?: Bytes;
-  precision?: 'operation' | 'statement' | 'macro';
+  precision?: 'operation' | 'statement' | 'macro' | 'function';
 };
 
 function bytes(value: unknown): Bytes {
@@ -48,7 +49,7 @@ function obligation(value: unknown): FoundationObligation {
     requireField(r.focus == null, 'focus without span');
     return base;
   }
-  requireField(precision === 'operation' || precision === 'statement' || precision === 'macro', 'unknown precision');
+  requireField(precision === 'operation' || precision === 'statement' || precision === 'macro' || precision === 'function', 'unknown precision');
   const span = { file: name(row(r.span).file), ...bytes(r.span) };
   const focus = r.focus == null ? undefined : bytes(r.focus);
   requireField(!focus || (span.start <= focus.start && focus.end <= span.end), 'focus outside span');
@@ -58,7 +59,20 @@ function obligation(value: unknown): FoundationObligation {
 export function parseFoundationObligations(json: string) {
   const r = row(JSON.parse(json));
   requireField(r.format === 1 && Array.isArray(r.obligations), 'unsupported obligations format');
-  return { source: 'foundation/obligations-draft', format: 1, obligations: r.obligations.map(obligation) } as const;
+  const crate = r.crate === undefined ? undefined : name(r.crate);
+  const files = r.files === undefined ? undefined : new Map<string, string>();
+  if (files) {
+    requireField(Array.isArray(r.files), 'invalid file list');
+    for (const value of r.files) {
+      const item = row(value);
+      const file = name(item.file);
+      requireField(!files.has(file), 'duplicate file digest');
+      const hash = name(item.sha256);
+      requireField(/^[a-f0-9]{64}$/i.test(hash), 'invalid SHA-256');
+      files.set(file, hash.toLowerCase());
+    }
+  }
+  return { source: 'foundation/obligations-draft', format: 1, crate, files, obligations: r.obligations.map(obligation) } as const;
 }
 
 export type FoundationGoalKey = Pick<FoundationObligation, 'function' | 'goal'>;
@@ -68,14 +82,15 @@ type Selection = {
   goals: FoundationObligation[];
 };
 
-// #820 specifies the hash input but has no published field for the producer's digest yet.
+// The legacy handwritten report used a separate digest. It cannot override a manifest.
 export function selectFoundationGoals(
   report: ReturnType<typeof parseFoundationObligations>, file: string, source: Uint8Array,
   query: number | FoundationGoalKey, sha256?: string,
 ): Selection {
-  if (sha256 === undefined) return { status: 'missing-digest', goals: [] };
-  requireField(/^[a-f0-9]{64}$/i.test(sha256), 'invalid SHA-256');
-  if (createHash('sha256').update(source).digest('hex') !== sha256.toLowerCase())
+  if (sha256 !== undefined) requireField(typeof sha256 === 'string' && /^[a-f0-9]{64}$/i.test(sha256), 'invalid SHA-256');
+  const digest = report.files ? report.files.get(file) : sha256?.toLowerCase();
+  if (!digest) return { status: 'missing-digest', goals: [] };
+  if ((sha256 && digest !== sha256.toLowerCase()) || createHash('sha256').update(source).digest('hex') !== digest)
     return { status: 'stale', goals: [] };
 
   const boundary = (i: number) => i === source.length || (i < source.length && (source[i] & 0xc0) !== 0x80);
@@ -92,7 +107,6 @@ export function selectFoundationGoals(
   }
   const hit = (r: Bytes) => r.start <= query && query < r.end;
   requireField(boundary(integer(query)), 'invalid UTF-8 cursor');
-  const focused: FoundationObligation[] = [];
   const enclosing: FoundationObligation[] = [];
   let start = 0, end = source.length;
   for (const o of report.obligations) {
@@ -100,15 +114,16 @@ export function selectFoundationGoals(
     if (!span || span.file !== file) continue;
     requireField(valid(span) && (!focus || valid(focus)), 'invalid UTF-8 range');
     if (!hit(span)) continue;
-    if (focus && hit(focus)) focused.push(o);
     enclosing.push(o);
     start = Math.max(start, span.start);
     end = Math.min(end, span.end);
   }
-  if (focused.length) return { status: 'focus', goals: focused };
   if (!enclosing.length) return { status: 'none', goals: [] };
   // A smallest enclosing span must be contained in every hit. Crossing ranges can have no such hit.
-  const goals = enclosing.filter(o => o.span?.start === start && o.span.end === end);
+  const ranks = originRanks(query, start, end, enclosing);
+  const focused = enclosing.filter((_, i) => ranks[i] === 2);
+  if (focused.length) return { status: 'focus', goals: focused };
+  const goals = enclosing.filter((_, i) => ranks[i] === 1);
   return { status: goals.length ? 'span' : 'ambiguous', goals };
 }
 

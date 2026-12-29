@@ -152,3 +152,26 @@ test('Foundation prove exposes omissions and guards diagnostic counts', () => {
   assert.equal(diagnostics.summary.errors_found, 109);
   assert.throws(() => parse(error, { ...cut, errors_listed: 110 }));
 });
+
+test('embedded digests bind one exact file and cannot be overridden or silently dropped', () => {
+  const raw = { format: 1, crate: 'app', files: [{ file, sha256: digest(source) }], obligations: [addition] };
+  const parse = (data: unknown) => parseFoundationObligations(JSON.stringify(data));
+  const current = parse(raw);
+  assert.equal(current.crate, 'app');
+  assert.equal(selectFoundationGoals(current, file, source, 1089).status, 'focus');
+  assert.equal(selectFoundationGoals(current, file, source, 1089, 'a'.repeat(64)).status, 'stale');
+  assert.equal(selectFoundationGoals(current, file, Buffer.concat([source, Buffer.from(' ')]), 1089).status, 'stale');
+  assert.equal(selectFoundationGoals(current, 'src/lib.rt', source, 1089, digest(source)).status, 'missing-digest');
+  for (const files of [null, {}, [...raw.files, ...raw.files], [{ file, sha256: 'bad' }]])
+    assert.throws(() => parse({ ...raw, files }));
+  assert.throws(() => parse({ ...raw, crate: '' }));
+});
+
+test('all focus hits outrank narrower spans even when answered flags differ', () => {
+  const inner = { ...site('inner', 1089, 1091, 1089, 1090), answered: false };
+  const raw = report(inner, addition, { ...addition, goal: 'other' });
+  const pick = (at: number) => selectFoundationGoals(raw, file, source, at, digest(source));
+  assert.deepEqual(pick(1089).goals.map(o => o.goal), ['inner', 'overflow_add-total', 'other']);
+  assert.deepEqual(pick(1090).goals.map(o => o.goal), ['overflow_add-total', 'other']);
+  assert.equal(pick(1091).status, 'span');
+});

@@ -38,6 +38,39 @@ pub fn at_intersection(point: usize, lo: usize, hi: usize, left: usize, right: u
     left <= point && point < right && left == lo && right == hi
 }
 
+// All matching focuses share the highest rank, including two goals of one call.
+#[total]
+pub fn origin_rank(point: usize, lo: usize, hi: usize, left: usize, right: usize,
+                   first: usize, last: usize) -> u8
+    ensures focus { result ≡ 2 ↔ specs.FocusHit point left right first last }
+    ensures fallback {
+        result ≡ 1 ↔ (specs.AtIntersection point lo hi left right)
+          × (¬ (specs.FocusHit point left right first last))
+    }
+    ensures bounded { result ≤ 2 }
+{
+    if left <= point && point < right && first <= point && point < last {
+        2
+    } else if at_intersection(point, lo, hi, left, right) {
+        1
+    } else {
+        0
+    }
+}
+
+fn origin(text: &str) -> Option<u8> {
+    let mut fields = text.split('\t');
+    let point = fields.next()?.parse::<usize>().ok()?;
+    let lo = fields.next()?.parse::<usize>().ok()?;
+    let hi = fields.next()?.parse::<usize>().ok()?;
+    let left = fields.next()?.parse::<usize>().ok()?;
+    let right = fields.next()?.parse::<usize>().ok()?;
+    let first = fields.next()?.parse::<usize>().ok()?;
+    let last = fields.next()?.parse::<usize>().ok()?;
+    if fields.next().is_some() { return None; }
+    Some(origin_rank(point, lo, hi, left, right, first, last))
+}
+
 // Host ordinals preserve LSP position order. Id zero blocks a macro expansion.
 fn cursor(text: &str) -> Option<usize> {
     let (at, entries) = text.split_once('\t')?;
@@ -452,6 +485,10 @@ fn answer(line: &str) {
     };
     if query == "@bundle" {
         if let Some(true) = bundle(candidates) { println!("reuse"); } else { println!("fresh"); }
+        return;
+    }
+    if query == "@origin" {
+        if let Some(rank) = origin(candidates) { println!("{rank}"); } else { println!("invalid"); }
         return;
     }
     if query == "@cursor" {

@@ -26,6 +26,18 @@ pub narrower-than-hit : (point lo hi left right start end : ℕ) →
   (start ≤ left) × (right ≤ end)
 narrower-than-hit point lo hi left right start end lower upper hit = (omega hit.2, omega hit.3)
 
+-- An absent focus is encoded by the empty interval [0, 0).
+abbrev pub FocusHit : ℕ → ℕ → ℕ → ℕ → ℕ → Type 0
+FocusHit point left right first last =
+  (left ≤ point) × (point < right) × (first ≤ point) × (point < last)
+
+pub focus-end-excluded : (point left right first last : ℕ) → last ≤ point →
+  ¬ (FocusHit point left right first last)
+focus-end-excluded point left right first last past hit = omega hit.3
+
+pub absent-focus : (point left right : ℕ) → ¬ (FocusHit point left right 0 0)
+absent-focus point left right hit = omega hit.3
+
 -- Crate, revision, owner, attempt. Owner zero is reserved for crate verdicts.
 abbrev pub CandidateTicket : Type 0
 CandidateTicket = ℕ × ℕ × ℕ × ℕ
