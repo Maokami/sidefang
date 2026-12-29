@@ -4,11 +4,10 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { URI } from 'vscode-uri';
 import { configureEnvironment, crateIndex, holeAt, substitute, validTerm, theoremVerdict } from './analysis';
-import { Compiler } from './compiler';
 import { evidence } from './engine/host';
 import { parseFoundationObligations, parseFoundationProve, selectFoundationGoals } from './foundation';
 import { ProofGoals } from './goals';
-import type { Graph } from './navigation';
+import { SavedQueries, cursor, result } from './savedQueries';
 import { Workbench } from './workbench';
 
 const usage = [
@@ -50,10 +49,6 @@ function readable(file: string | undefined, execute = true) {
     fs.accessSync(file, execute ? fs.constants.X_OK : fs.constants.R_OK);
     return fs.statSync(file).isFile();
   } catch { return false; }
-}
-
-function result(code: number, status: string, data: object = {}) {
-  return { code, body: { schema: 'sidefang.cli.v1', status, ...data } };
 }
 
 function doctor() {
@@ -102,28 +97,19 @@ function imported(input: ReturnType<typeof options>) {
     { source: report.source, format: report.format, goals: pick.goals });
 }
 
-function cursor(root: string, graph: Graph, value: string) {
-  const parts = /^(.+):([1-9]\d*):([1-9]\d*)$/.exec(value);
-  if (!parts) throw Error('Expected FILE:LINE:COLUMN');
-  const [, name, line, column] = parts;
-  const absolute = path.resolve(root, name);
-  const file = graph.files.find(f => f.doc.uri === URI.file(absolute).toString());
-  if (!file || path.relative(root, absolute) !== name) throw Error('File outside the active crate snapshot');
-  const position = { line: Number(line) - 1, character: Number(column) - 1 };
-  const offset = file.doc.offsetAt(position);
-  const actual = file.doc.positionAt(offset);
-  const text = file.doc.getText();
-  if (actual.line !== position.line || actual.character !== position.character ||
-      /[\uDC00-\uDFFF]/.test(text[offset] ?? '') || text.slice(offset - 1, offset + 1) === '\r\n')
-    throw Error('Invalid UTF-16 cursor');
-  return { file, position, name };
-}
-
 async function run(input: ReturnType<typeof options>) {
-  const { command, term, goal } = input;
+  const { command, term } = input;
   if (command === 'doctor') return doctor();
   if (command === 'origins' || command === 'prove-report') return imported(input);
   const root = fs.realpathSync(input.crate ?? '.');
+  if (command === 'goals' || command === 'context' || command === 'locate') {
+    const queries = new SavedQueries(root);
+    try {
+      return await queries.query({ command, file: input.file, remaining: input.remaining, goal: input.goal });
+    } finally {
+      queries.dispose();
+    }
+  }
   const index = crateIndex();
   const before = index.graph(root, undefined, true);
   const revision = index.revision();
@@ -131,8 +117,6 @@ async function run(input: ReturnType<typeof options>) {
   const scope = { revision, owner: 0 };
   const stale = () => result(2, 'stale', { proofState: 'invalidated' });
   const trials = new ProofGoals();
-  const driver = command === 'try' || command === 'verify' ? undefined : process.env.PROOFLINE_DRIVER;
-  const compiler = driver && path.isAbsolute(driver) ? new Compiler(driver) : undefined;
   try {
     if (command === 'verify') {
       const entries = ['src/main.rt', 'src/lib.rt'].filter(name =>
@@ -149,51 +133,27 @@ async function run(input: ReturnType<typeof options>) {
     }
 
     const { name, file, position } = cursor(root, before, input.file);
-    const remaining = command === 'try' || !!input.remaining;
-    if (command === 'try' && file.rt) throw Error('Expected an AnTT proof hole');
-    const bench = new Workbench(trials, compiler);
-    const reply = await bench.query(root, before, file, position, remaining, undefined, live, revision);
+    if (file.rt) throw Error('Expected an AnTT proof hole');
+    const bench = new Workbench(trials);
+    const reply = await bench.query(root, before, file, position, true, undefined, live, revision);
     if (!live()) return stale();
     if (!('focus' in reply) || !reply.timeline)
       return result(2, 'unavailable', { message: reply.status });
     const diagnostics = reply.issues?.map(({ file, diagnostic }) => ({ file, diagnostic })) ?? [];
-    if (command === 'try') {
-      const range = holeAt(file, position, diagnostics.filter(d => d.file === name).map(d => d.diagnostic));
-      if (!range || reply.detached !== false)
-        return result(2, 'unavailable', { message: 'Expected one reported hole in an attached crate', diagnostics });
-      const text = substitute(file.doc, range, term!);
-      const checked = await trials.verify(root, before.files, name, { file: name, text, range });
-      if (!live()) return stale();
-      const passed = checked.detached === false && checked.passed;
-      const rejected = checked.detached === false && checked.evidence?.kind === 'atCandidate';
-      const proofState = evidence({ revision: index.revision(), owner: 0 }, scope, 'preview',
-        checked.detached === false, Number(passed));
-      return result(passed ? 0 : rejected ? 1 : 2, passed ? 'passed' : rejected ? 'rejected' : 'inconclusive',
-        { proofState, scope: 'temporary', range, message: checked.status, evidence: checked.evidence });
-    }
-
-    const owner = { revision, owner: reply.ownerOrdinal };
-    const proofState = evidence({ revision: index.revision(), owner: reply.ownerOrdinal }, owner,
-      remaining ? 'remaining' : 'generated', reply.detached === false, reply.goals.length);
-    const focus = reply.focus;
-    const atCursor = reply.goals.filter(g => focus.includes(g.name) && g.observation);
-    const selected = command === 'goals' ? reply.goals : atCursor;
-    const goals = selected.filter(g => goal === undefined || g.name === goal);
-    if (goal !== undefined && goals.length > 1) return result(2, 'ambiguous');
-    const view = goals.map(({ name, line, claim, facts, given, hints, source, proof, step }) => ({
-      name, line, claim, source, proof, step,
-      ...(command === 'context' ? { facts, given, hints } : {}),
-    }));
-    const data = { owner: reply.owner, crate: reply.crate, detached: reply.detached, driver: reply.driver,
-      proofState, focus, goals: view, diagnostics, message: reply.status };
-    if (command === 'locate' && (!view.length || view.some(g => !g.proof || !g.source?.anchor)))
-      return result(2, 'unresolved', data);
-    if (!view.length && (diagnostics.length || (command === 'context' && reply.goals.length)))
-      return result(2, 'unresolved', data);
-    return result(view.length ? 0 : 1, view.length ? 'reported' : 'none', data);
+    const range = holeAt(file, position, diagnostics.filter(d => d.file === name).map(d => d.diagnostic));
+    if (!range || reply.detached !== false)
+      return result(2, 'unavailable', { message: 'Expected one reported hole in an attached crate', diagnostics });
+    const text = substitute(file.doc, range, term!);
+    const checked = await trials.verify(root, before.files, name, { file: name, text, range });
+    if (!live()) return stale();
+    const passed = checked.detached === false && checked.passed;
+    const rejected = checked.detached === false && checked.evidence?.kind === 'atCandidate';
+    const proofState = evidence({ revision: index.revision(), owner: 0 }, scope, 'preview',
+      checked.detached === false, Number(passed));
+    return result(passed ? 0 : rejected ? 1 : 2, passed ? 'passed' : rejected ? 'rejected' : 'inconclusive',
+      { proofState, scope: 'temporary', range, message: checked.status, evidence: checked.evidence });
   } finally {
     trials.stop();
-    compiler?.stop();
   }
 }
 

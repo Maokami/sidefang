@@ -1,0 +1,158 @@
+import test, { type TestContext } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { Compiler } from '../compiler';
+import { ProofGoals } from '../goals';
+import { SavedQueries, type SavedQuery } from '../savedQueries';
+
+function fixture(t: TestContext) {
+  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sidefang-queries-')));
+  const root = path.join(base, 'probe');
+  const dep = path.join(base, 'dep');
+  const driver = path.join(base, 'driver');
+  const corpus = path.join(__dirname, '../../test/corpus/operation-links-v1');
+  fs.cpSync(corpus, root, { recursive: true });
+  fs.cpSync(corpus, dep, { recursive: true });
+  fs.writeFileSync(path.join(root, 'BUILD'), 'rattle_library(name = "probe", deps = ["//dep"])');
+  fs.writeFileSync(path.join(dep, 'BUILD'), 'rattle_library(name = "dep")');
+  fs.writeFileSync(driver, '');
+  const source = path.join(root, 'src/lib.rt');
+  const bytes = fs.readFileSync(source);
+  const field = 'overflow_add-n';
+  const start = bytes.indexOf('n +=');
+  const text = bytes.toString('utf8');
+  const column = text.split('\n')[4].indexOf('+=') + 1;
+  const query: SavedQuery = { command: 'context', file: 'src/lib.rt:5:' + column };
+  fs.mkdirSync(path.join(base, 'stdlib'));
+  const env = { PROOFLINE_WORKSPACE: base, PROOFLINE_DRIVER: driver, PROOFLINE_TOOLCHAIN: base,
+    SIDEFANG_LINUX_BINARY: path.join(base, 'linux') };
+  for (const [key, value] of Object.entries(env)) {
+    const old = process.env[key];
+    process.env[key] = value;
+    t.after(() => {
+      if (old === undefined) delete process.env[key];
+      else process.env[key] = old;
+    });
+  }
+  const checks = t.mock.method(Compiler.prototype, 'check', async () => [
+    ['step', 'src/lib.rt', bytes.indexOf('repeat'), start, 13, 'compute', field].join('\t'), 'ok',
+  ]);
+  const stop = t.mock.method(ProofGoals.prototype, 'stop');
+  const stopCompiler = t.mock.method(Compiler.prototype, 'stop');
+  const goals = [{ name: field, line: 5, claim: 'claim', facts: ['fact'], given: [], hints: [] }];
+  const trials = t.mock.method(ProofGoals.prototype, 'query', async () => ({
+    goals, timeline: goals, crate: 'probe', status: 'fixture', detached: false,
+  }));
+  const api = new SavedQueries(root);
+  t.after(() => {
+    api.dispose();
+    fs.rmSync(base, { recursive: true, force: true });
+  });
+  return { base, root, driver, dep, source, query, api, checks, trials, stop, stopCompiler };
+}
+
+test('saved reads share a workbench and scope tokens to one object', async t => {
+  const { api, query, root, checks, trials } = fixture(t);
+  const first = await api.query(query);
+  assert.equal(first.body.status, 'reported');
+  assert(first.revision);
+  const pinned = { ...query, revision: first.revision };
+  const another = new SavedQueries(root);
+  t.after(() => another.dispose());
+  assert.equal((await another.query(pinned)).body.status, 'stale');
+  const goals = first.body.goals as { facts: string[] }[];
+  assert.deepEqual(goals[0].facts, ['fact']);
+  goals[0].facts[0] = 'mutated';
+  const repeatContext = await api.query({ ...pinned, remaining: true });
+  assert.equal(repeatContext.body.proofState, 'remaining');
+  assert.deepEqual((repeatContext.body.goals as typeof goals)[0].facts, ['fact']);
+  const repeated = await api.query({ ...pinned, command: 'goals' });
+  assert.equal(repeated.revision, first.revision);
+  assert.equal(repeated.body.status, 'reported');
+  assert.equal((await api.query({ ...pinned, command: 'locate' })).body.status, 'unresolved');
+  assert.equal((await api.query({ ...pinned, goal: 'missing', command: 'goals' })).body.status, 'none');
+  assert.equal(checks.mock.callCount(), 1);
+  assert.equal(trials.mock.callCount(), 5);
+  assert.equal(trials.mock.calls[0].this, trials.mock.calls[4].this);
+  await assert.rejects(api.query({ ...pinned, file: '../probe/src/lib.rt:1:5' }), /outside/);
+  for (const command of ['try', 'verify'])
+    await assert.rejects(api.query({ ...pinned, command } as SavedQuery), /read-only/);
+});
+
+test('a revision cannot survive a saved source, dependency, build, toolchain or driver change', async t => {
+  const { api, query, root, base, driver, source, dep, checks } = fixture(t);
+  let last = await api.query(query);
+  for (const file of [source, path.join(dep, 'src/lib.rt'), path.join(dep, 'BUILD'),
+    path.join(root, 'BUILD'), path.join(base, 'goal-reader'), driver, path.join(base, 'linux'),
+    path.join(base, 'stdlib/core.rti')]) {
+    const calls = checks.mock.callCount();
+    fs.appendFileSync(file, ' ');
+    const stale = await api.query({ ...query, revision: last.revision });
+    assert.deepEqual(stale, { code: 2, body: { schema: 'sidefang.cli.v1', status: 'stale', proofState: 'invalidated' } });
+    assert.equal(checks.mock.callCount(), calls);
+    const fresh = await api.query(query);
+    assert.equal(fresh.body.status, 'reported');
+    assert.notEqual(fresh.revision, last.revision);
+    assert.equal(checks.mock.callCount(), calls + 1);
+    last = fresh;
+  }
+});
+
+test('a redirected root cannot retarget a saved session', async t => {
+  const { root, dep, query, api } = fixture(t);
+  const { revision } = await api.query(query);
+  fs.renameSync(root, root + '.old');
+  fs.symlinkSync(dep, root, 'dir');
+  assert.equal((await api.query({ ...query, revision })).body.status, 'stale');
+  await assert.rejects(api.query(query), /root changed/);
+});
+
+test('a saved edit while the driver is pending withholds the old response', async t => {
+  const { api, query, source, trials } = fixture(t);
+  const response = api.query(query);
+  fs.appendFileSync(source, ' ');
+  assert.equal((await response).body.status, 'stale');
+  assert.equal(trials.mock.callCount(), 0);
+  assert.equal((await api.query(query)).body.status, 'reported');
+});
+
+test('cancel and dispose reject in-flight work even if the checker has not returned', { timeout: 3000 }, async t => {
+  const { api, query, checks, stop } = fixture(t);
+  const cancel = new AbortController();
+  cancel.abort();
+  await assert.rejects(api.query(query, cancel.signal), /abort/i);
+  assert.equal(checks.mock.callCount(), 0);
+  let finish!: (rows: string[]) => void;
+  checks.mock.mockImplementationOnce(() => new Promise<string[]>(resolve => { finish = resolve; }));
+  const active = new AbortController();
+  const pending = api.query(query, active.signal);
+  await assert.rejects(api.query(query), /already active/);
+  active.abort();
+  await assert.rejects(pending, /abort/i);
+  assert.equal(stop.mock.callCount(), 1);
+  const fresh = await api.query(query);
+  finish(['ok']);
+  assert.equal((await api.query({ ...query, revision: fresh.revision })).body.status, 'reported');
+  const last = api.query(query);
+  api.dispose();
+  await assert.rejects(last, /disposed/);
+  await assert.rejects(api.query(query), /disposed/);
+});
+
+test('idle time and work limits evict the graph, compiler and trial together', async t => {
+  const { api, query, stop, stopCompiler, checks } = fixture(t);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { revision } = await api.query(query);
+  t.mock.timers.tick(60000);
+  assert.equal(stop.mock.callCount(), 1);
+  assert.equal((await api.query({ ...query, revision })).body.status, 'stale');
+  const fresh = await api.query(query);
+  for (let i = 1; i < 64; i++)
+    assert.equal((await api.query({ ...query, revision: fresh.revision })).revision, fresh.revision);
+  assert.equal(stop.mock.callCount(), 2);
+  assert.equal(stopCompiler.mock.callCount(), 2);
+  assert.equal((await api.query({ ...query, revision: fresh.revision })).body.status, 'stale');
+  assert.equal(checks.mock.callCount(), 2);
+});
