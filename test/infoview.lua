@@ -21,6 +21,10 @@ local function check()
   end
   local facts = {}
   for i = 1, 12 do facts[i] = 'fact' .. i .. ' : ' .. ('long ⟦term⟧ '):rep(8) end
+  facts[2] = 'sum : { result : ℕ; ensures : { value : verified condition; }; }'
+  facts[3] = 'with_this_child : Other'
+  facts[4] = 'at-sum-requires : Ambiguous1'
+  facts[5] = 'at-sum-requires : Ambiguous2'
   facts[13] = 'requires : specs.sum self.now < 256'
   local function goal(name, claim, line)
     return { name = name, claim = claim, line = line or 47, given = { 'a : ℕ', 'b : ℕ' }, facts = facts, hints = {},
@@ -82,6 +86,9 @@ local function check()
   api.nvim_set_current_win(p.win)
   api.nvim_win_set_cursor(p.win, { row('▸ Assumptions'), 0 })
   summary(nil, preview)
+  assert(has('by field name') and has('requires : specs.sum') and has('sum : { result : ℕ'), text())
+  assert(not has('with_this_child : Other') and not has('Ambiguous') and not has('fact12 :'), text())
+  assert(row('Source references') < row('Assumptions (13)') and row('Assumptions (13)') < row('sum : { result'))
   assert(api.nvim_win_get_cursor(p.win)[1] == row('▸ Assumptions'), vim.inspect(api.nvim_win_get_cursor(p.win)) .. text())
   api.nvim_set_current_win(source)
   p.redraw()
@@ -99,6 +106,7 @@ local function check()
       if i ~= row('⊢ ' .. total) then assert(vim.fn.strdisplaywidth(line) <= width, width .. ': ' .. line) end
     end
   end
+  assert(has(facts[2]), 'the field preview must retain the compiler text')
   -- A linked field is text that was found. Nothing here says it is solved.
   assert(not text():lower():find('solved') and not text():lower():find('proved') and not has('Crate theorem current'))
   assert(has('Generated goals (4)') and has('Crate · no current check'))

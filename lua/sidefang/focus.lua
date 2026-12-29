@@ -242,6 +242,26 @@ function M.entry(client)
   return entry, not entry and 'open src/main.rt or src/lib.rt first' or nil
 end
 
+-- A written projection identifies a root field by name, not a type for its
+-- nested path. Show the exact compiler record only when that root is unique.
+function M.field_facts(goal)
+  if not goal.summary then return end
+  local roots, selected = {}, {}
+  for i, fact in ipairs(goal.facts) do
+    local name = fact:match('^(%S+) :')
+    if name then roots[name] = roots[name] == nil and i or false end
+  end
+  local count = 0
+  for _, ref in ipairs(goal.summary.projections) do
+    local index = roots[ref.label:match('^[^.]+%.([^.]+)')]
+    if index and not selected[index] then
+      selected[index], count = true, count + 1
+      if count == 3 then break end
+    end
+  end
+  if count > 0 then return selected end
+end
+
 function M.render(panel, goal, width, add, pair)
   local trace = panel.trace
   if not goal.proof then
@@ -298,7 +318,6 @@ function M.render(panel, goal, width, add, pair)
   refs(add, pair, summary.projections)
   refs(add, pair, summary.helpers, 'helper candidate')
   if summary.truncated then add('    More references omitted', nil, 'SidefangWarning') end
-  return found > 0
 end
 
 function M.verify(panel)

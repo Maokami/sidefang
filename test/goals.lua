@@ -53,6 +53,7 @@ local function check()
   await('Source references')
   assert(contents():find('▾ overflow_add%-total +4 / 4') and find('▾ overflow_add-total') < find('▸ at-requires'))
   assert(find('known.at-sum-requires') and find('known.requires') and find('known.sum.ensures.value'))
+  assert(find('by field name') and find('sum : { result : ℕ') and find('requires : ⟦specs.sum'), contents())
   assert(contents():find('with_this_child%s+helper candidate') and find('omega only ('))
   assert(find('v verify crate') and find('▸ sum-requires') and find('▸ sum-smaller'))
   -- Feed the same concrete compiler fact to the server twice. Crossing

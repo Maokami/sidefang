@@ -74,7 +74,7 @@ end
 -- same distance to the top of the window.
 local function keep(panel, lines)
   local function name(line)
-    return line and (line:gsub('^(%s*)▾ ', '%1▸ '):gsub('  ·  preview$', ''))
+    return line and (line:gsub('^(%s*)▾ ', '%1▸ '):gsub('  ·  preview$', ''):gsub('  ·  by field name$', ''))
   end
   local win = panel.win
   local view = api.nvim_win_call(win, vim.fn.winsaveview)
@@ -329,7 +329,7 @@ local function draw(panel, rows, diagnostics, native, result, again)
     local function goal(g)
       add('  ⊢ ' .. g.claim, target, 'SidefangClaim')
       for _, hint in ipairs(g.hints or {}) do add('  ! ' .. hint, nil, 'SidefangWarning') end
-      local focused = focus.render(panel, g, width, add, pair)
+      local exploring = focus.render(panel, g, width, add, pair)
       if #g.given > 0 then
         add((panel.expanded.given and '  ▾ ' or '  ▸ ') .. ('Given (%d)'):format(#g.given), nil, 'SidefangHeading')
         actions[#lines] = function() toggle('given') end
@@ -338,12 +338,15 @@ local function draw(panel, rows, diagnostics, native, result, again)
         end
       end
       local all = panel.expanded.facts or #g.facts <= 3
+      local preview = not all and not exploring
+      local matches = preview and focus.field_facts(g)
       local marker = #g.facts <= 3 and '  ' or (all and '  ▾ ' or '  ▸ ')
       add(marker .. ('Assumptions (%d)'):format(#g.facts)
-        .. ((all or focused) and '' or '  ·  preview'), nil, 'SidefangHeading')
+        .. (matches and '  ·  by field name' or preview and '  ·  preview' or ''), nil, 'SidefangHeading')
       if #g.facts > 3 then actions[#lines] = function() toggle('facts') end end
       for i, fact in ipairs(g.facts) do
-        if all or not focused and (i > #g.facts - 2 or fact:match('^requires :')) then term(fact) end
+        if all or matches and matches[i]
+          or preview and not matches and (i > #g.facts - 2 or fact:match('^requires :')) then term(fact) end
       end
     end
     panel.goals = goals
