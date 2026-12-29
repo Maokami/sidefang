@@ -83,6 +83,8 @@ type CheckedCrate = {
 let crate: CheckedCrate | undefined;
 const checked = new Map<string, Diagnostic[]>();
 const proofDiagnostics = new Map<string, Diagnostic[]>();
+type Reported = { uri: string; diagnostic: Diagnostic };
+const ownerReports = new Map<number, Reported[]>();
 let proofRevision: number | undefined;
 
 function publish(uri: string) {
@@ -101,17 +103,35 @@ function clearChecks(includeProof = true) {
   checked.clear();
   if (includeProof) {
     proofDiagnostics.clear();
+    ownerReports.clear();
     proofRevision = undefined;
   }
   dirty.forEach(publish);
 }
 
-function publishTrial(issues: { uri: string; diagnostic: Diagnostic }[]) {
+function publishTrial(owner: number, issues: Reported[]) {
+  // A selected trial uses --only. It cannot clear another function's reports.
+  // Ordinals are local to a strict graph revision. Bound their lifetime and count.
+  if (proofRevision !== revision) ownerReports.clear();
   proofRevision = revision;
+  ownerReports.delete(owner);
+  if (issues.length) ownerReports.set(owner, issues);
+  if (ownerReports.size > 8) ownerReports.delete(ownerReports.keys().next().value!);
   const next = new Map<string, Diagnostic[]>();
-  for (const { uri, diagnostic } of issues) {
-    if (!next.has(uri)) next.set(uri, []);
-    next.get(uri)!.push(diagnostic);
+  const seen = new Set<string>();
+  for (const report of ownerReports.values()) {
+    const within = new Set<string>();
+    for (const { uri, diagnostic } of report) {
+      // Coalesce shared context only across owners. Duplicate holes inside one
+      // report and conflicting messages remain ambiguous for holeAt.
+      const key = JSON.stringify([uri, diagnostic]);
+      if (!seen.has(key) || within.has(key)) {
+        if (!next.has(uri)) next.set(uri, []);
+        next.get(uri)!.push(diagnostic);
+      }
+      seen.add(key);
+      within.add(key);
+    }
   }
   // A jump to a reported hole may be the first time its file is opened.
   for (const uri of new Set([...proofDiagnostics.keys(), ...next.keys()])) {
@@ -498,7 +518,8 @@ connection.onRequest<ProofReply, never>(
       const issued = { crate: crateId, revision, owner: before.files.indexOf(file) + 1, attempt: ++candidateAttempt };
       const current = () => !attempt.signal.aborted && !token.isCancellationRequested && issued.attempt === candidateAttempt &&
         opened.get(doc.uri) === file && graph(file, true) === before &&
-        isDeepStrictEqual(reportedHole(file, p.position), range) && doc.getText(range) === original;
+        isDeepStrictEqual(reportedHole(file, p.position), range) && doc.getText(range) === original &&
+        proofDiagnostics.get(doc.uri)?.some(d => isDeepStrictEqual(d, hole));
       const result = await trials.verify(root, before.files, proof, { file: proof, text: input, range, signal: attempt.signal });
       if (!current()) return { stale: true, status: 'Candidate superseded or inputs changed, retry' };
       const seen = await applicationAt(before, file, p.position, proof, range, p.term, result, attempt.signal);
@@ -545,7 +566,7 @@ connection.onRequest<ProofReply, never>(
     const proofState = evidence({ revision, owner }, { revision: issued, owner: result.ownerOrdinal },
       p.remaining ? 'remaining' : 'generated', result.detached === false, result.goals.length);
     if (proofState === 'invalidated') return { status: 'Scope changed, refresh goals', goals: [], proofState, revision };
-    if (p.remaining && result.issues) publishTrial(result.issues);
+    if (p.remaining && result.issues) publishTrial(owner, result.issues);
     return { ...result, revision, proofState, dependencyRoots };
   },
 );

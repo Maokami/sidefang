@@ -10,6 +10,7 @@ import { URI } from 'vscode-uri';
 import { ProofGoals } from '../goals';
 
 const proof = 'proofs/Lib.antt';
+const peer = 'proofs/Peer.antt';
 const body = 'repeat = record { returns = ?goal; }';
 const answer = 'pub repeat : repeat-needs\n' + body;
 const at = body.indexOf('?goal');
@@ -19,11 +20,17 @@ type Reply = { stale?: boolean; passed?: boolean; edit?: unknown };
 if (process.argv[2] === '--server') {
   // Only the checker is simulated. Stdio carries actual LSP traffic, IPC gates the successful result.
   ProofGoals.prototype.query = async (...args) => {
-    const [,,,, remaining,,, cachedOnly, live] = args;
+    const [,,, owner, remaining,, panel, cachedOnly, live] = args;
     if (cachedOnly) return { status: 'No current trial', cachedMiss: true, goals: [] };
+    const item = (file: string, claim: string, code = 'hole') =>
+      ({ file, diagnostic: { range, code, message: 'this hole needs `' + claim + '`' } });
+    const issues = owner !== 'child' ? [item(proof, 'X')]
+      : panel === 1 ? [item(peer, 'Y'), item(proof, 'X')]
+      : panel === 2 ? [item(proof, 'Y')]
+      : panel === 3 ? [item(proof, 'Y', 'trial')] : [];
     return {
       goals: [], timeline: [], detached: false, status: 'fixture', worker: remaining && live ? 'starting' : undefined,
-      issues: [{ file: proof, diagnostic: { range, code: 'hole', message: 'this hole needs `X`' } }],
+      issues,
     };
   };
   const pause = async (signal: AbortSignal) => {
@@ -58,6 +65,7 @@ if (process.argv[2] === '--server') {
   fs.writeFileSync(path.join(dependency, 'BUILD'), 'rattle_library(name = "dep")');
   fs.mkdirSync(path.join(root, 'proofs'), { recursive: true });
   fs.writeFileSync(path.join(root, proof), answer);
+  fs.writeFileSync(path.join(root, peer), answer.replaceAll('repeat', 'child_'));
   fs.writeFileSync(path.join(root, 'proofs/Other.antt'), '');
   fs.writeFileSync(path.join(root, 'proofs/Changed.antt'), '');
   const child = fork(__filename, ['--server'], {
@@ -89,6 +97,32 @@ if (process.argv[2] === '--server') {
   assert.ok((await attempt()).edit, 'opening the reported proof preserves the hole');
   await open('proofs/Other.antt', 'antt', '');
   assert.ok((await attempt()).edit, 'opening identical inputs preserves the hole');
+  const visit = (panel: number) => rpc.sendRequest('proofline/goals', {
+    textDocument: source, position: { line: 0, character: 6 }, remaining: true, panel,
+  });
+  const reported = async () => {
+    const view = await rpc.sendRequest<{ counts: { reported: number } }>('proofline/dashboard', { textDocument: source });
+    return view.counts.reported;
+  };
+  await visit(1);
+  assert.equal(await reported(), 2, 'identical reports coalesce');
+  await remaining();
+  assert.equal(await reported(), 2, 'the peer report survives an owner switch');
+  assert.ok((await attempt()).edit);
+  const started = once(child, 'message');
+  const pending = rpc.sendRequest<Reply>('proofline/try', { ...params, term: 'paused' });
+  await started;
+  await visit(2);
+  child.send('resume');
+  const conflicted = await pending;
+  assert.ok(conflicted.stale && !conflicted.edit, 'conflicts invalidate an in-flight application');
+  assert.equal(await reported(), 0, 'conflicting goals at one range are ambiguous');
+  assert.equal((await attempt()).edit, undefined);
+  await visit(3);
+  assert.equal((await attempt()).edit, undefined, 'overlapping trial errors prohibit a candidate');
+  await visit(4);
+  assert.equal(await reported(), 1, 'empty reports clear only their owner');
+  assert.ok((await attempt()).edit);
   const verify = () => rpc.sendRequest<typeof goals & { proofState: string; rejected: boolean }>('proofline/verify', cursor);
   const verified = await verify();
   assert.equal(verified.proofState, 'crate');
