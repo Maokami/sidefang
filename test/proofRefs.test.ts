@@ -157,6 +157,8 @@ test('an unsupported or additional pattern equation cannot masquerade as a singl
   for (const equations of [
     'sum ⦃hidden⦄ = ' + literal + '\nsum g = ' + literal,
     'sum (record { n = zero }) = ' + literal + '\nsum g = ' + literal,
+    'sum\n  (record { n = zero }) = ' + literal + '\nsum g = ' + literal,
+    'sum (record {\n n = zero }) = ' + literal + '\nsum g = ' + literal,
     'sum ⦃g = hidden⦄ = ' + literal,
     'sum hidden⦃x⦄ = ' + literal,
   ]) {

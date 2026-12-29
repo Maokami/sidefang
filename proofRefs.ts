@@ -106,10 +106,10 @@ export function answerFields(answer: Owner['answers'][number], given = false) {
   if (!named && !record) return [];
   // Count all clauses first. A simple clause next to a pattern clause is
   // ambiguous, even if only the former has binders we can read.
-  const equation = /^([ \t]*)([\w!*-]+)(?=[ \t({⦃=])([^=\r\n]*)=[ \t\r\n]*/gm;
+  const equation = /^([ \t]*)([\w!*-]+)(?=[ \t({⦃=]|$)(?:([^=\r\n]*)=[ \t\r\n]*)?/gm;
   const equations = [...file.text.slice(at, until).matchAll(equation)]
     .filter(m => m.index > 0 && m[2] === symbol.name);
-  if (equations.length !== 1) return [];
+  if (equations.length !== 1 || equations[0][3] === undefined) return [];
   const [eq] = equations;
   const rhs = at + eq.index + eq[0].length;
   const args = [];
