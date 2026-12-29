@@ -3,6 +3,8 @@
 This experimental checker is specific to [Rattle 3237c1496](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56).
 It reports up to eight open answers in the selected trial. See [ADR 0011](../../docs/adr/0011-held-trial.md) for when to fall back to an ordinary trial.
 
+[ADR 0017](../../docs/adr/0017-grouped-trials.md) describes startup and the admission rule. For one likely module the first ordinary trial and worker can run at the same time. Allow memory for both. Only an exact comparison with the ordinary diagnostics can enable reuse. The editor can return the ordinary result before the worker is ready.
+
 ## Build and compare
 
 Start from a trusted, matching [release toolchain](../../docs/adr/0003-build-inputs.md) and an exported AnTT executable from the same sources.

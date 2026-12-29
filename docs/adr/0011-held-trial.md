@@ -1,6 +1,6 @@
 # 0011 · Hold one AnTT answer module for trial diagnostics
 
-**Status** Accepted. [ADR 0013](0013-superseded-edits.md) revisits cancellation on text edits.
+**Status** Accepted · Extended by [0017](0017-grouped-trials.md) for grouped diagnostics and concurrent startup. [ADR 0013](0013-superseded-edits.md) revisits cancellation on text edits.
 
 **Date** 2026-12-27
 

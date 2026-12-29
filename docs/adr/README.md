@@ -20,6 +20,7 @@ A decision record explains a choice future maintainers will need to understand. 
 | [0014](0014-saved-query-sessions.md) | Accepted | Reuse saved proof queries in one local client |
 | [0015](0015-candidate-authorization.md) | Accepted | Require an explicit request before returning a proof edit |
 | [0016](0016-live-feedback.md) | Accepted | Refresh a visible trial after an edit |
+| [0017](0017-grouped-trials.md) | Accepted | Check open answers as one diagnostic set |
 
 ## When a record helps
 
