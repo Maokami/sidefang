@@ -412,7 +412,10 @@ function overlap(t: TestContext) {
   });
   const bench = new Workbench(service, driver);
   const ask = () => bench.query('/project', graph, source, cursor, false);
-  return { ask, service, calls: () => calls, finish: () => finish(rows), unavailable: () => finish(['error']) };
+  return {
+    ask, service, calls: () => calls, finish: () => finish(rows),
+    unavailable: () => finish(['error']), malformed: () => finish([null as unknown as string, 'ok']),
+  };
 }
 
 test('start the trial before typed steps finish, then select the start of a multiline operation', async t => {
@@ -436,6 +439,16 @@ test('a failed driver keeps cursor-line goals, without pretending the position i
   assert('driver' in result);
   assert.equal(result.driver, 'failed');
   assert.deepEqual(result.focus, []);
+});
+
+test('a decoding error remains contained when the trial exits before line selection', async t => {
+  const run = overlap(t);
+  const pending = run.ask();
+  fs.rmSync(path.join(process.env.PROOFLINE_TOOLCHAIN!, 'goal-reader'));
+  run.malformed();
+  const result = await pending;
+  assert.equal(run.calls(), 0);
+  assert.deepEqual(result.goals, []);
 });
 
 test('an edit between the trial and typed steps discards the old result', async t => {

@@ -70,13 +70,13 @@ export class Workbench {
     const { owner, name, prefix, at, field } = selected;
     const doc = owner.file.doc;
     const typed = this.steps(root, graph)
-      .catch(() => ({ rows: [], driver: 'unavailable' }))
       .then(({ rows, driver }) => {
         const steps = rows.at(-1) === 'ok' ? stepsFor(rows, name, owner) : [];
         const hit = file.rt && !file.inProof(at) && /\S/.test(file.text[at] ?? '')
           ? operationAtCursor(steps, position) : undefined;
         return { rows, driver, steps, hit };
-      });
+      })
+      .catch(() => ({ rows: [], driver: 'unavailable', steps: [], hit: undefined }));
     // Queue the independent trial beside the driver. Recheck before dispatch
     // so an already superseded request never starts a second process.
     const trial = Promise.resolve().then(() => {
