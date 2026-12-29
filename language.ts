@@ -47,9 +47,23 @@ const rtWords =
 const proofWords =
   'abbrev pub unfoldable unfolding unfold data record mod where from use as instance ruleset axiom Type elim let in grind grind_qf omega rw simp grw cc search hlevel only first_of absurd';
 const clauses = /\b(?:requires|ensures|ghost|prove!|total_if|panics_only_if)\s*[^{};]*$/;
-// Unlike requires/ensures, these clause names are also legal identifiers.
-const contextualClause =
-  /(?:^|[\r\n)}|]|\basync(?:\s+move)?|\)\s*->[^{};]*)\s*(?:canceled|always|spec)(?:\s+[\p{L}_][\p{L}\p{N}_]*)?\s*$/u;
+const closureBoundary = /(?:^|[=([{,:;]|=>|\b(?:move|return|async))\s*(?:&\s*(?:mut\s*)?)?$/;
+
+// These words are also legal identifiers. After a pipe, check that the
+// matching opening pipe starts a closure, not a boolean or bitwise expression.
+function contextualClause(prefix: string) {
+  const word = /(?<![\p{L}\p{N}_])(?:canceled|always|spec)(?:\s+[\p{L}_][\p{L}\p{N}_]*)?\s*$/u.exec(prefix);
+  if (!word) return false;
+  const head = prefix.slice(0, word.index).trimEnd();
+  if (head.endsWith('|')) {
+    const open = head.lastIndexOf('|', head.length - 2);
+    return open >= 0 && closureBoundary.test(head.slice(0, open));
+  }
+  return /[)}\]]$/.test(head) ||
+    /\b(?:async(?:\s+move)?|logic\s+\w+|where\b[^{};]*,)$/.test(head) ||
+    /[)|]\s*->[^{};]*[\p{L}\p{N}_>]$/u.test(head);
+}
+
 const close = new Map([
   ['(', ')'],
   ['[', ']'],
@@ -90,7 +104,6 @@ function contains(spans: Span[], i: number) {
 function nestedBodies(text: string, pairs: Map<number, number>, inProof: (i: number) => boolean) {
   const spans: Span[] = [];
   const intro = /\basync\b(?:\s+move\b)?|\|\||\|/g;
-  const boundary = /(?:^|[=([{,:;]|=>|\b(?:move|return|async))\s*$/;
   const signature = /^\s*(?:->|(?:requires|ensures|canceled|always|spec|total_if|panics_only_if|ghost)\b)/;
   for (let m; (m = intro.exec(text)); ) {
     if (inProof(m.index)) continue;
@@ -98,11 +111,15 @@ function nestedBodies(text: string, pairs: Map<number, number>, inProof: (i: num
     let start = intro.lastIndex;
     if (!asyncBlock) {
       // A logical or bitwise OR follows an operand, not an expression boundary.
-      if (!boundary.test(text.slice(Math.max(0, m.index - 128), m.index))) continue;
+      if (!closureBoundary.test(text.slice(Math.max(0, m.index - 128), m.index))) continue;
       if (m[0] === '|') {
-        const args = /^[^|;{}]*\|/.exec(text.slice(start));
-        if (!args) continue;
-        start += args[0].length;
+        while (start < text.length && !'|;)]}'.includes(text[start])) {
+          const end = pairs.get(start);
+          if (end === undefined && '([{'.includes(text[start])) break;
+          start = (end ?? start) + 1;
+        }
+        if (text[start] !== '|') continue;
+        start++;
       }
     }
     const header = signature.test(text.slice(start));
@@ -180,7 +197,7 @@ export function scan(doc: TextDocument) {
     } else {
       if (close.has(c)) {
         const prefix = !proof && c === '{' && raw.slice(Math.max(0, i - 150), i);
-        const contract = !!prefix && (clauses.test(prefix) || contextualClause.test(prefix));
+        const contract = !!prefix && (clauses.test(prefix) || contextualClause(prefix));
         stack.push({ at, end: close.get(c)!, contract });
         if (contract) {
           proof = true;

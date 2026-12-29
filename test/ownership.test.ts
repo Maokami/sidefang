@@ -166,3 +166,61 @@ test('typed fields nested in the counter invariant do not end the owner', upstre
   assert.ok(labels.includes('loop-done'));
   assert.ok(labels.includes('loop-done-measure'));
 });
+
+test('borrowed closures and destructured parameters retain their own bodies', () => {
+  for (const [closure, inner] of [
+    ['&|x| x + 1', 'x + 1'],
+    ['&mut |x| { total += x; }', 'total += x'],
+    ['|Point { x, y }| x + y', 'x + y'],
+    ['&mut |Point { x, y }, z: [u8; 3]| { total += x + z[y]; }', 'total += x'],
+  ]) {
+    const file = source('src/lib.rt', 'fn update() { apply(' + closure + '); finish(); }');
+    const graph = index([file]);
+    assert.equal(focus(graph, file, file.text.indexOf(inner)), undefined, closure);
+    for (const outer of ['apply', 'finish'])
+      assert.equal(focus(graph, file, file.text.indexOf(outer))?.path, 'update', closure);
+  }
+});
+
+test('contextual clause words distinguish ordinary conditions from closure signatures', () => {
+  for (const word of ['canceled', 'always', 'spec']) {
+    for (const op of ['||', '|', '||\n']) {
+      const file = source('src/lib.rt', 'fn update() { if stopped ' + op + ' ' + word + ' { total += 1; } }');
+      const at = file.text.indexOf('total');
+      const owner = focus(index([file]), file, at)!;
+      assert.equal(file.inProof(at), false, op + ' ' + word);
+      assert.equal(operationAt(owner, at, ['overflow_add-total']), 'overflow_add-total');
+    }
+    for (const head of ['||', '&mut |x|', '|Point { x, y }|', 'async move']) {
+      const text = 'fn run() { let task = ' + head + ' ' + word + ' { fact } { nested() }; after(); }';
+      const file = source('src/lib.rt', text);
+      const graph = index([file]);
+      assert.equal(file.inProof(text.indexOf('fact')), true, head + ' ' + word);
+      assert.equal(focus(graph, file, text.indexOf('nested')), undefined, head + ' ' + word);
+      assert.equal(focus(graph, file, text.indexOf('after'))?.path, 'run');
+    }
+  }
+});
+
+test('return type suffixes cannot turn the function body into a proof', () => {
+  for (const type of ['Codespec', 'Uncanceled', 'Notalways', 'spec']) {
+    const file = source('src/lib.rt', 'fn make() -> ' + type + ' { build() }');
+    const at = file.text.indexOf('build');
+    assert.equal(file.inProof(at), false, type);
+    assert.equal(focus(index([file]), file, at)?.path, 'make');
+  }
+});
+
+test('contextual clauses can follow result types and logic binders', () => {
+  for (const header of [
+    'fn run()->T',
+    'fn run() -> [u8; 8]',
+    'fn run<level l>()\n    logic l',
+    'fn run<T>()\nwhere\n    T: Send,',
+  ]) {
+    const text = header + '\n    spec { contract }\n{ action() }';
+    const file = source('src/lib.rt', text);
+    assert.ok(file.inProof(text.indexOf('contract')), header);
+    assert.equal(focus(index([file]), file, text.indexOf('action'))?.path, 'run', header);
+  }
+});
