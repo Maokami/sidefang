@@ -195,3 +195,41 @@ test('proof requests distinguish detached snapshots from unsupported workspace t
   writeFileSync(join(lib, 'src/BUILD'), '');
   assert.throws(read, /Unsupported dependency entry/);
 });
+
+test('program_test run settings are literal and leave the proof inputs unchanged', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'sidefang-program-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const read = (settings: string, kind = 'program_test') => {
+    writeFileSync(join(root, 'BUILD'), `${kind}(name = "app", deps = ["//library/std"], ${settings})`);
+    const meta: TrialMeta = { crate: '', graph: new Map() };
+    const sources = dependencies(root, root, new Map(), meta);
+    return { meta, sources };
+  };
+  const baseline = read('');
+  for (const settings of [
+    'input = "src/main.rt", output = "src/main.rt"',
+    'interpret = False, loopback = True, signal = "TERM", output = "output"',
+    'arguments = ["one", "", "two words",], interpret = False, output = "output.txt"',
+    'variables = { "MODEL": "other", "MODE": "fast", }, status = 102',
+    'arguments = [], ulimits = ["-s 8192"], variables = {}',
+  ]) {
+    assert.deepEqual(read(settings), baseline, settings);
+    assert.throws(() => read(settings, 'rattle_binary'), Error, settings);
+  }
+  for (const settings of [
+    'interpret = False, interpret = True',
+    'interpret = flag',
+    'signal = TERM',
+    'input = "in" + "put"',
+    'output = select({})',
+    'arguments = ["one", more]',
+    'arguments = ["one",, "two"]',
+    'arguments = ["one"] + more',
+    'ulimits = globals',
+    'variables = {"MODE": mode}',
+    'variables = {"MODE": "fast", proved = False}',
+    'variables = {"MODE": "fast"}, proved = False',
+    'output = "stdout", axioms = []',
+    'interpret = False, const_eval = True',
+  ]) assert.throws(() => read(settings), Error, settings);
+});

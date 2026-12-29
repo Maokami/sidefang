@@ -56,8 +56,15 @@ reads the expected rule names without loading or checking macro definitions.
 
 Use a double-quoted crate identifier for `name`, an optional literal `deps`
 list of local labels such as `"//examples/lib"`, and, if specified, the
-canonical `root` for the rule. `program_test` also accepts literal numeric
-`status` and boolean `optimize_too`. These control upstream test variants.
+canonical `root` for the rule. The [pinned `program_test` macro](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/tests/defs.bzl#L117-L155)
+consumes these additional settings separately from the main binary's proof inputs.
+Sidefang accepts a literal subset and never runs the tests or reads their data.
+
+- A nonnegative integer for `status` and booleans for `interpret`, `optimize_too` and `loopback`.
+- Simple double-quoted strings for `input`, `output` and `signal`.
+- Lists of these strings for `arguments` and `ulimits`, or a dictionary of
+  double-quoted word keys to these strings for `variables`. Escapes are unsupported.
+
 Sidefang runs only the pinned theorem step. Unknown attributes, alternate
 roots, multiple targets, computed expressions and missing BUILD files stop
 the request. The pinned library contracts are always available.
