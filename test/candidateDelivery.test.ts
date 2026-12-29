@@ -25,6 +25,7 @@ if (process.argv[2] === '--server') {
     if (!candidate && checks === 3) return { status: 'rejected', passed: false, rejected: true, detached: false, evidence: undefined };
     if (candidate?.text === 'paused') {
       const resume = once(process, 'message');
+      candidate.signal!.addEventListener('abort', () => process.send!('cancelled'), { once: true });
       process.send!('checking');
       await resume;
     }
@@ -86,6 +87,7 @@ if (process.argv[2] === '--server') {
     const checking = once(child, 'message');
     const pending = rpc.sendRequest<Reply>('proofline/try', { ...params, term: 'paused' }, token.token);
     assert.equal((await checking)[0], 'checking');
+    const interrupted = once(child, 'message');
     if (reason === 'cancel') {
       token.cancel();
       // Fence the cancellation notification on stdio before releasing the checker via IPC.
@@ -95,6 +97,7 @@ if (process.argv[2] === '--server') {
       assert.equal(current.passed, true);
       assert.deepEqual(current.edit, { range, newText: 'current' });
     }
+    assert.equal((await interrupted)[0], 'cancelled');
     child.send('resume');
     const old = await pending;
     token.dispose();

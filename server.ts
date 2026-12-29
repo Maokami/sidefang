@@ -43,6 +43,7 @@ const trials = new ProofGoals();
 const documents = new TextDocuments(TextDocument);
 let revision = 0, edit = 0;
 let crateId = 0, candidateAttempt = 0;
+let activeCandidate: AbortController | undefined;
 const index = crateIndex((next) => {
   revision = next;
   if (proofRevision !== undefined || checked.size || crate) clearChecks();
@@ -171,6 +172,7 @@ const executable = process.env.PROOFLINE_DRIVER;
 const compiler = executable && path.isAbsolute(executable) ? new Compiler(executable) : undefined;
 const bench = new Workbench(trials, compiler);
 connection.onShutdown(() => {
+  activeCandidate?.abort();
   trials.stop();
   compiler?.stop();
 });
@@ -440,14 +442,14 @@ connection.onRequest<ProofReply, never>('proofline/suggestions', (p: TextDocumen
 // without accepting it. A failed observation only says so.
 async function applicationAt(
   before: navigation.Graph, file: Source, position: Position, proof: string, range: Range, term: string,
-  result: { passed: boolean; detached?: boolean; evidence?: unknown },
+  result: { passed: boolean; detached?: boolean; evidence?: unknown }, signal: AbortSignal,
 ): Promise<{ lines: string[]; application?: ApplicationEvidence }> {
   if (!observerBuild() || result.passed || !result.evidence || result.detached !== false) return { lines: [] };
   const owner = navigation.focus(before, file, file.doc.offsetAt(position));
   const prefix = owner && before.keys[before.functions.indexOf(owner)];
   if (!prefix || before.keys.indexOf(prefix) !== before.keys.lastIndexOf(prefix)) return { lines: [] };
   try {
-    const application = await trials.application(root!, before.files, proof, prefix, range, term);
+    const application = await trials.application(root!, before.files, proof, prefix, range, term, signal);
     return application ? { application, lines: describeApplication(application) } : { lines: [] };
   } catch (error) {
     return { lines: ['Checker observation unavailable · ' + String(error).slice(0, 400)] };
@@ -473,25 +475,35 @@ connection.onRequest<ProofReply, never>(
     const claim = typeof hole?.message === 'string' ? hole.message.match(/^this hole needs `(.+)`(?:\n|$)/)?.[1] : undefined;
     // The proof file ordinal is local to this strict graph. One attempt binds
     // its specific hole and replacement across both asynchronous checks.
-    const issued = { crate: crateId, revision, owner: before.files.indexOf(file) + 1, attempt: ++candidateAttempt };
-    const current = () => !token.isCancellationRequested && issued.attempt === candidateAttempt &&
-      opened.get(doc.uri) === file && graph(file, true) === before &&
-      isDeepStrictEqual(reportedHole(file, p.position), range) && doc.getText(range) === original;
-    const result = await trials.verify(root, before.files, proof, { file: proof, text: input, range });
-    if (!current()) return { stale: true, status: 'Candidate superseded or inputs changed, retry' };
-    const seen = await applicationAt(before, file, p.position, proof, range, p.term, result);
-    if (!current()) return { stale: true, status: 'Candidate superseded or inputs changed, retry' };
-    const live = { crate: crateId, revision, owner: before.files.indexOf(file) + 1, attempt: candidateAttempt };
-    const attached = result.detached === false;
-    const allowed = authorizeCandidate(live, issued, attached, result.passed, p.apply === true);
-    return {
-      status: ['Temporary proof candidate · ' + result.status, ...seen.lines].join('\n'),
-      revision, range, original, claim, detached: result.detached, passed: attached && result.passed,
-      application: seen.application,
-      proofState: evidence({ revision, owner: 0 }, { revision: issued.revision, owner: 0 }, 'preview', attached, Number(result.passed)),
-      evidence: result.evidence,
-      edit: allowed ? { range, newText: p.term } : undefined,
-    };
+    if (token.isCancellationRequested) return { stale: true, status: 'Candidate cancelled' };
+    activeCandidate?.abort();
+    const attempt = new AbortController();
+    activeCandidate = attempt;
+    const subscription = token.onCancellationRequested(() => attempt.abort());
+    try {
+      const issued = { crate: crateId, revision, owner: before.files.indexOf(file) + 1, attempt: ++candidateAttempt };
+      const current = () => !attempt.signal.aborted && !token.isCancellationRequested && issued.attempt === candidateAttempt &&
+        opened.get(doc.uri) === file && graph(file, true) === before &&
+        isDeepStrictEqual(reportedHole(file, p.position), range) && doc.getText(range) === original;
+      const result = await trials.verify(root, before.files, proof, { file: proof, text: input, range, signal: attempt.signal });
+      if (!current()) return { stale: true, status: 'Candidate superseded or inputs changed, retry' };
+      const seen = await applicationAt(before, file, p.position, proof, range, p.term, result, attempt.signal);
+      if (!current()) return { stale: true, status: 'Candidate superseded or inputs changed, retry' };
+      const live = { crate: crateId, revision, owner: before.files.indexOf(file) + 1, attempt: candidateAttempt };
+      const attached = result.detached === false;
+      const allowed = authorizeCandidate(live, issued, attached, result.passed, p.apply === true);
+      return {
+        status: ['Temporary proof candidate · ' + result.status, ...seen.lines].join('\n'),
+        revision, range, original, claim, detached: result.detached, passed: attached && result.passed,
+        application: seen.application,
+        proofState: evidence({ revision, owner: 0 }, { revision: issued.revision, owner: 0 }, 'preview', attached, Number(result.passed)),
+        evidence: result.evidence,
+        edit: allowed ? { range, newText: p.term } : undefined,
+      };
+    } finally {
+      subscription.dispose();
+      if (activeCandidate === attempt) activeCandidate = undefined;
+    }
   },
 );
 

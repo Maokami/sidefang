@@ -144,6 +144,46 @@ test('a source edit still aborts a full check and releases the queue', { timeout
   assert.deepEqual((await fresh).lines, []);
 });
 
+test('cancelling queued and running candidates preserves shared trials and explicit checks', { timeout: 3000 }, async t => {
+  toolchain(t);
+  const proof = 'proofs/Lib.antt';
+  const files = [...sources(), scan(TextDocument.create('file:///project/' + proof, 'antt', 1, '?hole'))];
+  const calls: string[] = [];
+  let release!: () => void, started!: () => void;
+  const busy = new Promise<void>(resolve => { release = resolve; });
+  const running = new Promise<void>(resolve => { started = resolve; });
+  const service = new ProofGoals(async (_, data, args, _file, _prefix, signal) => {
+    const name = data.get('app/' + proof);
+    calls.push(args[2] + ':' + name);
+    if (args[2] === 'remaining') await busy;
+    if (name === 'active') {
+      started();
+      await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }));
+    } else assert.equal(signal.aborted, false);
+    return { all: [] };
+  });
+  const query = () => service.query('/project', files, file, 'f', true, 1);
+  const attempt = (text: string, { signal }: AbortController) =>
+    service.verify('/project', files, proof, { file: proof, text, signal });
+  const first = query(), second = query();
+  const queued = new AbortController();
+  const dropped = attempt('queued', queued);
+  queued.abort();
+  assert.match((await dropped).status, /superseded/);
+  const active = new AbortController();
+  const stale = attempt('active', active);
+  const verify = service.verify('/project', files, file);
+  release();
+  assert.deepEqual((await first).lines, []);
+  assert.equal((await second).reused, true);
+  await running;
+  active.abort();
+  assert.match((await stale).status, /superseded/);
+  assert.equal((await verify).passed, true);
+  assert.equal((await query()).reused, true);
+  assert.deepEqual(calls, ['remaining:?hole', 'verify:active', 'verify:?hole']);
+});
+
 test('retry errors and run the full theorem check independently on every explicit request', async (t) => {
   toolchain(t);
   const modes: string[] = [];
