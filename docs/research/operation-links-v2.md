@@ -1,6 +1,6 @@
 # Operation links v2
 
-What happens when several operations occupy one line, one function contains another body, or the answer starts with a local binding? The [live test](../../test/operationLinksV2.ts) checks eleven cursor positions in three upstream programs at [Rattle 3237c1496](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/tests/programs). These cases target known failure modes and run separately from the [original 19 cases](operation-links.md).
+What happens when several operations occupy one line, one function contains another body, or the answer starts with a local binding? The [live test](../../test/operationLinksV2.ts) checks eleven cursor positions in three upstream programs at [Rattle 3237c1496](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/tests/programs). These cases target known failure modes and run separately from the [original 19 cases](operation-links.md). The [source census](link-census.md) checks project inputs and answer navigation across the larger upstream suite.
 
 | Program and line | Operation under the cursor | Expected owner and goal | Answer field | Source precision |
 | --- | --- | --- | --- | --- |
