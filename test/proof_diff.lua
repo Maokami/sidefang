@@ -82,6 +82,12 @@ local function check()
   contains('Detached preview')
   assert(not preview:find('Fits selected hole only'))
   reply = ask()
+  reply.detached, reply.evidence, reply.status = nil, nil, 'checker timeout'
+  pending(nil, reply)
+  contains('Unavailable · scope unknown')
+  contains('checker timeout')
+  assert(not preview:find('Detached preview'))
+  reply = ask()
   reply.proofState = 'invalidated'
   pending(nil, reply)
   assert(not preview)

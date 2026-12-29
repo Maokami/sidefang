@@ -382,7 +382,7 @@ function origin(file: Source, t?: Token) {
 connection.onRequest('proofline/dashboard', (p: { textDocument: TextDocumentIdentifier }) => {
   if (!root || companion) return null;
   const current = graph(active(p), true);
-  return { revision, ...dashboard(root, current, proofRevision === revision ? proofDiagnostics : undefined) };
+  return { revision, dependencyRoots: dependencyUris(), ...dashboard(root, current, proofRevision === revision ? proofDiagnostics : undefined) };
 });
 
 connection.onRequest('proofline/scope', (p: TextDocumentPositionParams) => {
@@ -402,7 +402,12 @@ function dependencyUris() {
     // An individual source link may point outside its crate. Keep workspace-wide
     // invalidation when the editor cannot track all inputs by directory.
     for (const file of target.locations.values()) if (fs.lstatSync(file).isSymbolicLink()) return;
-    return dependencyRoots(target.locations).map(dir => URI.file(dir).toString());
+    const dirs = dependencyRoots(target.locations);
+    for (const dir of root ? [root, ...dirs] : dirs) {
+      if (['BUILD.bazel', 'BUILD'].some(name =>
+        fs.lstatSync(path.join(dir, name), { throwIfNoEntry: false })?.isSymbolicLink())) return;
+    }
+    return dirs.map(dir => URI.file(dir).toString());
   } catch { return; }
 }
 

@@ -35,3 +35,12 @@ test('inventory is bounded and an empty list never implies verification', () => 
   assert(many.truncated);
   assert(!('verified' in dashboard('/pkg', index([]))));
 });
+
+test('duplicate owner fields do not count as uniquely navigable answer source', () => {
+  const code = 'pub foo : foo-needs\nfoo = record { result = λ x. x; }';
+  const graph = index([source('src/lib.rt', 'pub fn foo() {}'),
+    source('proofs/A.antt', code), source('proofs/B.antt', code)]);
+  const view = dashboard('/pkg', graph);
+  assert.equal(view.counts.unread, 2);
+  assert.equal(view.counts.answer, 0);
+});

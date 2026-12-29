@@ -38,12 +38,23 @@ export function dashboard(root: string, graph: Graph, reports?: Map<string, Diag
       add(kind, file, { start, end: src.doc.positionAt(end) }, raw.slice(at, end));
     }
   }
-  for (const item of graph.items) {
-    if (!/-(needs|goal)$/.test(item.query)) continue;
-    const kind = !item.owner ? 'unlinked' : answerFields(item).length ? 'answer' : 'unread';
+  const answers = graph.items.filter(item => /-(needs|goal)$/.test(item.query));
+  const fields = answers.map(item => answerFields(item));
+  const seen = new Map<Graph['functions'][number], Map<string, number>>();
+  for (const [i, item] of answers.entries()) {
+    if (!item.owner) continue;
+    const names = seen.get(item.owner) ?? new Map<string, number>();
+    for (const field of fields[i]) names.set(field.name, (names.get(field.name) ?? 0) + 1);
+    seen.set(item.owner, names);
+  }
+  for (const [i, item] of answers.entries()) {
+    const names = item.owner && seen.get(item.owner);
+    const readable = fields[i].length && fields[i].every(f => names?.get(f.name) === 1);
+    const kind = !item.owner ? 'unlinked' : readable ? 'answer' : 'unread';
     add(kind, relative(item.file.doc.uri), item.symbol.selectionRange, item.symbol.name);
   }
-  const rows = [...Object.keys(counts) as Row['kind'][]].flatMap(kind => buckets.get(kind) ?? []).slice(0, limit);
+  const order = Object.keys(counts) as Row['kind'][];
+  const rows = order.flatMap(kind => buckets.get(kind) ?? []).slice(0, limit);
   const total = Object.values(counts).reduce((sum, count) => sum + count, 0);
   return { counts, rows, truncated: total > rows.length };
 }

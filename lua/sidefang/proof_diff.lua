@@ -74,7 +74,8 @@ local function evidence(lines, result)
   end
   local trial = result.evidence or {}
   local label = reports[trial.kind] or 'Inconclusive'
-  if result.detached ~= false then label = 'Detached preview'
+  if result.detached == true then label = 'Detached preview'
+  elseif result.detached ~= false then label = 'Unavailable · scope unknown'
   elseif result.passed == true and not result.evidence then label = 'Temporary check passed' end
   add('Temporary overlay · ' .. label)
   if not trial.kind and not result.passed and result.status then add(result.status) end

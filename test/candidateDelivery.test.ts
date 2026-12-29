@@ -121,6 +121,13 @@ if (process.argv[2] === '--server') {
   assert.ok((await attempt()).edit);
   fs.appendFileSync(path.join(dependency, 'src/lib.rt'), '\n');
   assert.equal((await attempt()).edit, undefined, 'a dependency change retires the hole');
+  const linked = path.join(dependency, 'BUILD');
+  const actual = path.join(workspace, 'BUILD');
+  fs.renameSync(linked, actual);
+  fs.symlinkSync(actual, linked);
+  assert.equal((await remaining()).dependencyRoots, undefined, 'a linked BUILD requires broader invalidation');
+  fs.unlinkSync(linked);
+  fs.renameSync(actual, linked);
   fs.symlinkSync(path.join(root, 'src/lib.rt'), path.join(dependency, 'src/linked.rt'));
   assert.equal((await remaining()).dependencyRoots, undefined, 'linked sources require broader invalidation');
 });

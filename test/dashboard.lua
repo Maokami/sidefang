@@ -11,6 +11,13 @@ local function check()
   vim.cmd.edit(vim.fn.fnameescape(root .. '/src/lib.rt'))
   local source = api.nvim_get_current_buf()
   assert(vim.wait(5000, function() return vim.fn.exists(':RattleDashboard') == 2 end))
+  local observed = {}
+  local progress = require('sidefang.progress')
+  local observe = progress.observe
+  progress.observe = function(client, result)
+    table.insert(observed, result.revision)
+    return observe(client, result)
+  end
   local select, notice
   vim.notify = function(text) notice = text end
   vim.ui.select = function(rows, opts, done)
@@ -24,6 +31,7 @@ local function check()
   select()
   assert(vim.wait(5000, function() return notice and notice:find('inputs changed') end), notice)
   assert(api.nvim_get_current_buf() == source)
+  assert(observed[2] > observed[1], 'dashboard did not retire the prior proof revision')
   select = nil
   vim.cmd.RattleDashboard()
   assert(vim.wait(5000, function() return select ~= nil end))

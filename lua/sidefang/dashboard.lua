@@ -13,7 +13,7 @@ function M.show(buf, client)
   local function request(done)
     client:request('proofline/dashboard', params, function(err, view)
       if err then return vim.notify(err.message, vim.log.levels.WARN) end
-      if current() and view then done(view) end
+      if current() and view and require('sidefang.progress').observe(client, view) then done(view) end
     end, buf)
   end
   request(function(view)
