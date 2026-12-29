@@ -4,7 +4,9 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { TextDocument } from 'vscode-languageserver-textdocument';
+import { substitute } from '../analysis';
 import { ProofGoals } from '../goals';
+import { savedTerm } from '../savedTerm';
 import { scan } from '../language';
 import { candidateEvidence, replacementRange } from '../trialIssues';
 
@@ -146,16 +148,18 @@ test('one fresh theorem per overlay and no attribution after input changes', asy
     else process.env.PROOFLINE_WORKSPACE = workspace;
     fs.rmSync(toolchain, { recursive: true, force: true });
   });
+  const windows = text('?target').replaceAll('\n', '\r\n');
   const files = [
     scan(TextDocument.create('file:///project/src/lib.rt', 'rattle', 1, '')),
-    scan(TextDocument.create('file:///project/' + file, 'antt', 1, text('?target'))),
+    scan(TextDocument.create('file:///project/' + file, 'antt', 1, windows)),
   ];
   const modes: string[] = [];
   let failure: string | undefined;
   let changed = false;
+  let expected = source;
   const service = new ProofGoals(async (_, overlay, args) => {
     modes.push(args[2]);
-    assert.equal(overlay.get(key), source);
+    assert.equal(overlay.get(key), expected);
     if (changed) fs.writeFileSync(path.join(toolchain, 'goal-reader'), 'different');
     return { all: [], failure };
   });
@@ -178,12 +182,79 @@ test('one fresh theorem per overlay and no attribution after input changes', asy
   assert.equal('verified' in successful, false);
   assert.ok((await attempt()).passed);
   assert.equal((await attempt(source.replace('?other', '?changed'))).passed, false);
+  expected = text('𝓁\n  known.requires');
+  failure = report([
+    'error: expected a different type',
+    ' --> /input/app/proofs/Nodes.antt:2:3',
+    '  |',
+    '2 |   known.requires;',
+    '  |   ^^^^^^^^^^^^^^',
+  ].join('\n'));
+  const multiline = substitute(files[1].doc, range('?target'), savedTerm('𝓁\r\n  known.requires'));
+  const rejected = await attempt(multiline);
+  assert.equal(rejected.evidence?.kind, 'atCandidate');
+  assert.equal(rejected.evidence.issues[0].diagnostic.range.start.line, 1);
+  assert.equal(rejected.passed, false);
+  expected = source;
   failure = report(local, sibling);
   changed = true;
   const stale = await attempt();
   assert.equal(stale.passed, false);
   assert.equal(stale.evidence, undefined);
   assert.match(stale.status, /inputs changed/);
-  assert.deepEqual(modes, Array(6).fill('verify'));
-  assert.equal(files[1].doc.getText(), text('?target'));
+  assert.deepEqual(modes, Array(7).fill('verify'));
+  assert.equal(files[1].doc.getText(), windows);
+});
+
+test('multiline overlays preserve both sides of the complete hole and count UTF-16 positions', () => {
+  const hole = '?𝓁';
+  const original = 'before\n' + text(hole);
+  const located = { start: { ...start, line: 1 }, end: { line: 1, character: start.character + hole.length } };
+  const overlay = (term: string) => original.replace(hole, term);
+  for (const [term, line, character] of [
+    ['a\n𝓁β', 2, 3], ['\n x\n', 3, 0], ['𝓁', 1, start.character + 2],
+  ] as const) {
+    assert.deepEqual(replacementRange(original, overlay(term), located), {
+      start: located.start, end: { line, character },
+    });
+  }
+  const changed = overlay('a\n𝓁β');
+  for (const other of [overlay(''), changed.replace('before', 'BEFORE'), changed.replace('field', 'other'),
+    changed.replace('?other', '?changed'), changed.replace('β;', 'β'), changed + '\n'])
+    assert.throws(() => replacementRange(original, other, located));
+});
+
+test('only complete non-hole diagnostics intersecting the temporary lines reject a multiline candidate', () => {
+  const original = text('?target');
+  const overlay = text('a\n𝓁 b\nπ');
+  const edit = replacementRange(original, overlay, range('?target'));
+  const inputs = new Map([[key, overlay]]);
+  const block = (row: number, column: number, width = 1) => [
+    'error: unexpected term',
+    ' --> /input/app/' + file + ':' + row + ':' + column,
+    '  |',
+    row + ' | ' + overlay.split('\n')[row - 1],
+    '  | ' + ' '.repeat(column - 1) + '^'.repeat(width),
+  ].join('\n');
+  const check = (s: string) => candidateEvidence(s, inputs, file, edit);
+  const first = [...prefix].length + 1;
+  const middle = block(2, 3);
+  const last = block(3, 1);
+  const other = block(4, 19, 6).replace('unexpected term', 'this hole needs `T`');
+  for (const issue of [block(1, first), middle, last]) {
+    const evidence = check(report(other, issue));
+    assert.equal(evidence.kind, 'atCandidate');
+    assert.equal(evidence.issues[0].diagnostic.message, 'unexpected term');
+    assert.equal(evidence.issues[1].diagnostic.range.start.line, 3);
+  }
+  assert.equal(check(report(middle)).issues[0].diagnostic.range.start.character, 3);
+  assert.equal(check(report(other)).kind, 'otherHoles');
+  for (const issue of [block(1, first - 1), block(3, 2), block(4, 1), last.replace('π', 'x'),
+    middle.replace('unexpected term', 'this hole needs `T`'), middle.replace('Nodes', 'Unknown')])
+    assert.equal(check(report(issue)).kind, 'inconclusive');
+  assert.equal(check(middle).kind, 'inconclusive');
+  const trailing = text('a\n');
+  const beforeSemicolon = replacementRange(original, trailing, range('?target'));
+  const semicolon = block(2, 1).replace('𝓁 b', ';');
+  assert.equal(candidateEvidence(report(semicolon), new Map([[key, trailing]]), file, beforeSemicolon).kind, 'inconclusive');
 });

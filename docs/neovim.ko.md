@@ -18,7 +18,7 @@
 flowchart TD
   editor["Neovim · .rt와 .antt"] --> ui["Lua · 명령, Infoview, 팝업"]
   ui --> host["TypeScript LSP · 열린 버퍼, 위치 변환, 소스 인덱스"]
-  agent["터미널과 에이전트 · 저장한 파일"] --> saved["CLI 또는 읽기 전용 MCP"]
+  agent["터미널과 에이전트 · 저장한 파일"] --> saved["CLI 또는 MCP"]
   saved --> workspace["공통 분석 · 소스 위치, 증명 목표, 검사 근거"]
   host --> workspace
   workspace --> wasm["Rattle → Wasm · 이름 연결, 영향 탐색, 목표 비교, 편집 허용 판단"]
@@ -278,7 +278,18 @@ bin/sidefang locate src/main.rt:47:46 --crate "$app"
 
 첫 요청에서는 `focus`에 덧셈의 목표가 하나, 두 번째 요청에서는 재귀 호출의 목표가 둘이다. `proofState`가 `generated`이면 컴파일러가 만든 목표를 읽은 것이다. 원래 프로그램의 정리 검증은 별도로 실행한다.
 
-반복 요청은 에이전트에 `bin/sidefang-mcp --crate <프로젝트의 절대 경로>`를 표준 입출력 서버로 등록한다. 도구 이름은 `sidefang_query`다. 이전 응답의 `revision`을 다음 요청에 넣으면 같은 입력인지 확인할 수 있다. 오래된 응답이라면 코드를 다시 읽고 위치를 새로 고른다. MCP에서는 파일을 수정할 수 없다.
+반복해서 검사할 때는 [VS Code와 Claude Code 연결 가이드](agent-hosts.md)를 따라 프로젝트별로 MCP 서버를 하나씩 실행한다. 아래 명령은 설정을 화면에 출력한다. 기존 설정 파일은 바뀌지 않는다.
+
+```sh
+bin/sidefang mcp-config --client copilot --crate "$SIDEFANG_WORKSPACE/tests/programs/vec/app" --checks
+```
+
+1. `sidefang_inventory`로 저장된 답안과 구멍 후보를 찾는다. `cursor`가 다음 요청에 쓸 위치이고 `revision`이 그때 읽은 입력의 식별자다.
+2. `sidefang_query`로 목표와 가정을 읽는다. 구멍은 `remaining: true`로 실제 진단이 있는지 확인한다.
+3. `--checks`를 켰다면 `sidefang_try`로 여러 줄짜리 식도 시험할 수 있다. `passed`는 임시 복사본이 통과했다는 뜻이다. 현재 파일은 그대로다.
+4. 사람이 변경 내용을 검토하고 저장한다. `sidefang_inventory`로 새 `revision`을 받아 `sidefang_verify`를 요청한다. `stale`이 나오면 입력을 다시 읽고 대상부터 확인한다.
+
+에이전트가 Git 작업 트리를 따로 쓰는 경우에는 그 경로를 지정한다. Neovim에서 저장하지 않은 내용은 MCP 서버가 읽을 수 없다.
 
 ### 증명을 편집하면서 목표 확인하기
 

@@ -17,10 +17,11 @@ A decision record explains a choice future maintainers will need to understand. 
 | [0011](0011-held-trial.md) | Accepted | Recheck a single answer in a retained AnTT trial |
 | [0012](0012-proof-clients.md) | Accepted | Share proof queries across editor and command line |
 | [0013](0013-superseded-edits.md) | Accepted | Keep a synchronized trial worker across rapid edits |
-| [0014](0014-saved-query-sessions.md) | Accepted | Reuse saved proof queries in one local client |
+| [0014](0014-saved-query-sessions.md) | Extended by [0018](0018-saved-checks.md) | Reuse saved proof queries in one local client |
 | [0015](0015-candidate-authorization.md) | Accepted | Require an explicit request before returning a proof edit |
 | [0016](0016-live-feedback.md) | Accepted | Refresh a visible trial after an edit |
 | [0017](0017-grouped-trials.md) | Accepted | Check open answers as one diagnostic set |
+| [0018](0018-saved-checks.md) | Accepted | Share saved proof checks across agent hosts |
 
 ## When a record helps
 

@@ -87,3 +87,18 @@ test('dashboard inventories saved proof sources without any installed checker', 
   assert.deepEqual(view.rows.map((r: { name: string }) => r.name), ['?todo']);
   assert.equal(view.verified, undefined);
 });
+
+test('candidate files are bounded UTF-8 text and cannot override an inline term', t => {
+  const { dir, run } = fixture(t);
+  const proof = 'proofs/Lib.antt:1:1';
+  const file = path.join(dir, 'term.txt');
+  fs.writeFileSync(file, 'omega only (\r\n  a, b\r\n)');
+  assert.equal(run(2, 'try', proof, '--term', 'a', '--term-file', file).status, 'error');
+  fs.symlinkSync(file, path.join(dir, 'link'));
+  assert.equal(run(2, 'try', proof, '--term-file', 'link').status, 'error');
+  fs.writeFileSync(file, Buffer.from([0xff]));
+  assert.match(run(2, 'try', proof, '--term-file', file).message, /utf-?8/i);
+  fs.writeFileSync(file, 'x'.repeat(8193));
+  assert.match(run(2, 'try', proof, '--term-file', file).message, /8192/);
+  assert.equal(run(2, 'mcp-config', '--client', 'unknown', '--crate', '.').status, 'error');
+});

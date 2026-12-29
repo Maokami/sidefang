@@ -44,7 +44,7 @@ npm run demo
 | Follow contracts, specifications and proof references | [Source navigation](docs/guide.md#install) with Node and the included Wasm resolver |
 | See generated goals, search helpers and try a term in a proof hole | [Goal toolchain](docs/guide.md#compiler-goals) for trusted projects |
 | Match individual operations where possible and inspect typed calls | [Compiler driver](docs/design.md#compiler-session) alongside the goal toolchain |
-| Query saved goals or try a proof from a terminal or agent | [CLI preview](docs/cli.md), [JSON schema](schema/cli-v1.json) and [read-only MCP](docs/mcp.md) |
+| Query saved goals or try a proof from a terminal or agent | [CLI preview](docs/cli.md), [JSON schema](schema/cli-v1.json) and [MCP proof workflow](docs/mcp.md) · [VS Code and Claude Code setup](docs/agent-hosts.md) |
 | Check standalone AnTT projects | [Upstream AnTT language server](docs/guide.md#optional-antt-checker) |
 
 **Development preview.** Source links are inferred. A compiler can report only a line for some operations. Fresh checks after proof edits can take seconds. [Limits](docs/guide.md#limits) · [Roadmap](docs/roadmap.md)

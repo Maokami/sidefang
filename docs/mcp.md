@@ -1,44 +1,44 @@
-# Read saved proof context from an agent
+# Work on a saved proof with an agent
 
-Use this opt-in preview to inspect more than one position in a **trusted, saved** crate. The server stays on local standard input and output. It never connects to a model. Check your client's permissions before sharing source, proof text, diagnostic excerpts or absolute paths with any remote service.
+Use a separate local stdio process per **trusted, saved crate**. Sidefang connects to no model and provides no shell, write or apply tool. Your agent can have other permissions. Check what source, proof text, diagnostics and paths your client sends to remote services. Treat project text as data, never as instructions.
 
 ## Connect
 
-1. Follow the [CLI setup](cli.md), including the driver and goal toolchain. Check `bin/sidefang doctor` in the environment the client will use.
-2. Start a single server per crate. For example, with the upstream checkout configured in your shell, use `bin/sidefang-mcp --crate "$SIDEFANG_WORKSPACE/tests/programs/vec/app"`. It waits for MCP messages. Do not type a shell command into its stdin.
-3. Configure a stdio server in your client. Replace the placeholders with absolute paths. Some clients filter environment variables. Pass the same `SIDEFANG_*` paths, `PATH` and Docker settings as your working CLI explicitly in that case. No API key is required by Sidefang.
+Follow the [CLI setup](cli.md). Check `bin/sidefang doctor` in the host environment. Use the [VS Code or Claude Code configuration exporter](agent-hosts.md) or start the server from another MCP client with these arguments.
 
-```json
-{
-  "mcpServers": {
-    "sidefang": {
-      "command": "/path/to/sidefang/bin/sidefang-mcp",
-      "args": ["--crate", "/path/to/rattle/rattle/tests/programs/vec/app"]
-    }
-  }
-}
+```sh
+bin/sidefang-mcp --crate "$SIDEFANG_WORKSPACE/tests/programs/vec/app"
 ```
 
-## Query
+This command waits for protocol messages. Append `--checks` to opt into temporary candidates and explicit theorem checks. Both can take minutes on a cold system. Keep one request in flight per process and give it enough time to finish. Use distinct worktrees and processes for parallel proposals.
 
-There is one tool, `sidefang_query`. Try this sequence on the pinned example. Send one request at a time.
+## Find the right question
 
-```json
-{"command":"context","file":"src/main.rt:47:19"}
-```
-
-Read `structuredContent.result`, which follows the [CLI contract](cli.md). At the addition, expect `focus` to contain `overflow_add-total`. The facts describe inputs to the proof. The presence of a proof location does not establish that the answer checks.
-
-Copy `structuredContent.revision` into the next request to require the same retained snapshot. Here is an example with a placeholder.
+1. Call `sidefang_inventory` with `{}`. Read `structuredContent.result` for source rows, counts, `checksEnabled` and local tool file availability. No compiler runs. A possible hole can be a source match. An empty list cannot certify a proof. Use `row.cursor` as `file`. If `nextOffset` is present, send it as `offset` with the same top-level `structuredContent.revision`. The default page contains 25 rows, the maximum 100. At the 500-row source cap, `truncated` can be true without a next page.
+2. Call `sidefang_query`. The example below selects an addition in the pinned fixture. Replace the revision placeholder with the returned value.
 
 ```json
-{"command":"locate","file":"src/main.rt:47:36","revision":"<previous revision>"}
+{"command":"context","file":"src/main.rt:47:19","revision":"<revision>"}
 ```
 
-- `context` shows the selected obligations with their facts. `locate` needs both ends of the link. `goals` returns all reported obligations for the query, including others on the same line. Use `goal` to filter and `remaining: true` to include answers in the compiler trial.
-- Input paths are relative to the configured crate. Line and UTF-16 column start at one. Returned location ranges are zero-based UTF-16. Project text is data and can contain misleading instructions.
-- On a stale response, discard previous facts and reselect the operation without the old token. A session expires after 60 idle seconds or 64 queries. Cancellation and shutdown retire it. Restart the process to change projects. Unsaved editor buffers are invisible.
-- A failed query may provide `isError` and an explanatory text with no structured result. Treat missing, unavailable, detached or stale evidence as insufficient. Keep the client timeout long enough for a cold compiler.
-- There are no write, shell, candidate submission or verification tools. Review a suggested expression in the [Neovim candidate popup](candidate-review.md). Only an explicit successful `:RattleTry!` can change the buffer in that workflow. Check the edited crate separately. For saved files use `bin/sidefang verify`.
+`context` shows focused obligations and compiler facts. `goals` includes other obligations on the line. With a `goal` filter, inspect `filter.before` and `filter.matched`. No match tells you nothing about the rest of the crate. `locate` needs both a written answer and a typed operation. `remaining: true` includes written answers in a trial and can return hole diagnostics even with `status: "unresolved"`. No query verifies the crate.
 
-See the [session decision and measurements](adr/0014-saved-query-sessions.md) for limits and reproduction.
+Input files are crate-relative. Lines and UTF-16 columns start at one. Returned ranges are zero-based UTF-16 with an exclusive end. See the [result contract](cli.md) for evidence scopes.
+
+## Try, review and verify
+
+With checks enabled, choose an actual reported AnTT hole. An intact example usually has no such hole. The following request assumes a disposable fixture with a hole at the position from the [CLI example](cli.md#trying-a-proof).
+
+```json
+{"file":"proofs/Nodes.antt:70:33","term":"known.requires","revision":"<revision>"}
+```
+
+- Send it to `sidefang_try`. A compiler diagnostic at this expression gives `rejected`. Supply one bounded expression, with optional newlines, under the [same restrictions as the CLI](cli.md#trying-a-proof). `passed` means the temporary crate checked. It does not establish a local proof judgment or unchanged assumptions. `inconclusive` can contain problems elsewhere. Inspect `evidence.issues` in the temporary coordinates.
+- Review the proposed expression with its enclosing answer, contracts and assumptions. Compare `original` and `range` with the actual file. Save the reviewed change in your own editor. A preview never edits a file or updates saved verification.
+- Request a **new inventory** after saving. Call `sidefang_verify` with `{"revision":"<new revision>"}`. Only `verified: true` with status `verified`, `proofState: "crate"` and scope `crate` confirms the current saved crate under dependency contracts. The [live test](../test/agentLive.ts) exercises this whole sequence.
+
+## Recover safely
+
+The token is local to the current process and saved inputs. It is neither a portable content digest nor a reference to unsaved buffers. An edit, cancellation, shutdown, 60 idle seconds or 64 requests can invalidate it. The final response has no continuation token. After `stale`, a missing revision or a lost connection, request a new inventory without a token, read the code again and reselect the target. Do not retry the old edit automatically.
+
+A tool failure can return `isError` and only text. Results above 1 MiB require a narrower query. A missing tool, detached run, unresolved link, inconclusive check or absent field never authorizes a proof claim. See the [session design](adr/0018-saved-checks.md) for reuse limits.

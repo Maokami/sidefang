@@ -1,8 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { URI } from 'vscode-uri';
-import { crateIndex } from './analysis';
+import { crateIndex, holeAt, substitute, theoremVerdict } from './analysis';
+import { dashboard } from './dashboard';
+import { savedTerm } from './savedTerm';
 import { Compiler } from './compiler';
 import { evidence } from './engine/host';
 import { ProofGoals } from './goals';
@@ -17,7 +20,7 @@ export type SavedQuery = {
   revision?: string;
 };
 
-type SavedReply = {
+export type SavedReply = {
   code: number;
   body: { schema: 'sidefang.cli.v1'; status: string; [field: string]: unknown };
   revision?: string;
@@ -48,24 +51,60 @@ function stale() {
   return result(2, 'stale', { proofState: 'invalidated' });
 }
 
+// One changed, existing proof module. The worker independently checks the
+// exact lines, declarations, owner and snapshot on the next remaining trial.
+function proofEdit(root: string, before: Graph, after: Graph) {
+  if (before.files.length !== after.files.length) return false;
+  let changed = false;
+  for (const [i, file] of after.files.entries()) {
+    const old = before.files[i];
+    if (file === old) continue;
+    const name = path.relative(root, URI.parse(file.doc.uri).fsPath);
+    if (changed || old.doc.uri !== file.doc.uri || !name.startsWith('proofs/') ||
+        /^proofs\/(Impls|Invariants)(\/|\.antt$)/.test(name)) return false;
+    changed = true;
+  }
+  return changed;
+}
+
 function open(root: string) {
   if (fs.realpathSync(root) !== root) throw Error('Saved crate root changed');
   const index = crateIndex();
-  const graph = index.graph(root, undefined, true);
-  const revision = index.revision();
+  let graph = index.graph(root, undefined, true);
+  let revision = index.revision();
+  let token = randomUUID();
+  const { target, installation } = index;
   const driver = process.env.PROOFLINE_DRIVER;
   const compiler = driver && path.isAbsolute(driver) ? new Compiler(driver) : undefined;
   const trials = new ProofGoals();
   const bench = new Workbench(trials, compiler, () => index.target);
   let current = true;
-  function live() {
+  function savedGraph() {
     try {
-      current &&= fs.realpathSync(root) === root && index.graph(root, undefined, true) === graph;
+      if (current && fs.realpathSync(root) === root) return index.graph(root, undefined, true);
     } catch { current = false; }
-    return current;
+  }
+  function live() {
+    return current &&= savedGraph() === graph && index.revision() === revision;
   }
   return {
-    root, index, graph, revision, bench, live, token: randomUUID(), uses: 0,
+    root, index, bench, trials, live, uses: 0,
+    get graph() { return graph; },
+    get revision() { return revision; },
+    get token() { return token; },
+    // Only rotate between operations. Edits during a query revoke publication
+    // and retire the entire session, as do changes to non-proof inputs.
+    refresh() {
+      const next = savedGraph();
+      if (next === graph) return index.revision() === revision;
+      if (!next || !target || target.detached || installation !== index.installation ||
+          !isDeepStrictEqual(target, index.target) || !proofEdit(root, graph, next)) return false;
+      trials.invalidate(true, 'edit');
+      graph = next;
+      revision = index.revision();
+      token = randomUUID();
+      return true;
+    },
     close() {
       current = false;
       trials.stop();
@@ -87,6 +126,7 @@ async function read(session: ReturnType<typeof open>, input: SavedQuery) {
   const owner = { revision, owner: reply.ownerOrdinal };
   const proofState = evidence({ revision: index.revision(), owner: reply.ownerOrdinal }, owner,
     remaining ? 'remaining' : 'generated', reply.detached === false, reply.goals.length);
+  if (proofState === 'invalidated') return stale();
   const focus = reply.focus;
   const atCursor = reply.goals.filter(g => focus.includes(g.name) && g.observation);
   const selected = command === 'goals' ? reply.goals : atCursor;
@@ -97,13 +137,58 @@ async function read(session: ReturnType<typeof open>, input: SavedQuery) {
     ...(command === 'context' ? { facts, given, hints } : {}),
   }));
   const data = { owner: reply.owner, crate: reply.crate, detached: reply.detached, driver: reply.driver,
-    proofState, focus, goals: view, diagnostics, message: reply.status };
+    proofState, focus, goals: view, diagnostics, message: reply.status,
+    ...(goal === undefined ? {} : { filter: { goal, before: selected.length, matched: view.length } }) };
   if (command === 'locate' && (!view.length || view.some(g => !g.proof || !g.source?.anchor)))
     return result(2, 'unresolved', data);
   if (!view.length && (diagnostics.length || (command === 'context' && reply.goals.length)))
     return result(2, 'unresolved', data);
   return result(view.length ? 0 : 1, view.length ? 'reported' : 'none', data);
 }
+
+type Session = ReturnType<typeof open>;
+type Check = { command: 'verify' } | { command: 'try'; file: string; term: string };
+
+async function check(session: Session, input: Check) {
+  const { root, graph: before, index, revision, trials, bench, live } = session;
+  if (input.command === 'verify') {
+    const entries = ['src/main.rt', 'src/lib.rt'].filter(name =>
+      before.files.some(f => f.doc.uri === URI.file(path.join(root, name)).toString()));
+    if (entries.length !== 1) throw Error('Expected a unique src/main.rt or src/lib.rt');
+    const checked = await trials.verify(root, before.files, entries[0]);
+    if (!live()) return stale();
+    const { proofState, verified } = theoremVerdict(index.revision(), revision, true, checked);
+    if (proofState === 'invalidated') return stale();
+    return result(verified ? 0 : proofState === 'failed' ? 1 : 2, verified ? 'verified' : proofState,
+      { verified, proofState, message: checked.status, scope: 'crate', dependencies: 'contracts' });
+  }
+
+  const term = savedTerm(input.term);
+  const { name, file, position } = cursor(root, before, input.file);
+  if (file.rt) throw Error('Expected an AnTT proof hole');
+  const reply = await bench.query(root, before, file, position, true, undefined, live, revision);
+  if (!live()) return stale();
+  if (!('focus' in reply) || !reply.timeline)
+    return result(2, 'unavailable', { message: reply.status });
+  const diagnostics = reply.issues?.map(({ file, diagnostic }) => ({ file, diagnostic })) ?? [];
+  const range = holeAt(file, position, diagnostics.filter(d => d.file === name).map(d => d.diagnostic));
+  if (!range || reply.detached !== false)
+    return result(2, 'unavailable', { message: 'Expected one reported hole in an attached crate', diagnostics });
+  const text = substitute(file.doc, range, term);
+  const checked = await trials.verify(root, before.files, name, { file: name, text, range });
+  if (!live()) return stale();
+  const passed = checked.detached === false && checked.passed;
+  const rejected = checked.detached === false && checked.evidence?.kind === 'atCandidate';
+  const scope = { revision, owner: reply.ownerOrdinal };
+  const proofState = evidence({ revision: index.revision(), owner: reply.ownerOrdinal }, scope, 'preview',
+    checked.detached === false, Number(passed));
+  if (proofState === 'invalidated') return stale();
+  return result(passed ? 0 : rejected ? 1 : 2, passed ? 'passed' : rejected ? 'rejected' : 'inconclusive',
+    { proofState, scope: 'temporary', file: name, range, original: file.doc.getText(range),
+      message: checked.status, evidence: checked.evidence });
+}
+
+const maxRequests = 64;
 
 // One saved crate, one active request. A revision names only the retained
 // graph and cannot be replayed after eviction or cancellation.
@@ -135,37 +220,62 @@ export class SavedQueries {
   }
 
   async query(input: SavedQuery, signal?: AbortSignal): Promise<SavedReply> {
+    if (!['goals', 'context', 'locate'].includes(input.command)) throw Error('Expected a read-only query');
+    return this.use(input.revision, signal, session => read(session, input));
+  }
+
+  inventory(revision?: string, signal?: AbortSignal, page?: { offset: number; limit: number }) {
+    return this.use(revision, signal, async ({ root, graph }) => {
+      const view = dashboard(root, graph);
+      const offset = page?.offset ?? 0;
+      const end = offset + (page?.limit ?? view.rows.length);
+      const rows = view.rows.slice(offset, end).map(row => ({ ...row,
+        cursor: [row.file, row.range.start.line + 1, row.range.start.character + 1].join(':'),
+      }));
+      const more = end < view.rows.length;
+      return result(0, 'inventory', { scope: 'proof-source', counts: view.counts, rows,
+        truncated: view.truncated || more, ...(more ? { nextOffset: end } : {}) });
+    });
+  }
+
+  check(input: Check, revision?: string, signal?: AbortSignal) {
+    return this.use(revision, signal, session => check(session, input));
+  }
+
+  private async use(revision: string | undefined, signal: AbortSignal | undefined,
+      work: (session: Session) => Promise<SavedReply>): Promise<SavedReply> {
     if (this.disposed) throw Error('Saved queries disposed');
     if (this.interrupt) throw Error('Saved query already active');
     signal?.throwIfAborted();
-    if (!['goals', 'context', 'locate'].includes(input.command)) throw Error('Expected a read-only query');
-    if (input.revision !== undefined && input.revision !== this.session?.token) return stale();
-    if (this.session && !this.session.live()) {
-      this.retire();
-      if (input.revision !== undefined) return stale();
-    }
+    if (revision !== undefined && revision !== this.session?.token) return stale();
+    if (this.session && !this.session.refresh()) this.retire();
+    if (revision !== undefined && revision !== this.session?.token) return stale();
     const session = this.session ??= open(this.root);
     clearTimeout(this.idle);
     const stopped = new Promise<never>((_, reject) => { this.interrupt = reject; });
     const cancel = () => this.cancel('Saved query aborted');
     signal?.addEventListener('abort', cancel, { once: true });
     try {
-      const reply = await Promise.race([read(session, input), stopped]);
+      const reply = await Promise.race([work(session), stopped]);
       signal?.throwIfAborted();
       if (this.disposed) throw Error('Saved queries disposed');
       if (!session.live()) {
         this.retire();
         return stale();
       }
-      return { ...structuredClone(reply), revision: session.token };
+      // The last answer is current, but its session cannot authorize another call.
+      return session.uses + 1 >= maxRequests ? structuredClone(reply)
+        : { ...structuredClone(reply), revision: session.token };
     } catch (error) {
-      if (this.session !== session || session.live()) throw error;
+      if (this.session !== session) throw error;
+      const current = session.live();
       this.retire();
+      if (current) throw error;
       return stale();
     } finally {
       signal?.removeEventListener('abort', cancel);
       this.interrupt = undefined;
-      if (++session.uses >= 64) this.retire();
+      if (++session.uses >= maxRequests) this.retire();
       else if (this.session) this.idle = setTimeout(() => this.retire(), 60000).unref();
     }
   }

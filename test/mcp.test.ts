@@ -17,7 +17,7 @@ test('stdio needs an explicitly pinned absolute crate', () => {
   assert.match(run.stderr, /Usage/);
 });
 
-test('stdio exposes one read-only tool and rejects stale, cross-process and out-of-crate queries', async t => {
+test('stdio exposes read-only tools by default and rejects stale, cross-process and out-of-crate queries', async t => {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sf-mcp-')));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   fs.mkdirSync(path.join(root, 'src'));
@@ -29,7 +29,7 @@ test('stdio exposes one read-only tool and rejects stale, cross-process and out-
     await client.connect(new StdioClientTransport({ command: process.execPath, args: [entry, '--crate', root] }));
     t.after(() => client.close());
     const { tools } = await client.listTools();
-    assert.deepEqual(tools.map(tool => tool.name), ['sidefang_query']);
+    assert.deepEqual(tools.map(tool => tool.name), ['sidefang_inventory', 'sidefang_query']);
     assert.equal(tools[0].annotations?.readOnlyHint, true);
     return (options: Record<string, unknown>) => client.callTool({
       name: 'sidefang_query', arguments: { command: 'context', file, ...options },
@@ -60,4 +60,79 @@ test('stdio exposes one read-only tool and rejects stale, cross-process and out-
   const next = token((await query({ file: 'src/main.rt:2:5' })).structuredContent);
   assert.equal(typeof next, 'string');
   assert.notEqual(next, revision);
+});
+
+test('exported tools pin each saved check to its process and never apply a term', async t => {
+  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sf-check-')));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const source = 'pub main : main-needs\r\nmain = record { π = ?first; other = ?next; }\r\n';
+  const cli = path.resolve(__dirname, '../cli.js');
+  async function clientFor(name: string, checks: boolean) {
+    const root = path.join(base, name);
+    fs.mkdirSync(path.join(root, 'src'), { recursive: true });
+    fs.mkdirSync(path.join(root, 'proofs'));
+    fs.writeFileSync(path.join(root, 'src/main.rt'), 'fn main() {}\n');
+    const proof = path.join(root, 'proofs/Lib.antt');
+    fs.writeFileSync(proof, source);
+    const output = spawnSync(process.execPath,
+      [cli, 'mcp-config', '--crate', root, '--client', 'copilot', ...(checks ? ['--checks'] : [])],
+      { encoding: 'utf8', cwd: base, timeout: 10000 });
+    assert.equal(output.status, 0, output.stderr);
+    const spec = JSON.parse(output.stdout).mcpServers.sidefang;
+    const client = new Client({ name: 'sidefang-scope-test', version: '1' });
+    await client.connect(new StdioClientTransport({ command: spec.command, args: spec.args, cwd: base }));
+    t.after(() => client.close());
+    const { tools } = await client.listTools();
+    assert.deepEqual(tools.map(x => x.name), spec.tools);
+    return { proof, call: (name: string, args: Record<string, unknown> = {}) => client.callTool({ name, arguments: args }) };
+  }
+  const { proof, call } = await clientFor('π app', true);
+  async function inventory(args: Record<string, unknown> = {}) {
+    const reply = await call('sidefang_inventory', args);
+    assert.equal(reply.content[0].type, 'text');
+    const page = JSON.parse(reply.content[0].text);
+    assert.deepEqual(reply.structuredContent, page);
+    assert.equal(page.result.status, 'inventory');
+    return page;
+  }
+  assert.equal((await call('sidefang_inventory', { offset: 1 })).isError, true);
+  const first = await inventory({ limit: 1 });
+  assert.equal(first.result.checksEnabled, true);
+  assert.equal(first.result.inputs, 'saved');
+  assert.equal(first.result.localTools.scope, 'local-files');
+  assert.equal(first.result.verified, undefined);
+  assert.equal(typeof first.revision, 'string');
+  const { revision } = first;
+  const firstPage = first.result as { rows: { name: string; cursor: string }[]; nextOffset: number };
+  const cursor = 'proofs/Lib.antt:2:' + (source.split('\n')[1].indexOf('?first') + 1);
+  assert.equal(firstPage.rows.length, 1);
+  assert.equal(firstPage.rows[0].cursor, cursor);
+  assert.equal(firstPage.nextOffset, 1);
+  const next = await inventory({ revision, offset: firstPage.nextOffset });
+  assert.equal(next.revision, revision);
+  assert.equal(next.result.rows[0].name, '?next');
+  const other = await clientFor('second', true);
+  const cross = await other.call('sidefang_verify', { revision });
+  assert.match(JSON.stringify(cross.structuredContent), /"status":"stale"/);
+  const preview = { file: cursor, term: 'foo\n  bar' };
+  assert.equal((await call('sidefang_try', preview)).isError, true);
+  assert.equal((await call('sidefang_verify')).isError, true);
+  assert.equal((await call('sidefang_try', { ...preview, revision, apply: true })).isError, true);
+  const missing = await call('sidefang_try', { ...preview, revision });
+  assert.equal(missing.isError, true);
+  assert.match(JSON.stringify(missing.structuredContent), /"status":"unavailable"/);
+  assert.equal(fs.readFileSync(proof, 'utf8'), source);
+  fs.appendFileSync(proof, '\n');
+  for (const [name, args] of [
+    ['sidefang_verify', { revision }], ['sidefang_try', { ...preview, revision }],
+  ] as const) {
+    const stale = await call(name, args);
+    assert.equal(stale.isError, true);
+    assert.deepEqual(stale.structuredContent, { result: { schema: 'sidefang.cli.v1', status: 'stale', proofState: 'invalidated' } });
+  }
+  const current = await inventory();
+  assert.notEqual(current.revision, revision);
+  const disabled = await clientFor('read-only', false);
+  await assert.rejects(disabled.call('sidefang_verify', { revision }), /Tool sidefang_verify not found/);
+  assert.equal(fs.readFileSync(proof, 'utf8'), source + '\n');
 });
