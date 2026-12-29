@@ -591,7 +591,9 @@ local function ask(panel, win, reason)
     render(rows, result)
   end
   local request = vim.tbl_extend('force', params, { remaining = remaining, panel = panel.win })
-  if proof and remaining then
+  if proof and reason and not live.enabled() then
+    request.cachedOnly = true
+  elseif proof and remaining then
     if reason == 'edit' then request.live = true
     elseif reason == 'cursor' then request.cachedOnly = true end
   end
@@ -827,8 +829,10 @@ progress.on_input_change('SidefangInfo', function(affected, event)
   for _, panel in pairs(panels) do
     local ref = panel.request or panel.input
     local stamp = ref and ref.stamps and ref.stamps[event.buf]
-    -- A delayed TextChanged may describe the snapshot already requested.
-    local same = edit and stamp and stamp[1] == vim.uri_from_bufnr(event.buf)
+    -- Saves can arrive during a trial. Preserve the request if the same
+    -- buffer text was saved, and reschedule any changes made on save.
+    local changed = edit or event.event == 'BufWritePost' and not panel.pinned
+    local same = changed and stamp and stamp[1] == vim.uri_from_bufnr(event.buf)
       and stamp[2] == api.nvim_buf_get_changedtick(event.buf)
     if not same then
       if panel.request and affected(panel.request) then panel.request = nil end
@@ -837,7 +841,7 @@ progress.on_input_change('SidefangInfo', function(affected, event)
         live.bar(panel, 'stale')
         panel.redraw()
       end
-      if edit and not panel.pinned and M.panel() == panel then
+      if changed and not panel.pinned and M.panel() == panel then
         local win, buf = api.nvim_get_current_win(), api.nvim_get_current_buf()
         if live.proof(panel, buf) and (event.buf == buf or ref and affected(ref)) then
           live.queue(panel, win, buf, function()

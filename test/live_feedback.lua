@@ -114,7 +114,43 @@ local function run()
   change('?manual')
   unchanged(8)
   assert(info.panel().stale)
+  event('BufEnter')
+  assert(await(9).cachedOnly, 'automatic proof entry started a manual-only check')
+  finish(9, 'cached')
   vim.g.sidefang_live_feedback = nil
+
+  change('?save')
+  assert(await(10).live)
+  event('BufWritePost')
+  finish(10, 'saved')
+  assert(not info.panel().stale and text():find('⊢ saved'), text())
+  event('BufWritePost')
+  assert(not info.panel().stale and text():find('⊢ saved'))
+  api.nvim_buf_set_lines(buf, 0, 1, true, { '?formatOnSave' })
+  event('BufWritePost')
+  assert(await(11).live)
+  finish(11, 'formatted')
+  assert(not info.panel().stale and text():find('⊢ formatted'))
+
+  api.nvim_buf_call(peer, function() vim.cmd('noautocmd setlocal filetype=antt') end)
+  info.attach(peer)
+  local split = api.nvim_open_win(peer, false, { win = win, split = 'below' })
+  local defer, queued = vim.defer_fn
+  vim.defer_fn = function(callback, delay)
+    if delay == 130 then queued = callback; return { is_closing = function() return true end } end
+    return defer(callback, delay)
+  end
+  change('?split')
+  vim.defer_fn = defer
+  assert(queued, 'expected a queued live edit')
+  api.nvim_set_current_win(split)
+  event('BufEnter', peer)
+  -- A timer which has fired can already be queued on the main loop.
+  queued()
+  local switched = await(12)
+  assert(switched.textDocument.uri == vim.uri_from_bufnr(peer), 'old timer stole the new split')
+  finish(12, 'second split')
+  assert(info.panel().source == split)
   vim.cmd.RattleInfo()
   print('Sidefang live edit debounce, peer inputs, scoped feedback and cached cursor follow passed')
 end

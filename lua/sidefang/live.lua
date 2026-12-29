@@ -2,6 +2,8 @@ local api = vim.api
 local enabled = require('sidefang.enabled')
 local M = {}
 
+function M.enabled() return enabled('live_feedback') end
+
 function M.proof(panel, buf)
   return panel and panel.remaining ~= nil and vim.bo[buf].filetype == 'antt'
     and api.nvim_buf_get_commands(buf, {}).RattleGoals
@@ -21,16 +23,21 @@ end
 -- The cursor at the end of the burst can differ from the cursor at its start.
 -- Read it only when dispatching, after letting completion and typing settle.
 function M.queue(panel, win, buf, dispatch)
-  if not enabled('live_feedback') then return end
+  if not M.enabled() then return end
   M.cancel(panel)
   panel.serial = panel.serial + 1
+  local serial = panel.serial
   panel.follow = buf
   M.bar(panel, 'editing…')
   local timer
   timer = vim.defer_fn(function()
     if panel.waiting ~= timer then return end
     panel.waiting = nil
-    if not panel.pinned and api.nvim_win_is_valid(win) and api.nvim_win_get_buf(win) == buf then
+    -- Entering a different split schedules its own follow before this
+    -- timer fires. Only the most recent event may own the panel.
+    if panel.serial ~= serial or panel.pinned or not M.enabled() then return end
+    local active = api.nvim_get_current_win()
+    if (active == win or active == panel.win) and api.nvim_win_is_valid(win) and api.nvim_win_get_buf(win) == buf then
       dispatch()
     end
   end, panel.warm and 130 or 450)
