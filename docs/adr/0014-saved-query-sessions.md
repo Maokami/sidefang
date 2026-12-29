@@ -1,6 +1,6 @@
 # 0014 · Reuse saved proof queries in one local client
 
-**Status** Accepted
+**Status** Accepted. The query-only restriction is superseded by [0018](0018-saved-checks.md).
 
 **Date** 2026-12-29
 

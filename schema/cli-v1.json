@@ -43,6 +43,7 @@
               "properties": {
                 "kind": { "enum": ["source", "unlinked", "unread", "answer"] },
                 "file": { "type": "string" }, "name": { "type": "string" },
+                "cursor": { "type": "string", "pattern": "^.+:[1-9][0-9]*:[1-9][0-9]*$" },
                 "range": { "$ref": "#/$defs/range" }
               }
             }

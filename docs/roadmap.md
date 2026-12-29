@@ -8,6 +8,7 @@ Start at a Rattle operation. Read its contract and the obligation the compiler g
 
 | Milestone | Work and acceptance criteria |
 | --- | --- |
+| [Saved proof checks](https://github.com/Maokami/sidefang/milestone/11) | [Discover saved answers, try a multiline candidate and verify after review](mcp.md). Connect [VS Code and Claude Code](agent-hosts.md) without changing editor settings. |
 | [Live proof feedback](https://github.com/Maokami/sidefang/milestone/9) | [Follow edits in Neovim](guide.md#edit-a-proof-with-live-feedback), keep current hole diagnostics during startup, import [function and contract ranges](foundation.md), and account for unsupported project inputs. |
 | [Proof accuracy and editor feedback](https://github.com/Maokami/sidefang/milestone/8) | Match operations conservatively, distinguish absent checks from rejection, retire cancelled candidates, measure [upstream coverage](research/link-census.md) and [browse proof work across files](guide.md#browse-a-crate-and-compare-edits). |
 | [Proof clients and responsive editing](https://github.com/Maokami/sidefang/milestone/6) | [CLI](https://github.com/Maokami/sidefang/issues/61), [overlapping edits](https://github.com/Maokami/sidefang/issues/62), [Foundation origins](https://github.com/Maokami/sidefang/issues/63), [cursor latency](https://github.com/Maokami/sidefang/issues/64) and [operation corpus](https://github.com/Maokami/sidefang/issues/68) |
