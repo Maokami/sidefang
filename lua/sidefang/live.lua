@@ -37,8 +37,9 @@ function M.queue(panel, win, buf, dispatch)
     -- timer fires. Only the most recent event may own the panel.
     if panel.serial ~= serial or panel.pinned or not M.enabled() then return end
     local active = api.nvim_get_current_win()
-    if (active == win or active == panel.win) and api.nvim_win_is_valid(win) and api.nvim_win_get_buf(win) == buf then
-      dispatch()
+    local source = active == panel.win and win or active
+    if api.nvim_win_is_valid(source) and api.nvim_win_get_buf(source) == buf then
+      dispatch(source)
     end
   end, panel.warm and 130 or 450)
   panel.waiting = timer

@@ -844,8 +844,8 @@ progress.on_input_change('SidefangInfo', function(affected, event)
       if changed and not panel.pinned and M.panel() == panel then
         local win, buf = api.nvim_get_current_win(), api.nvim_get_current_buf()
         if live.proof(panel, buf) and (event.buf == buf or ref and affected(ref)) then
-          live.queue(panel, win, buf, function()
-            if M.panel() == panel then ask(panel, win, 'edit') end
+          live.queue(panel, win, buf, function(source)
+            if M.panel() == panel then ask(panel, source, 'edit') end
           end)
         end
       end
