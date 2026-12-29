@@ -22,13 +22,17 @@ local function run()
     return true
   end
   local function issue(line, name)
-    local range = { start = { line = line, character = 0 }, ['end'] = { line = line, character = 2 } }
-    return { uri = vim.uri_from_bufnr(buf), file = 'proofs/A.antt', range = range,
+    local excerpt = api.nvim_buf_get_lines(buf, line, line + 1, false)[1]
+    local range = { start = { line = line, character = 0 }, ['end'] = { line = line, character = #excerpt } }
+    return { uri = vim.uri_from_bufnr(buf), file = 'proofs/A.antt', range = range, excerpt = excerpt,
       diagnostic = { code = 'hole', message = 'this hole needs `' .. name .. '`', range = range } }
   end
   local function finish(i, name)
+    local first, other = issue(0, name), issue(1, 'other')
+    first.diagnostic.message = first.diagnostic.message .. '\nleft : Left'
+    other.diagnostic.message = other.diagnostic.message .. '\nright : Right'
     requests[i].receive(nil, { status = 'no proof verdict', proofState = 'empty',
-      goals = {}, timeline = {}, issues = { issue(0, name), issue(1, 'other') },
+      goals = {}, timeline = {}, issues = { first, other },
       revision = i, worker = 'ready', detached = false })
   end
   local function event(what, b)
@@ -85,7 +89,18 @@ local function run()
   event('CursorMoved')
   assert(await(4).cachedOnly)
   finish(4, 'latest')
-  assert(text():find('Hole 2 / 2'), text())
+  assert(text():find('Hole 2 / 2 · ?other', 1, true) and text():find('⊢ other') < text():find('⊢ latest'), text())
+  assert(text():find('right : Right') and not text():find('left : Left'), text())
+  local panel = info.panel()
+  local context
+  for row, line in ipairs(api.nvim_buf_get_lines(panel.buf, 0, -1, false)) do
+    if line:find('▾ Context', 1, true) then context = row end
+  end
+  assert(context, text())
+  panel.actions[context]()
+  panel.redraw()
+  assert(not text():find('right : Right') and text():find('⊢ other'), text())
+  unchanged(4)
   change('?newPeer', 'TextChanged', peer)
   assert(await(5).live)
   api.nvim_buf_set_lines(peer, 0, -1, true, { '?unflushed' })
@@ -178,17 +193,22 @@ local function run()
   change('proof', 'TextChangedI', peer)
   assert(await(17).live)
   local report = { revision = 17, ownerOrdinal = 3, answer = 'bound', goals = {}, timeline = {},
-    status = 'Trial diagnostics', issues = { issue(0, 'current') } }
+    status = 'Trial diagnostics\nNo proof verdict', worker = 'ready', issues = { issue(0, 'current') } }
   report.issues[1].diagnostic.code = 'error'
   requests[17].receive(nil, report)
   local restore = await(18)
   assert(restore.cachedOnly and not restore.remaining and restore.revision == 17)
   local generated = { revision = 17, ownerOrdinal = 3, answer = 'bound', timeline = {}, focus = { 'bound' },
+    status = 'Compiler trial', reused = true, proofState = 'generated',
     goals = { { name = 'bound', line = 1, claim = 'bound', facts = {}, given = {} } } }
   requests[18].receive(nil, generated)
   assert(not info.panel().result.remaining and info.panel().goals[1].name == 'bound')
   assert(text():find('Generated goals') and text():find('current') and bar():find('1 diagnostic'), text())
 
+  info.panel().folds.details = true
+  info.panel().redraw()
+  assert(text():find('Generated goal · reused', 1, true) and text():find('Current answer · worker ready', 1, true)
+    and text():find('Trial diagnostics\n  No proof verdict', 1, true), text())
   change('rewritten', 'TextChangedI', peer)
   assert(await(19).live)
   report.revision = 19

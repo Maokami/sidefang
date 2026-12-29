@@ -38,6 +38,15 @@ focus-end-excluded point left right first last past hit = omega hit.3
 pub absent-focus : (point left right : ℕ) → ¬ (FocusHit point left right 0 0)
 absent-focus point left right hit = omega hit.3
 
+abbrev pub TrialFrame : ℕ → ℕ → ℕ → ℕ → ℕ → Type 0
+TrialFrame expected received count positions source =
+  (0 < expected) × (expected ≤ 64) × (received ≡ expected)
+    × (0 < count) × (count ≤ 8) × (positions ≡ 1) × (source ≡ 1)
+
+pub trial-no-replay : (old next count positions source : ℕ)
+  → old < next → ¬ (TrialFrame next old count positions source)
+trial-no-replay old next count positions source newer accepted = omega accepted.2
+
 -- Crate, revision, owner, attempt. Owner zero is reserved for crate verdicts.
 abbrev pub CandidateTicket : Type 0
 CandidateTicket = ℕ × ℕ × ℕ × ℕ

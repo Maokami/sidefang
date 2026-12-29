@@ -11,7 +11,12 @@ from origins import PIN, require
 from sample import COMPILER, digest, tree
 
 
-def inventory(build, release):
+# Keep the original one-hole profile valid with its exact source digest.
+V1_SERVER = "4c96f19df97d2077f15a74feb73bd09da337aec869151fac447dcc72fa9cf97c"
+
+
+def inventory(build, release, protocol="sidefang-trial-v2"):
+    require(protocol in ("sidefang-trial-v1", "sidefang-trial-v2"), "unknown trial protocol")
     profile = build / "profile"
     require((release / "UPSTREAM_COMMIT").read_text().strip() == PIN, "unexpected release")
     require(os.readlink(profile / "bin/rattle") == "/work/" + str(COMPILER), "unexpected worker path")
@@ -25,11 +30,12 @@ def inventory(build, release):
         standard[file.relative_to(root).as_posix()] = digest(file)
     standard["logic.hashes"] = digest(bazel / "bazel/logic.hashes")
     return {
-        "protocol": "sidefang-trial-v1", "upstream": PIN, "worker": binary,
+        "protocol": protocol, "upstream": PIN, "worker": binary,
         "release": digest(release / "bin/rattle"), "standard": standard,
         "args": digest(release / "toolchain/steps/theorem.args"),
         "profile": tree(profile / "toolchain"),
-        "patch": digest(HERE / "trial.patch"), "server": digest(HERE / "serve.rs"),
+        "patch": digest(HERE / "trial.patch"),
+        "server": V1_SERVER if protocol == "sidefang-trial-v1" else digest(HERE / "serve.rs"),
         "adapter": digest(HERE.parents[1] / "tools/proof-trial.sh"),
     }
 
@@ -47,7 +53,8 @@ def main():
             json.dump(data, out, sort_keys=True, indent=2)
             out.write("\n")
     else:
-        require(json.loads(path.read_bytes()) == inventory(args.build, args.release),
+        saved = json.loads(path.read_bytes())
+        require(saved == inventory(args.build, args.release, saved.get("protocol")),
                 "the trial worker inputs changed, rebuild the profile")
 
 

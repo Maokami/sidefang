@@ -65,7 +65,30 @@ The CLI and editor adapter compare five positions in vec/app and four in [blocks
 
 ## Checking a proof while editing
 
-The Foundation [AnTT LSP change](https://github.com/rattle-foundation/rattle/pull/658) is a different interface. It checks an open proof using generated context and saved imports. It landed after Preview 4 and needs a matching Linux compiler and proof kit. See the [upstream usage notes](https://github.com/rattle-foundation/rattle/blob/0ae2206eba10f3568792bae1242bdc513609c8fa/stack/cargo-rattle/README.md#L445-L479). Sidefang uses its [own live trials](guide.md#edit-a-proof-with-live-feedback) for the pinned Rattle checkout. Neither editor issues a crate theorem from these diagnostics.
+The [Foundation proof server](https://github.com/rattle-foundation/rattle/pull/658) provides hover, definitions and diagnostics for handwritten proofs. It needs a **matching Linux compiler and proof kit** with `--antt-lsp`. Preview 4 and a standalone AnTT installation lack the generated crate context. See the [upstream setup and limitations](https://github.com/rattle-foundation/rattle/blob/8678c364afbace73d228b4a33c83af240708dfe7/stack/cargo-rattle/README.md#L445-L479). If the package uses URL dependencies, run `cargo rattle build` once first. Pass the same `--target-dir` to both commands if you set one.
+
+### Opt in for a trusted package
+
+By default Sidefang starts no Foundation process. In your **personal Neovim configuration**, map the real directory containing `Rattle.json` to the crate directory and an explicit argument list. Substitute your absolute paths. Opening a matching proof will execute this command in that package, so only enable packages and tools you trust.
+
+```lua
+vim.g.sidefang_foundation_lsp = {
+  ['/home/me/operations'] = {
+    ['.'] = { '/home/me/.cargo/bin/cargo', 'rattle', 'antt-lsp' },
+  },
+  ['/home/me/workspace'] = {
+    ['crates/app'] = { '/home/me/.cargo/bin/cargo', 'rattle', 'antt-lsp', '--crate', 'app' },
+  },
+}
+```
+
+Open a saved `proofs/Lib.antt` under the configured crate. Use `K` for hover, `:lua vim.lsp.buf.definition()` for a definition with a source location, and `:RattleInfo` for checker messages on the current line, including hole goals when supplied. The upstream worker checks the open text against **saved imports** and regenerates context after saves. Allow up to 90 seconds for generation by default. For a larger crate append `'--startup-timeout', '300'` to the argument list.
+
+- A nearer or equal `BUILD`, `BUILD.bazel` or `antt-project.json` keeps its existing route. Sidefang still uses [live trials](guide.md#edit-a-proof-with-live-feedback) in the pinned Rattle checkout. No command is inferred from a manifest. A configured package with a missing crate entry, invalid command, linked proof or manifest, or unsupported `ForTests` or `Impls` proof gets a warning and symbols only.
+- [The current worker](https://github.com/rattle-foundation/rattle/blob/8678c364afbace73d228b4a33c83af240708dfe7/antt/crates/antt-lsp/src/server.rs#L792-L799) omits the document version. Sidefang marks these diagnostics **unversioned** in the panel. It clears displayed diagnostics on edits and rejects mismatched versions when supplied. A delayed unversioned message can still describe older text.
+- These diagnostics never authorize candidate edits, establish a crate theorem or provide automatic origins for issue 820. Use `cargo rattle prove` separately for the saved package.
+
+The [headless test](../test/foundation_lsp.lua) uses a mock stdio server. It covers routing, Infoview and diagnostic freshness. Running upstream generation with a matching Linux proof kit remains a separate integration check.
 
 ## Reading a proof run
 

@@ -31,10 +31,14 @@ local function check()
   end
   local first, second, third, final = issue(nodes, 70, '?한글'), issue(nodes, 71, '?one'),
     issue(nodes, 71, '?two'), issue(other, 1, '?rest')
+  assert(holes.name(first) == '?한글' and holes.name(third) == '?two')
+  local invalid = vim.deepcopy(third)
+  invalid.range['end'].character = 9999
+  assert(not holes.name(invalid), 'invalid byte range produced a label')
   local pending, notice, preview
   local client = { id = 5 }
   function client:request(method, params, reply)
-    assert(method == 'proofline/goals' and params.remaining)
+    assert(method == 'proofline/goals' and params.remaining and params.cachedOnly, 'navigation started a fresh trial')
     pending = reply
     return true
   end
@@ -148,12 +152,12 @@ local function check()
 
   local editing_buf = proof('Editing', { '  f = λ k. ?first;', '  g = λ k. 𝓁 ;' })
   api.nvim_win_set_buf(source, editing_buf)
-  local checked
+  local checked, input
   vim.keymap.set('i', '<F12>', function()
     assert(api.nvim_get_mode().mode == 'i')
     local answer = issue(editing_buf, 2, '?answer')
     local view = {
-      origin = { buf = editing_buf, params = vim.lsp.util.make_position_params(source, 'utf-16') },
+      origin = { buf = editing_buf, insert = vim.fn.mode() == 'i', params = vim.lsp.util.make_position_params(source, 'utf-16') },
       issues = { answer, issue(editing_buf, 1, '?first') },
     }
     assert(vim.deep_equal(view.origin.params.position, answer.range['end']))
@@ -164,12 +168,18 @@ local function check()
     local adjacent = issue(editing_buf, 2, ';')
     table.insert(view.issues, adjacent)
     assert(holes.selected(view) == adjacent, 'strict hit wins')
-    checked = answer
+    input, checked = view.origin, answer
   end, { buffer = editing_buf })
   vim.cmd('normal! G$')
   api.nvim_feedkeys(vim.keycode('i?answer<F12><Esc>'), 'x', false)
   assert(checked and api.nvim_get_mode().mode == 'n')
+  api.nvim_set_current_win(panel.win)
+  assert(holes.selected({ origin = input, issues = { checked } }) == checked, 'panel lost the insertion caret')
+  api.nvim_set_current_win(source)
   vim.cmd('normal! G$')
+  local strict = vim.deepcopy(input)
+  strict.params.position = checked.range.start
+  assert(not holes.selected({ origin = strict, issues = { checked, vim.deepcopy(checked) } }), 'ambiguous strict hit')
   assert(not holes.selected({
     origin = { buf = editing_buf, params = vim.lsp.util.make_position_params(source, 'utf-16') },
     issues = { checked },

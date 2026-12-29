@@ -200,6 +200,8 @@ connection.onShutdown(async () => {
   compiler?.stop();
   if (running) await Promise.race([running, delay(3000, undefined, { ref: false })]);
 });
+// Let the exit handler retire private checkers on supervisor termination too.
+process.once('SIGTERM', () => process.exit(143));
 process.on('exit', () => {
   trials.stop();
   compiler?.stop();

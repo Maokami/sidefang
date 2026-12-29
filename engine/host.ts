@@ -75,6 +75,19 @@ export function evidence(
   return states[Number(raw)];
 }
 
+// Preserve the order established by the ordinary trial. Sorting could hide
+// a worker that returned diagnostics for a different sequence of answers.
+export function admitTrial(
+  expected: number, received: number, lines: number[], actual: number[], sameSource: boolean,
+): boolean {
+  if (![expected, received].every(n => Number.isSafeInteger(n) && n >= 0)) return false;
+  const exact = lines.length === actual.length && new Set(lines).size === lines.length &&
+    Array.from(lines).every((line, i) => Number.isSafeInteger(line) && line >= 0 && actual[i] === line);
+  const [decision] = batch([['@trial', String(expected), String(received), String(lines.length),
+    exact ? '1' : '0', sameSource === true ? '1' : '0']]);
+  return decision === 'allow';
+}
+
 export type CandidateTicket = Scope & { crate: number; attempt: number };
 
 export function authorizeCandidate(

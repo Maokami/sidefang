@@ -29,24 +29,21 @@ function M.selected(result)
   if not origin or not origin.params.textDocument then return end
   local uri, pos = origin.params.textDocument.uri, origin.params.position
   local list = holes(result)
+  local hit, preceding
   for i, issue in ipairs(list) do
-    if issue.uri == uri and not before(pos, issue.range.start) and before(pos, issue.range['end']) then
-      return issue, i, #list
+    local first, last = issue.range.start, issue.range['end']
+    if issue.uri == uri and not before(pos, first) then
+      if before(pos, last) then
+        if hit then return end
+        hit = i
+      elseif origin.insert and last.line == pos.line and last.character == pos.character and before(first, pos) then
+        -- Only a unique preceding end is a display hint. A strict hit wins.
+        preceding = preceding and 0 or i
+      end
     end
   end
-  -- An insertion caret sits just beyond the token being typed. This is a
-  -- display hint only. Jump targets keep their original half-open ranges.
-  if vim.fn.mode() ~= 'i' or origin.buf ~= api.nvim_get_current_buf() then return end
-  local preceding
-  for i, issue in ipairs(list) do
-    local last = issue.range['end']
-    if issue.uri == uri and last.line == pos.line and last.character == pos.character
-      and before(issue.range.start, pos) then
-      if preceding then return end
-      preceding = i
-    end
-  end
-  if preceding then return list[preceding], preceding, #list end
+  local index = hit or preceding
+  if index and index > 0 then return list[index], index, #list end
 end
 
 local function choose(panel, list, direction)
@@ -77,14 +74,26 @@ local function choose(panel, list, direction)
   return previous or list[#list]
 end
 
+local function token(issue)
+  local text, range = issue.excerpt, issue.range
+  if not text or range.start.line ~= range['end'].line then return end
+  local start = vim.str_byteindex(text, 'utf-16', range.start.character, true)
+  local stop = vim.str_byteindex(text, 'utf-16', range['end'].character, true)
+  if stop > start and text:sub(start + 1, start + 1) == '?' then
+    return text:sub(start + 1, stop), start
+  end
+end
+
+function M.name(issue)
+  local ok, name = pcall(token, issue)
+  if ok then return name end
+end
+
 local function locate(buf, issue)
-  local first, last = issue.range.start, issue.range['end']
-  if first.line ~= last.line or first.line >= api.nvim_buf_line_count(buf) then return end
-  local text = api.nvim_buf_get_lines(buf, first.line, first.line + 1, true)[1]
-  if text ~= issue.excerpt then return end
-  local start = vim.str_byteindex(text, 'utf-16', first.character, true)
-  local stop = vim.str_byteindex(text, 'utf-16', last.character, true)
-  if stop > start and text:sub(start + 1, start + 1) == '?' then return { first.line + 1, start } end
+  local line = issue.range.start.line
+  if line >= api.nvim_buf_line_count(buf) or api.nvim_buf_get_lines(buf, line, line + 1, true)[1] ~= issue.excerpt then return end
+  local _, start = token(issue)
+  if start then return { line + 1, start } end
 end
 
 local function visit(panel, issue, buf)
@@ -146,7 +155,7 @@ function M.jump(panel, direction)
   if not issue or not issue.excerpt or not issue.uri:match('^file:') then return refresh() end
   local buf = vim.uri_to_bufnr(issue.uri)
   local tick = api.nvim_buf_get_changedtick(buf)
-  local params = vim.tbl_extend('force', origin.params, { remaining = true, revision = result.revision })
+  local params = vim.tbl_extend('force', origin.params, { remaining = true, revision = result.revision, cachedOnly = true })
   -- Without a bufnr the client flushes pending edits across all proof files.
   local sent = client:request('proofline/goals', params, function(err, reply)
     if not current() then return end

@@ -1,5 +1,6 @@
 """Exercise the worker gate and the comparison harness without a private compiler."""
 from hashlib import sha256
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -69,6 +70,20 @@ class Trials(unittest.TestCase):
         subprocess.run([*cmd, "--create"], check=True)
         subprocess.run(cmd, check=True)
         return release, cmd
+
+    def test_one_hole_profiles_keep_their_original_observer(self):
+        with tempfile.TemporaryDirectory() as folder:
+            build = Path(folder)
+            _, cmd = self.make_profile(build)
+            path = build / "profile/worker.manifest"
+            saved = json.loads(path.read_bytes())
+            self.assertEqual(saved["protocol"], "sidefang-trial-v2")
+            self.assertEqual(saved["server"], manifest.digest(manifest.HERE / "serve.rs"))
+            for protocol in ("sidefang-trial-v1", "sidefang-trial-v3"):
+                path.write_text(json.dumps(dict(saved, protocol=protocol)))
+                self.assertNotEqual(subprocess.run(cmd, capture_output=True).returncode, 0)
+            path.write_text(json.dumps(dict(saved, protocol="sidefang-trial-v1", server=manifest.V1_SERVER)))
+            subprocess.run(cmd, check=True)
 
     def test_runner_starts_with_and_without_debug(self):
         with tempfile.TemporaryDirectory() as folder:
