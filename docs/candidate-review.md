@@ -6,7 +6,8 @@ Each check substitutes a single expression in a temporary copy of the crate. The
 
 ```text
 Preview only · use :RattleTry! to check and apply
-Replacement · line 12 · temporary check only
+⊢ n < limit
+Replacement · line 12 · revision 4 · temporary check only
 - ?goal
 + known.requires
 Earlier attempts · same hole · newest first
@@ -14,7 +15,7 @@ Earlier attempts · same hole · newest first
   Inconclusive · ?inner
 ```
 
-The minus line is the hole in the buffer. The plus line is the expression submitted to the checker. The current replacement appears in full. Long expressions in earlier attempts end with an ellipsis.
+The goal comes from the matching checker diagnostic when available. The revision identifies the input snapshot in this server. The minus line is the hole in the buffer. The plus line is the expression submitted to the checker. The current replacement appears in full. Long expressions in earlier attempts end with an ellipsis.
 
 | Earlier result | What the checker established |
 | --- | --- |
@@ -24,7 +25,7 @@ The minus line is the hole in the buffer. The plus line is the expression submit
 | Temporary check passed | The theorem check succeeded on the temporary copy under dependency contracts. |
 | Detached preview | The checker did not use BUILD. Sidefang cannot apply the expression, even if the temporary check finished successfully. |
 
-**No preview verifies the open crate.** To apply a candidate, run `:RattleTry!` with the expression again. This starts a fresh check. Only success on current inputs in an attached crate can replace the hole, and the edit stays unsaved. Run `:RattleVerify` from the crate entry file for a separate theorem result.
+**No preview verifies the open crate.** To apply a candidate, run `:RattleTry!` with the expression again. This starts a fresh check. A preview request carries no edit, even on success. [The Rattle engine](adr/0015-candidate-authorization.md) checks authorization before the server returns a replacement. Only success on current inputs in an attached crate can replace the hole, and the edit stays unsaved. Run `:RattleVerify` from the crate entry file for a separate theorem result.
 
 Sidefang keeps short descriptions in memory for the last reviewed hole in each buffer. Comparisons require the same language server, document URI, buffer change counter, hole range and workspace revision. Missing source or revision metadata prevents both comparison and application. Moving the cursor or changing an attached buffer while a check runs can discard the response. Refresh the holes and retry.
 

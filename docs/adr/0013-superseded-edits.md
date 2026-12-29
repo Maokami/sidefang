@@ -1,6 +1,6 @@
 # 0013 · Keep a synchronized trial worker across rapid edits
 
-**Status** Proposed
+**Status** Accepted
 
 **Date** 2026-12-29
 

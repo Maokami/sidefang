@@ -12,6 +12,24 @@ from std.Bool use Bool, true, false, not, ◌&&◌
 from std.Path use refl, subst, sym
 from std.Logic use ◌↔◌
 
+-- Crate, revision, owner, attempt. Owner zero is reserved for crate verdicts.
+abbrev pub CandidateTicket : Type 0
+CandidateTicket = ℕ × ℕ × ℕ × ℕ
+
+abbrev pub Authorized : CandidateTicket → CandidateTicket → ℕ → ℕ → ℕ → Type 0
+Authorized (crate, revision, owner, attempt) issued attached passed apply =
+  (crate ≢ 0) × (crate ≡ issued.0) × (revision ≡ issued.1)
+    × (owner ≢ 0) × (owner ≡ issued.2) × (attempt ≢ 0) × (attempt ≡ issued.3)
+    × (attached ≡ 1) × (passed ≡ 1) × (apply ≡ 1)
+
+pub edited-candidate-retired : (live issued : CandidateTicket) (a p e : ℕ)
+  → issued.1 < live.1 → ¬ (Authorized live issued a p e)
+edited-candidate-retired live issued a p e newer allowed = grind
+
+pub preview-cannot-edit : (live issued : CandidateTicket) (a p : ℕ)
+  → ¬ (Authorized live issued a p 0)
+preview-cannot-edit live issued a p allowed = grind
+
 -- 0 is absence, 255 is ambiguity. Even duplicate paths may denote distinct sites.
 abbrev pub merge : ℕ → ℕ → ℕ
 merge previous found = cond (eqb found 0) previous (cond (eqb previous 0) found 255)

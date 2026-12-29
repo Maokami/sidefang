@@ -123,3 +123,46 @@ The following 60 requests had median 7.67 ms, p95 11.14 ms and maximum
 14.85 ms. These timings document a single warm session. They do not measure
 fresh diagnostics after an edit, the time to draw the panel, or the cost of
 starting a separate CLI process.
+
+## First query after a fresh start
+
+The typed driver locates the operation. The trial computes obligations for the
+whole function. It only needs the file, owner and trial mode to start. The
+[workbench](../../workbench.ts) now requests both concurrently, then uses
+the typed span's first line for a multiline operation. A driver failure
+leaves a line-only result. [ProofGoals](../../goals.ts) still serializes
+theorem commands and checks the snapshot again after both sides return.
+A source edit or toolchain change while the driver is pending can therefore
+invalidate a completed trial. A claim of verification still requires a
+separate fresh theorem check.
+
+[The cold probe](../../tools/bench-cold.ts) opens a fresh saved-input client
+and requests context on the addition at vec/app line 47. Each sample must
+report the generated overflow obligation and its answer on line 70. Times
+start after creating the client, excluding Node startup. `trialMs` records
+the launch of the trial adapter. `driverMs` records when the driver returns
+its rows. `totalMs` ends when the saved query returns. This measures overlap
+at the host boundary, including Docker startup in total latency. It does
+not time the first CPU instruction inside the container.
+
+Use the same environment as the editor measurement above. Copy
+`tools/bench-cold.ts` into the comparison checkout before building. Run
+`node dist/tools/bench-cold.js` once per sample in each checkout, alternating
+the order. Keep the Docker image local.
+
+### One paired replay on December 29
+
+On an arm64 Mac with Node 26 and the Linux amd64 Docker toolchain pinned to
+`3237c1496`, both queries selected `overflow_add-total` and linked to
+`Nodes.antt` line 70.
+
+| Scheduling | Trial adapter launch | Typed rows returned | Saved result |
+| --- | ---: | ---: | ---: |
+| Serialized | 1,764 ms | 1,731 ms | 36.71 s |
+| Concurrent | 154 ms | 1,920 ms | 44.08 s |
+
+The adapter started before the driver returned in the concurrent run.
+The second run was slower overall. These are individual samples on a heavily
+loaded host with other builds running. They establish the order of dispatch
+only. A repeat with isolated resources is needed to estimate the effect on
+end-to-end latency. This path does not shorten the worker's own startup.

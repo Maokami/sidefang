@@ -40,35 +40,35 @@ pub enum Event {
 
 // The ticket stays with its phase. Edited carries a successful write's new revision.
 pub fn advance(live: Ticket, issued: Ticket, phase: Phase, event: Event) -> Phase
-    ensures stale { ¬ (specs.Current live issued) → result ≡ types.Invalid }
+    ensures stale { ¬ (specs.Candidate live issued) → result ≡ types.Invalid }
     ensures initial { result ≢ types.Proposed }
     ensures start {
         result ≡ types.Pending ↔
-          (specs.Current live issued) × (phase ≡ types.Proposed) × (event ≡ types.Start)
+          (specs.Candidate live issued) × (phase ≡ types.Proposed) × (event ≡ types.Start)
     }
     ensures reject {
         result ≡ types.Rejected ↔
-          (specs.Current live issued) × (phase ≡ types.Pending) × (event ≡ types.Reject)
+          (specs.Candidate live issued) × (phase ≡ types.Pending) × (event ≡ types.Reject)
     }
     ensures inconclusive {
         result ≡ types.Inconclusive ↔
-          (specs.Current live issued) × (phase ≡ types.Pending) × specs.Incomplete event
+          (specs.Candidate live issued) × (phase ≡ types.Pending) × specs.Incomplete event
     }
     ensures preview {
         result ≡ types.Previewed ↔
-          (specs.Current live issued) × (phase ≡ types.Pending) × (event ≡ types.OverlayPassed true 1)
+          (specs.Candidate live issued) × (phase ≡ types.Pending) × (event ≡ types.OverlayPassed true 1)
     }
     ensures authorize {
         result ≡ types.Authorized ↔
-          (specs.Current live issued) × (phase ≡ types.Previewed) × (event ≡ types.ExplicitApply)
+          (specs.Candidate live issued) × (phase ≡ types.Previewed) × (event ≡ types.ExplicitApply)
     }
     ensures applied {
         (next : ℕ) → (result ≡ types.Applied next ↔
-          (specs.Current live issued) × (phase ≡ types.Authorized)
+          (specs.Candidate live issued) × (phase ≡ types.Authorized)
             × (event ≡ types.Edited next) × (live.revision < next))
     }
 {
-    if !current(live, issued) { return Phase::Invalid; }
+    if !current(live, issued) || live.owner == 0 { return Phase::Invalid; }
     match (phase, event) {
         (Phase::Proposed, Event::Start) => Phase::Pending,
         (Phase::Pending, Event::Reject) => Phase::Rejected,

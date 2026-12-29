@@ -1,6 +1,6 @@
 # 0014 · Reuse saved proof queries in one local client
 
-**Status** Proposed
+**Status** Accepted
 
 **Date** 2026-12-29
 

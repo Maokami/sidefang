@@ -3,15 +3,19 @@
 This standalone Rattle crate explores [#67](https://github.com/Maokami/sidefang/issues/67).
 It models when an edit is allowed under [ADR 0004](../../docs/adr/0004-candidate-evidence.md)
 while keeping the [crate verdict](../../docs/adr/0001-evidence.md) independent.
-It has no connection to the shipped engine, Wasm artifact or editor yet.
+The [production engine](../../engine/src/main.rt) implements the decision
+to authorize one edit. This crate models the broader lifecycle, including
+how applying an edit retires older evidence.
 
 ## What changes state
 
 An attempt has a phase and a ticket. The host allocates a **nonzero** crate ID
 and a **nonzero** attempt ID per request. For candidates that ID binds one
 hole and the exact replacement text. A ticket also carries the input revision
-and owner. Owner zero denotes crate scope. The host compares the ticket for the active
-attempt (`live`) with the one accompanying the event (`issued`).
+and owner. A candidate requires a positive owner. Owner zero denotes crate
+scope and is reserved for a separate theorem request. The host compares
+the ticket for the active attempt (`live`) with the one accompanying the
+event (`issued`).
 
 [The Rattle transition](src/lib.rt) accepts these pairs only when the tickets
 match in all four fields. The `ensures` clauses specify each allowed outcome
@@ -61,10 +65,29 @@ SIDEFANG_WORKSPACE="$policy" bin/sidefang verify --crate "$policy"
 ```
 
 `python3 research/candidate-policy/check.py` runs that check and then makes
-three independent changes in a temporary copy. It requires a proof failure
+four independent changes in a temporary copy. It requires a proof failure
 in the expected function for each change. It removes revision matching,
-authorizes an edit from Pending, and substitutes overlay evidence for a
-successful crate check. Tool failures and syntax errors fail the test.
+admits a crate-scoped candidate, authorizes an edit from Pending, and
+substitutes overlay evidence for a successful crate check. Tool failures
+and syntax errors fail the test.
+
+## Production decision
+
+The [TypeScript adapter](../../engine/host.ts) encodes two tickets plus
+attachment, successful temporary check and explicit intent. It rejects ID
+values outside the unsigned 32-bit range. The engine's
+`authorize_candidate` contract is an equivalence with
+[`Authorized`](../../engine/specs/Lib.antt). The predicate requires both
+tickets to match, the three IDs to be nonzero and all three flags to be
+exactly one. A matching revision may be zero. The function returns a
+permission for this request only. It cannot emit a theorem verdict.
+
+[Parity tests](../../tools/parity.ts) exercise independent mismatches in
+the four ticket fields, all combinations of absent, present and invalid
+flags, boundary IDs, malformed frames and reserved zeros. Run the
+[native and Wasm build](../../docs/design.md#what-is-checked) to compare
+the two executable paths against the expected decisions. The [host
+tests](../../test/evidence.test.ts) cover integer conversion separately.
 
 ## Trust boundary
 
@@ -73,6 +96,6 @@ contracts. It assumes truthful inputs. The host must keep tickets with their
 phases, avoid ID reuse, invalidate on input changes, recheck the hole and
 candidate text, and classify diagnostics and artifacts correctly. File IO,
 editing, transport, compiler identity and checker execution are outside this
-policy. This check produces no executable verdict. Native and Wasm parity
-and editor regressions for stale responses and changed holes remain
-integration work for #67.
+policy. Parity tests check finite examples. The standalone model and
+the production predicate are checked independently. There is no formal
+equivalence proof between them or verification of the compiled Wasm.

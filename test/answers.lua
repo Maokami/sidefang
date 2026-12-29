@@ -154,6 +154,15 @@ local function check()
   local buf = api.nvim_get_current_buf()
   local path = api.nvim_buf_get_name(buf)
   local disk = vim.fn.readfile(path, 'b')
+  local checked, previousRequest = nil, client.request
+  function client:request(method, params, handler, ...)
+    if method ~= 'proofline/try' then return previousRequest(self, method, params, handler, ...) end
+    checked = nil
+    return previousRequest(self, method, params, function(err, result, ...)
+      checked = { apply = params.apply, result = result }
+      return handler(err, result, ...)
+    end, ...)
+  end
   local checks = 0
   api.nvim_create_autocmd('LspRequest', { buffer = buf, callback = function(event)
     local request = event.data.request
@@ -177,12 +186,21 @@ local function check()
   end
   local term = assert(original:match('λ known%. (.*);$'))
   assert(vim.fn.exists(':RattleTry') == 2)
+  vim.cmd.RattlePin()
+  assert(info.panel().pinned)
   local refused = attempt('RattleTry! known.requires', 'Diagnostic at candidate', unfinished)
+  assert(checked.apply and not checked.result.passed and not checked.result.edit)
   assert(refused:find('- ?goal\n+ known.requires', 1, true), refused)
   local preview = attempt('RattleTry ' .. term, 'Preview only', unfinished)
+  assert(checked.apply == false and checked.result.passed and not checked.result.edit)
+  assert(preview:find('⊢ known.loop-index.total + known.sum.result < 256', 1, true), preview)
+  assert(info.panel().pinned)
+  vim.cmd.RattlePin()
   assert(preview:find('- ?goal\n+ ' .. term, 1, true) and preview:find('Diagnostic here · known.requires', 1, true), preview)
   assert(#holes() == 1)
   local applied = attempt('RattleTry! ' .. term, 'Applied in this buffer', original)
+  assert(checked.apply and checked.result.passed and checked.result.edit.newText == term)
+  client.request = previousRequest
   assert(applied:find('Temporary check passed', 1, true), applied)
   print('Sidefang real candidate rejection, preview history and unsaved recheck passed')
   vim.cmd('RattleGoals')

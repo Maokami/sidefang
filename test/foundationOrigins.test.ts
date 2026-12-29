@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { TextDocument } from 'vscode-languageserver-textdocument';
@@ -9,7 +11,7 @@ import { parseFoundationObligations, selectFoundationGoals } from '../foundation
 import { foundationOrigins } from '../foundationOrigins';
 import { corpus } from './operationCorpus';
 
-const digest = (text: string) => createHash('sha256').update(text).digest('hex');
+const digest = (text: string | Buffer) => createHash('sha256').update(text).digest('hex');
 const report = (...obligations: unknown[]) => parseFoundationObligations(JSON.stringify({ format: 1, obligations }));
 const cursor = (line: number, character: number) => ({ line, character });
 const file = 'src/main.rt';
@@ -21,23 +23,43 @@ const entry = (goal: string, start: number, end: number, from: number, to: numbe
 
 const vec = process.env.PROOFLINE_VEC ||
   (process.env.RATTLE_ROOT && path.join(process.env.RATTLE_ROOT, 'rattle/tests/programs/vec/app'));
+const blocks = process.env.RATTLE_ROOT && path.join(process.env.RATTLE_ROOT, 'rattle/tests/programs/blocks');
 
-test('handwritten #820 byte report and editor agree on the pinned vec/app source', { skip: !vec }, () => {
+function replay(t: test.TestContext, root: string, hash: string, draft: ReturnType<typeof report>) {
+  const pathName = path.join(root, file);
+  const bytes = readFileSync(pathName);
+  const doc = buffer(bytes.toString('utf8'), URI.file(pathName).toString());
+  assert.equal(digest(bytes), hash);
+  const dir = mkdtempSync(path.join(tmpdir(), 'sf-origins-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const input = path.join(dir, 'draft.json');
+  writeFileSync(input, JSON.stringify({ format: draft.format, obligations: draft.obligations }));
+  function pick(byte: number) {
+    const raw = selectFoundationGoals(draft, file, bytes, byte, hash);
+    const child = spawnSync(process.execPath, [path.resolve(__dirname, '../../bin/sidefang'), 'origins', input,
+      '--crate', root, '--source', file, '--byte', String(byte), '--sha256', hash], { encoding: 'utf8', timeout: 10000 });
+    assert.equal(child.status, raw.goals.length ? 0 : 1, child.stderr + child.stdout);
+    assert.deepEqual(JSON.parse(child.stdout), {
+      schema: 'sidefang.cli.v1', source: draft.source, format: draft.format, ...raw,
+    });
+    return raw;
+  }
+  return { doc, pick };
+}
+
+test('CLI and editor agree on the handwritten #820 report for pinned vec/app', { skip: !vec }, t => {
   const fixture = corpus.find(c => c.program === 'vec/app')!;
-  const pathName = path.join(vec!, file);
-  const doc = buffer(readFileSync(pathName, 'utf8'), URI.file(pathName).toString());
-  assert.equal(digest(doc.getText()), fixture.hash);
   const draft = report(entry('at-requires', 1092, 1115, 1106, 1108),
     entry('sum-requires', 1092, 1121, 1116, 1119), entry('sum-smaller', 1092, 1121, 1116, 1119),
     entry('overflow_add-total', 1083, 1121, 1089, 1091));
-  const bytes = Buffer.from(doc.getText());
+  const { doc, pick } = replay(t, vec!, fixture.hash, draft);
   for (const [byte, character, status, names] of [
     [1089, 18, 'focus', ['overflow_add-total']], [1106, 35, 'focus', ['at-requires']],
     [1116, 45, 'focus', ['sum-requires', 'sum-smaller']], [1119, 48, 'span', ['sum-requires', 'sum-smaller']],
     [1121, 50, 'none', []],
   ] as const) {
     const selected = foundationOrigins(draft, vec!, doc, cursor(46, character), fixture.hash);
-    const raw = selectFoundationGoals(draft, file, bytes, byte, fixture.hash);
+    const raw = pick(byte);
     assert.equal(selected.status, status);
     assert.equal(selected.status, raw.status);
     assert.deepEqual(selected.goals.map(g => g.goal), names);
@@ -56,6 +78,34 @@ test('handwritten #820 byte report and editor agree on the pinned vec/app source
       assert.deepEqual(foundationOrigins(draft, vec!, doc, goal, fixture.hash).goals, [goal]);
     }
   }
+});
+
+test('handwritten blocks report keeps the addition inside the async body in CLI and editor', { skip: !blocks }, t => {
+  // Hand-labelled ranges on 3237c1496. The two owners are in proofs/Lib.antt at lines 25 and 31.
+  const hash = 'f7f2334d925428108b1b2fd65d908643886cc96379fa842d1aa9af486daab8a5';
+  const outer = { ...entry('async-block-requires', 707, 858, 707, 712), function: 'main' };
+  const inner = { ...entry('overflow_add-result', 841, 852, 846, 847), function: 'main-closure-1-async-block' };
+  const draft = report(outer, inner);
+  const { doc, pick } = replay(t, blocks!, hash, draft);
+  for (const [byte, position, status, expected] of [
+    [707, cursor(26, 8), 'focus', outer], [846, cursor(31, 13), 'focus', inner],
+    [848, cursor(31, 15), 'span', inner], [857, cursor(32, 4), 'span', outer],
+  ] as const) {
+    assert.deepEqual(pick(byte), { status, goals: [expected] });
+    const hit = foundationOrigins(draft, blocks!, doc, position, hash);
+    assert.equal(hit.status, status);
+    const [goal] = hit.goals;
+    assert.equal(hit.goals.length, 1);
+    assert.equal(goal.function, expected.function);
+    assert.equal(goal.goal, expected.goal);
+    assert.equal(doc.getText(goal.focus!), expected === inner ? '+' : 'async');
+    assert.deepEqual(goal.source.range, expected === inner
+      ? { start: cursor(31, 8), end: cursor(31, 19) }
+      : { start: cursor(26, 8), end: cursor(32, 5) });
+    assert.deepEqual(foundationOrigins(draft, blocks!, doc, expected, hash).goals, [goal]);
+  }
+  const wrongOwner = { function: outer.function, goal: inner.goal };
+  assert.equal(foundationOrigins(draft, blocks!, doc, wrongOwner, hash).status, 'none');
 });
 
 const text = '\uFEFF한글𝓁 foo(\r\n  값)\r\n';

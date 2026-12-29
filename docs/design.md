@@ -38,25 +38,25 @@ The [build script](../tools/build-engine.sh) pins the [Rattle revision](https://
 
 ## Compiler session
 
-Use the driver from the [matching preview](https://github.com/Maokami/sidefang/releases/tag/v0.8.0-beta.3). The following commands use GitHub CLI from the Sidefang checkout. Stop if the checksum fails.
+Use the driver from the [matching preview](https://github.com/Maokami/sidefang/releases/tag/v0.8.0-beta.4). The following commands use GitHub CLI from the Sidefang checkout. Stop if the checksum fails.
 
 ```sh
 (
   set -e
-  dest="$HOME/.local/share/rattle-lsp/drivers/v0.8.0-beta.3"
+  dest="$HOME/.local/share/rattle-lsp/drivers/v0.8.0-beta.4"
   mkdir -p "$dest"
   cd "$dest"
-  gh release download v0.8.0-beta.3 --repo Maokami/sidefang \
-    --pattern sidefang-driver-v0.8.0-beta.3-linux-amd64.tar.gz --pattern SHA256SUMS
+  gh release download v0.8.0-beta.4 --repo Maokami/sidefang \
+    --pattern sidefang-driver-v0.8.0-beta.4-linux-amd64.tar.gz --pattern SHA256SUMS
   shasum -a 256 -c SHA256SUMS
-  tar -xzf sidefang-driver-v0.8.0-beta.3-linux-amd64.tar.gz
+  tar -xzf sidefang-driver-v0.8.0-beta.4-linux-amd64.tar.gz
 )
 ```
 
 On Linux x86-64 set these variables before starting Neovim. On macOS follow [the Docker steps](#mac-with-docker) instead. Neither setup installs the separate [goal toolchain](guide.md#compiler-goals).
 
 ```sh
-export SIDEFANG_DRIVER="$HOME/.local/share/rattle-lsp/drivers/v0.8.0-beta.3/sidefang-driver"
+export SIDEFANG_DRIVER="$HOME/.local/share/rattle-lsp/drivers/v0.8.0-beta.4/sidefang-driver"
 export SIDEFANG_STDLIB="$(dirname "$SIDEFANG_DRIVER")/stdlib"
 ```
 
@@ -90,7 +90,7 @@ Extract the driver as above or adjust the path for your own build. With a runnin
 
 ```sh
 docker pull --platform linux/amd64 debian:bookworm-slim
-export SIDEFANG_LINUX_BINARY="$HOME/.local/share/rattle-lsp/drivers/v0.8.0-beta.3/sidefang-driver"
+export SIDEFANG_LINUX_BINARY="$HOME/.local/share/rattle-lsp/drivers/v0.8.0-beta.4/sidefang-driver"
 chmod +x "$SIDEFANG_LINUX_BINARY"
 export SIDEFANG_DRIVER="$PWD/tools/driver-docker.sh"
 ```
@@ -153,6 +153,6 @@ When a typed step has no matching field, [the draft planner](../scaffold.ts) acc
 
 `proofline/suggestions` lists source bindings followed by earlier declarations in the current file with explicit types. Each suggestion is editable before preview. [ADR 0004](adr/0004-candidate-evidence.md) describes which evidence permits a diagnostic at the candidate, a report of other holes or an inconclusive result. The [checker experiment](research/interactive-checking.md) reproduces suppressed diagnostics.
 
-`proofline/try` requires exactly one reported hole under the cursor. It overlays one candidate on an in-memory copy and runs a fresh crate theorem check. It shares no proof verdict with the original buffer. Success permits one optional editor change. A renamed buffer, stale request, detached client or changed cursor discards the edit. A new verification of the edited crate is still explicit.
+`proofline/try` requires exactly one reported hole under the cursor. It overlays one candidate on an in-memory copy and runs a fresh crate theorem check. It shares no proof verdict with the original buffer. An attached success sets `passed`. Only an explicit `apply: true` request that also passes the [Rattle authorization rule](adr/0015-candidate-authorization.md) can return an edit. A renamed buffer, stale request, detached client or changed cursor discards the edit. A new verification of the edited crate is still explicit.
 
 [Latency measurements](research/check-latency.md) distinguish cursor navigation, trial diagnostics and theorem checks. Inside a completed function, a cursor-only burst waits 35 ms before a request. An edit, a diagnostic or a different scope keeps the 120 ms delay. A newer request supersedes older responses.

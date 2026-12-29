@@ -18,7 +18,10 @@
 flowchart TD
   editor["Neovim · .rt와 .antt"] --> ui["Lua · 명령, Infoview, 팝업"]
   ui --> host["TypeScript LSP · 열린 버퍼, 위치 변환, 소스 인덱스"]
-  host --> wasm["Rattle → Wasm · 이름 연결, 영향 탐색, 목표 비교"]
+  agent["터미널과 에이전트 · 저장한 파일"] --> saved["CLI 또는 읽기 전용 MCP"]
+  saved --> workspace["공통 분석 · 소스 위치, 증명 목표, 검사 근거"]
+  host --> workspace
+  workspace --> wasm["Rattle → Wasm · 이름 연결, 영향 탐색, 목표 비교, 편집 허용 판단"]
   wasm --> links["소스에서 추정한 계약과 증명 위치"]
   host -->|명시적 검사| driver["Rattle · Linux 증분 컴파일러 세션"]
   host -->|RattleGoals| trial["Docker · Rattle theorem --trial"]
@@ -171,7 +174,7 @@ overflow_add-total = λ known. ?goal;
    omega only (with_this_child known.at-sum-requires, known.requires, known.sum.ensures.value)
    ```
 
-4. 통과한 식을 적용하려면 `:RattleTry!`를 실행해 같은 식을 넣는다. 다시 통과해야 현재 버퍼의 구멍만 교체한다. 파일 저장은 직접 한다. 응답이 오기 전에 파일, 커서 또는 LSP 연결이 바뀌면 편집을 버린다.
+4. 통과한 식을 적용하려면 `:RattleTry!`를 실행해 같은 식을 넣는다. 다시 통과해야 현재 버퍼의 구멍만 교체한다. 팝업에는 해당 위치의 목표와 교체할 식, 같은 구멍에서 시도한 식 최대 세 개가 표시된다. 미리보기와 파일 적용에 필요한 권한은 [Rattle 엔진](adr/0015-candidate-authorization.md)이 구분한다. 파일 저장은 직접 한다. 응답이 오기 전에 파일, 커서 또는 LSP 연결이 바뀌면 편집을 버린다.
 5. 다른 구멍이나 오류가 있으면 식이 적합해도 전체 검사가 실패할 수 있다. 임시 입력으로 받은 결과는 원래 버퍼의 검증 표시로 쓰지 않는다.
 
 #### 두 구멍을 오가며 한 식씩 검사하기
@@ -252,6 +255,21 @@ overflow_add-total = λ known. ?goal;
 **Check details**의 `snapshot` 번호는 현재 서버가 읽은 입력 묶음을 식별한다. 같은 번호에서 커서를 옮겨도 앞서 성공한 crate 정리 검사는 유효하다. 이때 새 연산의 목표와 `Crate theorem current`가 함께 보일 수 있다. 코드를 수정하면 검증 표시가 사라진다. 외부에서 의존성이나 BUILD 파일을 바꾼 경우 다음 검사 요청 때 변경을 확인한다. 서버를 다시 시작하면 번호가 처음부터 시작한다.
 
 왼쪽 막대는 테마의 진단 색을 따른다. 경고색은 검사 요청 중인 범위, 정보색은 목표가 생성된 줄, 오류색은 풀이를 적용해도 목표가 남은 줄이다. `src/main.rt` 또는 `src/lib.rt`에서 `\v`를 누르면 `:RattleVerify`가 새 정리 파일을 실제로 생성한 뒤에만 성공색이 나타난다. 이 표시는 해당 시점의 crate 전체에 대한 결과다. 외부 의존성의 계약을 가정하며, 계약이 없는 함수 등 컴파일러가 제외한 코드와 최종 실행 파일은 보증하지 않는다. 외부에서 파일을 바꿨다면 다시 검사한다. 신뢰한 작업 공간 밖의 `detached snapshot`은 BUILD 설정과 지역 의존성을 읽지 않으며 성공색도 표시하지 않는다. 지원하는 BUILD 규칙과 캐시는 [의존성 안내](trial-dependencies.md)에서 확인할 수 있다.
+
+### 에이전트와 같은 위치를 비교하기
+
+Neovim은 아직 저장하지 않은 버퍼도 읽는다. [CLI](cli.md)와 [MCP](mcp.md)는 디스크에 저장된 입력만 읽는다. 같은 결과를 비교하려면 먼저 어떤 입력을 볼지 정한다. 아래 명령은 컴파일러 도구의 환경 변수를 설정한 셸에서 실행한다.
+
+```sh
+cd ~/projects/sidefang
+app="$HOME/projects/rattle/rattle/tests/programs/vec/app"
+bin/sidefang context src/main.rt:47:19 --crate "$app"
+bin/sidefang locate src/main.rt:47:46 --crate "$app"
+```
+
+첫 요청에서는 `focus`에 덧셈의 목표가 하나, 두 번째 요청에서는 재귀 호출의 목표가 둘이다. `proofState`가 `generated`이면 컴파일러가 만든 목표를 읽은 것이다. 원래 프로그램의 정리 검증은 별도로 실행한다.
+
+반복 요청은 에이전트에 `bin/sidefang-mcp --crate <프로젝트의 절대 경로>`를 표준 입출력 서버로 등록한다. 도구 이름은 `sidefang_query`다. 이전 응답의 `revision`을 다음 요청에 넣으면 같은 입력인지 확인할 수 있다. 오래된 응답이라면 코드를 다시 읽고 위치를 새로 고른다. MCP에서는 파일을 수정할 수 없다.
 
 ## 실습 2 · 명세 변경 전 영향 확인
 

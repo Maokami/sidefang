@@ -142,6 +142,26 @@ cases.set('@evidence\t9\t0\t9\t0\t3\t1', 'invalid');
 cases.set('@evidence\t9\t0\t9\t0\t3\t1\t1\t1', 'invalid');
 cases.set('@evidence\tx\t0\t9\t0\t3\t1\t1', 'invalid');
 
+// All combinations of matching ticket fields and three independent flags.
+const ticket = [3, 9, 2, 7];
+for (let mask = 0; mask < 16; mask++) {
+  const live = ticket.map((n, i) => n + ((mask >> i) & 1));
+  for (const attached of [0, 1, 2]) for (const passed of [0, 1, 2]) for (const apply of [0, 1, 2]) {
+    const allowed = mask === 0 && attached === 1 && passed === 1 && apply === 1;
+    cases.set(['@candidate', ...live, ...ticket, attached, passed, apply].join('\t'), allowed ? 'allow' : 'deny');
+  }
+}
+for (const index of [0, 2, 3]) {
+  const absent = ticket.with(index, 0);
+  cases.set(['@candidate', ...absent, ...absent, 1, 1, 1].join('\t'), 'deny');
+}
+const last = [1, 0, 0xffffffff, 0xffffffff];
+const row = ['@candidate', ...last, ...last, 1, 1, 1];
+cases.set(row.join('\t'), 'allow');
+cases.set(row.with(4, 'invalid').join('\t'), 'deny');
+cases.set(row.slice(0, -1).join('\t'), 'deny');
+cases.set([...row, 1].join('\t'), 'deny');
+
 const input = [...cases.keys()].join('\n') + '\n';
 const expected = [...cases.values()].join('\n') + '\n';
 const actual = load(process.argv[2])(input);

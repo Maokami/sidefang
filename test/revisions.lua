@@ -45,9 +45,18 @@ local function check()
       textDocument = { uri = vim.uri_from_bufnr(main) }, revision = before,
     }, 5000, main)
     assert(reply and reply.result and reply.result.stale and not reply.result.verified, vim.inspect(reply))
+    local candidate = client:request_sync('proofline/try', {
+      textDocument = { uri = vim.uri_from_bufnr(proof) }, position = { line = 1, character = 24 },
+      term = 'refl', apply = true, revision = before,
+    }, 5000, proof)
+    assert(candidate and candidate.result and not candidate.result.edit and
+      candidate.result.status:find('Sources changed', 1, true), vim.inspect(candidate))
     local next_revision = query(main)
     assert(next_revision > before and next_revision == query(proof), 'unstable compiler revision')
   end
+  local saved = query(proof)
+  vim.fn.writefile({ 'pub fn changed() {}' }, root .. '/src/other.rt')
+  rejectOld(saved)
   for _, file in ipairs({
     tool .. '/bin/rattle', tool .. '/toolchain/root/bazel-out/logic.hashes',
     build .. '/upstream/rattle/build/stage2/rattle', build .. '/profile/compiler.sha256',
