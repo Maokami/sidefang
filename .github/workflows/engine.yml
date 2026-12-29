@@ -59,6 +59,8 @@ jobs:
           node dist/test/operationLinks.js > "$RUNNER_TEMP/operation-links.json"
           node dist/test/operationLinksV2.js > "$RUNNER_TEMP/operation-links-v2.json"
           node dist/test/cliLive.js
+          node dist/test/mcpLive.js
+          python3 research/candidate-policy/check.py
           node dist/test/trialBenchmark.js
           node dist/tools/bench-incremental.js 1
           for suite in driver names boundaries info vec upstream goals origins answers scaffold unfinished feedback selfhost; do
