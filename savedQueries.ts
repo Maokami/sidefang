@@ -48,44 +48,19 @@ function stale() {
   return result(2, 'stale', { proofState: 'invalidated' });
 }
 
-// Strict graphs cover source texts, dependency contents, targets and toolchain.
-// Also retire the typed driver on replacement, even at an unchanged path.
-function installation(root: string, index: ReturnType<typeof crateIndex>) {
-  const directories = [root];
-  for (const [name, where] of index.target?.locations ?? []) {
-    if (/^deps\/[^/]+\/src\/lib\.rt$/.test(name)) directories.push(path.dirname(path.dirname(where)));
-  }
-  const paths = directories.flatMap(dir => [path.join(dir, 'BUILD.bazel'), path.join(dir, 'BUILD')]);
-  // The Docker adapter runs a separate binary with the adjacent stdlib.
-  const binary = process.env.SIDEFANG_LINUX_BINARY ?? process.env.PROOFLINE_LINUX_BINARY;
-  for (const file of [process.env.PROOFLINE_DRIVER, binary])
-    if (file && path.isAbsolute(file)) paths.push(file);
-  for (const dir of [process.env.PROOFLINE_STDLIB, binary && path.join(path.dirname(binary), 'stdlib')]) {
-    if (!dir || !path.isAbsolute(dir)) continue;
-    for (const name of ['core', 'access', 'alloc', 'os', 'std'])
-      paths.push(path.join(dir, name + '.rti'), path.join(dir, name + '.rtc'));
-  }
-  return JSON.stringify(paths.map(file => {
-    const s = fs.statSync(file, { bigint: true, throwIfNoEntry: false });
-    return [file, s && [s.dev, s.ino, s.size, s.ctimeNs, s.mtimeNs].map(String)];
-  }));
-}
-
 function open(root: string) {
   if (fs.realpathSync(root) !== root) throw Error('Saved crate root changed');
   const index = crateIndex();
   const graph = index.graph(root, undefined, true);
   const revision = index.revision();
-  const identity = installation(root, index);
   const driver = process.env.PROOFLINE_DRIVER;
   const compiler = driver && path.isAbsolute(driver) ? new Compiler(driver) : undefined;
   const trials = new ProofGoals();
-  const bench = new Workbench(trials, compiler);
+  const bench = new Workbench(trials, compiler, () => index.target);
   let current = true;
   function live() {
     try {
-      current &&= fs.realpathSync(root) === root && index.graph(root, undefined, true) === graph &&
-        installation(root, index) === identity;
+      current &&= fs.realpathSync(root) === root && index.graph(root, undefined, true) === graph;
     } catch { current = false; }
     return current;
   }

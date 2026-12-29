@@ -1,3 +1,4 @@
+import { driverIdentity } from './installation';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { relative, isAbsolute } from 'node:path';
@@ -43,8 +44,12 @@ export function delta(old: Map<string, string>, next: Map<string, string>, root:
   return rows.join('\n') + '\n';
 }
 
-export function driverProject(root: string, src: Map<string, string>) {
-  const { crate, detached, graph, deps, locations } = project(root, src);
+export function driverProject(root: string, src: Map<string, string>, strict?: ReturnType<typeof project>) {
+  const meta = strict ?? project(root, src);
+  const { crate, detached, graph } = meta;
+  // A strict snapshot also serves the proof reader. Keep its AnTT inputs intact.
+  const deps = new Map(meta.deps);
+  const locations = new Map(meta.locations);
   for (const key of deps.keys()) {
     if (!key.endsWith('.rt')) {
       deps.delete(key);
@@ -56,13 +61,13 @@ export function driverProject(root: string, src: Map<string, string>) {
     const label = name === crate ? '@root=' + crate : name + '=deps/' + name + '/src/lib.rt';
     args.push(label + ',' + direct.join(','));
   }
-  return { args, deps, locations, detached };
+  return { args, deps, locations, detached, identity: driverIdentity() };
 }
 
-type DriverProject = ReturnType<typeof driverProject>;
+type DriverProject = Omit<ReturnType<typeof driverProject>, 'identity'> & { identity?: string };
 
 export function sameProject(a: DriverProject, b: DriverProject) {
-  return a.detached === b.detached && a.args.join('\n') === b.args.join('\n') &&
+  return a.identity === b.identity && a.detached === b.detached && a.args.join('\n') === b.args.join('\n') &&
     sameSnapshot(a.deps, b.deps) && sameSnapshot(a.locations, b.locations);
 }
 
@@ -87,7 +92,7 @@ export class Compiler {
     this.previous.clear();
   }
   check(files: Map<string, string>, input: DriverProject = {
-    args: [], deps: new Map(), locations: new Map(), detached: true,
+    args: [], deps: new Map(), locations: new Map(), detached: true, identity: driverIdentity(),
   }, request: Request = 'check') {
     const task = this.serial.then(() => this.request(files, input, request));
     this.serial = task.then(

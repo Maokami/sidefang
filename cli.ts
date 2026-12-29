@@ -61,8 +61,16 @@ function doctor() {
     linuxBinary: readable(process.env.PROOFLINE_LINUX_BINARY),
     dockerCli: (process.env.PATH ?? '').split(path.delimiter).some(dir => readable(path.join(dir, 'docker'))),
   };
+  function extension(dir: string | undefined, manifest: string) {
+    if (!dir) return 'disabled';
+    return readable(path.join(dir, 'profile', manifest), false) ? 'manifest-present' : 'incomplete';
+  }
+  const optional = {
+    heldTrial: extension(process.env.SIDEFANG_WORKER_BUILD, 'worker.manifest'),
+    application: extension(process.env.SIDEFANG_APPLICATION_BUILD, 'application.manifest'),
+  };
   const configured = checks.goalReader && checks.compiler && checks.theoremInputs && checks.dockerCli;
-  return result(configured ? 0 : 2, configured ? 'configured' : 'incomplete', { checks, scope: 'local-files' });
+  return result(configured ? 0 : 2, configured ? 'configured' : 'incomplete', { checks, optional, scope: 'local-files' });
 }
 
 function read(file: string, limit: number) {

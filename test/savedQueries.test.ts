@@ -156,3 +156,14 @@ test('idle time and work limits evict the graph, compiler and trial together', a
   assert.equal((await api.query({ ...query, revision: fresh.revision })).body.status, 'stale');
   assert.equal(checks.mock.callCount(), 2);
 });
+
+test('repeated reads keep strict entry and exit checks without re-indexing at dispatch', async t => {
+  const { api, query, dep } = fixture(t);
+  const first = await api.query(query);
+  const reads = t.mock.method(fs, 'readFileSync');
+  const repeated = await api.query({ ...query, revision: first.revision });
+  assert.equal(repeated.body.status, 'reported');
+  const count = reads.mock.calls.filter(({ arguments: args }) => args[0] === path.join(dep, 'src/lib.rt')).length;
+  // Two strict snapshots plus driver launch and publication. The trial is mocked.
+  assert.ok(count >= 2 && count <= 4, 'dependency reads per warm query: ' + count);
+});

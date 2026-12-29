@@ -37,7 +37,9 @@ test('agent commands fail closed on bad flags, out-of-crate paths and invalid UT
 
 test('no installed compiler yields a diagnostic, never a proof', t => {
   const { run } = fixture(t);
-  assert.equal(run(2, 'doctor', '--json').checks.goalReader, false);
+  const doctor = run(2, 'doctor', '--json');
+  assert.equal(doctor.checks.goalReader, false);
+  assert.deepEqual(doctor.optional, { heldTrial: 'disabled', application: 'disabled' });
   const goals = run(2, 'goals', 'src/main.rt:2:5');
   assert.equal(goals.status, 'unavailable');
   assert.equal(goals.revision, undefined);

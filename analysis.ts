@@ -5,6 +5,7 @@ import { URI } from 'vscode-uri';
 import { TextDocument } from 'vscode-languageserver-textdocument';
 import type { Diagnostic, Position, Range } from 'vscode-languageserver/node';
 import { scan, type Source } from './language';
+import { inputIdentity } from './installation';
 import { project } from './workspace';
 import { snapshot } from './compiler';
 import * as navigation from './navigation';
@@ -158,6 +159,7 @@ export function crateIndex(onChange?: (revision: number) => void) {
       } catch {
         target = undefined; // The requested checker reports unsupported projects.
       }
+      installation = JSON.stringify([installation, ...inputIdentity(root, target?.locations)]);
     }
     const prior = cached;
     const sameTarget = installation === checkedToolchain && isDeepStrictEqual(checkedProject, target);

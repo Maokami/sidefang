@@ -25,7 +25,7 @@ Every invocation except `--help` prints one [versioned JSON object](../schema/cl
 
 | Command | Result and limits |
 | --- | --- |
-| `doctor` | Reports local tool files and availability of a Docker client. Driver fields are optional. It does not start a container or test image availability. |
+| `doctor` | Reports local tool files and availability of a Docker client. Driver fields are optional. The optional held trial and local application checkers show `disabled`, `incomplete` or `manifest-present`. Presence does not establish compatibility or a running worker. It does not start a container or test image availability. |
 | `goals` | Reports obligations on the line or for one answer, including unlocated goals when returned by the trial. `focus` contains names selected by the cursor. A line can contain more goals than the selected operation. |
 | `context` | Restricts output to the focused observations. Includes the claim, compiler facts, givens and hints. A single call can have two goals. `--goal NAME` filters in the current request only. |
 | `locate` | Searches in either direction. A successful link requires a written field and a typed anchor. A missing anchor produces `unresolved`. Never promote a line or spelling hint to an operation. |

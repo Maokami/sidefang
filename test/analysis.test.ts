@@ -1,3 +1,4 @@
+import { driverProject, sameProject } from '../compiler';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -142,5 +143,32 @@ test('an absent checker result and a detached run cannot report an attached reje
     assert.deepEqual(theoremVerdict(3, 3, true, outcome), { verified: false, proofState: expected });
     assert.equal(theoremVerdict(4, 3, true, outcome).proofState, 'invalidated');
     assert.equal(theoremVerdict(3, 3, false, outcome).proofState, 'invalidated');
+  }
+});
+
+test('replacing the driver or its adjacent stdlib retires both typed and strict snapshots', t => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sidefang-install-')));
+  const prior = process.env.SIDEFANG_LINUX_BINARY;
+  const binary = process.env.SIDEFANG_LINUX_BINARY = path.join(root, 'driver');
+  t.after(() => {
+    if (prior === undefined) delete process.env.SIDEFANG_LINUX_BINARY;
+    else process.env.SIDEFANG_LINUX_BINARY = prior;
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  const src = new Map([['src/main.rt', 'fn main() {}']]);
+  fs.mkdirSync(path.join(root, 'src'));
+  fs.mkdirSync(path.join(root, 'stdlib'));
+  fs.writeFileSync(path.join(root, 'src/main.rt'), src.get('src/main.rt')!);
+  const index = crateIndex();
+  for (const file of [binary, path.join(root, 'stdlib', 'core.rti')]) {
+    fs.writeFileSync(file, 'old');
+    const snapshot = index.graph(root, undefined, true);
+    const project = driverProject(root, src);
+    assert.equal(index.graph(root, undefined, true), snapshot);
+    assert(sameProject(project, driverProject(root, src)));
+    fs.writeFileSync(file + '.new', 'new');
+    fs.renameSync(file + '.new', file);
+    assert.notEqual(index.graph(root, undefined, true), snapshot);
+    assert(!sameProject(project, driverProject(root, src)));
   }
 });
