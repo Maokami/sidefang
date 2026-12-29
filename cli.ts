@@ -9,6 +9,7 @@ import { evidence } from './engine/host';
 import { parseFoundationObligations, parseFoundationProve, selectFoundationGoals } from './foundation';
 import { ProofGoals } from './goals';
 import { SavedQueries, cursor, result } from './savedQueries';
+import { checkReportCrate } from './workspace';
 import { Workbench } from './workbench';
 
 const usage = [
@@ -16,7 +17,7 @@ const usage = [
   'sidefang try FILE:LINE:COLUMN --term EXPRESSION',
   'sidefang dashboard | verify | doctor',
   'sidefang prove-report RUN.jsonl',
-  'sidefang origins DRAFT.json --source FILE --byte OFFSET --sha256 PRODUCER_DIGEST',
+  'sidefang origins DRAFT.json --source FILE --byte OFFSET [--sha256 PRODUCER_DIGEST]',
   'Use --crate DIR for crate-relative paths. Input lines and UTF-16 columns start at 1.',
   'Output is JSON by default. A preview or imported result never verifies the working tree.',
 ].join('\n');
@@ -101,9 +102,10 @@ function imported(input: ReturnType<typeof options>) {
   if (!/^src\/.+\.rt$/.test(source) || path.relative(root, file) !== source || fs.realpathSync(file) !== file)
     throw Error('Expected a crate-relative source under src/');
   const report = parseFoundationObligations(json);
+  checkReportCrate(root, report.crate);
   const pick = selectFoundationGoals(report, source, read(file, 512 * 1024), Number(byte), sha256);
   return result(pick.goals.length ? 0 : pick.status === 'none' ? 1 : 2, pick.status,
-    { source: report.source, format: report.format, goals: pick.goals });
+    { source: report.source, format: report.format, crate: report.crate, goals: pick.goals });
 }
 
 async function run(input: ReturnType<typeof options>) {

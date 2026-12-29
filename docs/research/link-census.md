@@ -15,12 +15,39 @@ The scanner finds 871 function declarations, including six `safe fn`
 declarations. The test cross-checks name offsets against simple `fn NAME`
 headers outside embedded proofs, comments and strings.
 
-**141 of 168 projects** pass the strict snapshot and project input checks, up
-from 121 after recognizing [literal test settings](../trial-dependencies.md#supported-build-inputs).
-This means Sidefang can assemble the requested inputs. Whether the proof succeeds
-remains a separate question. The other 27 have unsupported BUILD rules, loads or
-settings, or a symlink in the active crate. Each refusal is listed in `unsupported`
-in the JSON output.
+**150 of 168 projects** pass the strict snapshot and project input checks.
+This count measures whether Sidefang can assemble the inputs. The original 121
+grew to 141 with literal test settings. Nine more now use these
+[additional declarations](../trial-dependencies.md#supported-build-inputs).
+
+| Declaration | Newly accepted projects |
+| --- | --- |
+| `exports_files` | `allowing`, `cells`, `counter`, `importing`, `triples/marks` |
+| `visibility` | `feeding/sinks` and its consumer `feeding/app` |
+| `rattle_test` or `errors_test` beside the crate | `by_hand/scan`, `linear` |
+
+Separately, all nine returned `verified` in a fresh `sidefang verify` run
+per project on macOS with the pinned Linux toolchain in Docker. This checks
+each crate's compiler-selected obligations under dependency contracts. It
+does not cover the test targets, their inputs, or an executable verdict.
+
+### Why 18 projects still stop
+
+The census checks each refusal by project and error class. The JSON
+`unsupported` entries give the root, category and first diagnostic. The
+following groups explain which semantics would be needed to check each one.
+
+| Projects | Missing support |
+| --- | --- |
+| `assembly/avx512`, `assembly/avx512_copies`, `assembly/avx512_instructions`, `assembly/floats` | Processor-specific proof selection, with two crate targets in three packages |
+| `assuming`, `assuming/numbers` | Foreign libraries or conditional axioms |
+| `bare`, `boxes`, `chosen` | A dependency on `bump` or `arena` uses [a specific type depth for contracts](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/bazel/proofs.bzl#L146-L148) |
+| `cp`, `reports`, `quadratic/solve` | Computed test arguments, extra crate targets or generated inputs |
+| `destructors/chain`, `destructors/late`, `orders/scalars` | The BUILD target explicitly disables proofs |
+| `noting` | Cross-crate constant evaluation and dependency type depth |
+| `set/tree`, `vec/vec` | The active source is a symlink outside the crate |
+
+### Navigation coverage
 
 Source navigation is measured across all 168 projects, including those refusals.
 The denominator counts single-line public declarations under `proofs/` whose type
@@ -60,3 +87,14 @@ node -p "require('./dist/link-census.json').summary"
 The command fails on a different upstream HEAD, modified tracked inputs,
 extra source files, changed counts or broken reference links. Review changed
 counts and refusals before updating expectations for a new pin.
+
+To repeat the nine separate checks, configure the [driver and goal
+toolchain](../guide.md#compiler-goals) with the same pin. Then run the
+following from the Sidefang root.
+
+```sh
+export SIDEFANG_WORKSPACE="$RATTLE_ROOT/rattle"
+for project in allowing cells counter importing triples/marks feeding/sinks feeding/app by_hand/scan linear; do
+  node dist/cli.js verify --crate "$SIDEFANG_WORKSPACE/tests/programs/$project" || exit 1
+done
+```

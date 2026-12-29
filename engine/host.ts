@@ -101,3 +101,15 @@ export function cursorSite(point: bigint, sites: { start: bigint; end: bigint; m
     throw Error('Invalid cursor decision');
   return id ? id - 1 : undefined;
 }
+
+export function originRanks(point: number, lo: number, hi: number, entries: {
+  span?: { start: number; end: number }; focus?: { start: number; end: number };
+}[]) {
+  return batch(entries.map(({ span, focus }) => {
+    if (!span) throw Error('Missing origin span');
+    return ['@origin', ...[point, lo, hi, span.start, span.end, focus?.start ?? 0, focus?.end ?? 0].map(String)];
+  })).map(raw => {
+    if (!/^[012]$/.test(raw)) throw Error('Invalid origin rank');
+    return Number(raw);
+  });
+}

@@ -19,6 +19,7 @@ A decision record explains a choice future maintainers will need to understand. 
 | [0013](0013-superseded-edits.md) | Accepted | Keep a synchronized trial worker across rapid edits |
 | [0014](0014-saved-query-sessions.md) | Accepted | Reuse saved proof queries in one local client |
 | [0015](0015-candidate-authorization.md) | Accepted | Require an explicit request before returning a proof edit |
+| [0016](0016-live-feedback.md) | Accepted | Refresh a visible trial after an edit |
 
 ## When a record helps
 

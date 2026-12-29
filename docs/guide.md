@@ -33,9 +33,18 @@ Only a unique, attached, directly imported `-needs` record in a supported public
 
 ### Work on a proof with two holes
 
-In [Nodes.antt](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/tests/programs/vec/app/proofs/Nodes.antt#L70-L71), keep both `λ known.` binders and replace just their bodies with `?target` and `?other` in memory. Keep the terminating semicolons. Press `\G` on `?target`. The panel shows **Hole 1 / 2** and the expected bound `known.loop-index.total + known.sum.result < 256`. Use `\n` to visit the index bound and `\N` to return. The panel keys are `]h` and `[h`. Navigation uses the holes reported by this trial. Refresh after editing.
+In [Nodes.antt](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/tests/programs/vec/app/proofs/Nodes.antt#L70-L71), keep both `λ known.` binders and replace just their bodies with `?target` and `?other` in memory. Keep the terminating semicolons. Press `\G` on `?target`. The panel shows **Hole 1 / 2** and the expected bound `known.loop-index.total + known.sum.result < 256`. Use `\n` to visit the index bound and `\N` to return. The panel keys are `]h` and `[h`. Navigation uses the holes reported by this trial. The [live panel](#edit-a-proof-with-live-feedback) refreshes after a pause in typing.
 
 Press `\L` at the first hole. The menu lists visible bindings and earlier helpers from the same file, such as `with_this_child _`. Edit a suggestion before previewing it. Try `:RattleTry known.requires` to see a diagnostic at the candidate. Previewing the original term instead reports only the other hole. Neither outcome permits automatic replacement. The checker can skip part of an unfinished proof, so [silence is insufficient evidence](adr/0004-candidate-evidence.md).
+
+### Edit a proof with live feedback
+
+Open a crate proof under `proofs/` and run `:RattleGoals!` at a hole. Keep the panel open and type in the proof buffer. The header shows **editing** while old links expire, then **checking** during the current trial. A new edit supersedes an older request. The panel also follows edits in a paired workbench or a generated-goals panel. The checker reads the edited proof for remaining goals. In a generated view, if the trial reports no holes and no goal at the answer, the panel can recover the generated goal and its trace from the same revision while keeping current diagnostics. Use `:RattleGoals` to inspect generated goals again.
+
+- The header counts reported holes and other diagnostics. A trial can miss an obligation. Even an empty result gives no theorem verdict.
+- Moving within the proof in remaining mode reads a current trial or joins a pending one. If the new function has no current trial, press `\G` there. `Check details` shows the revision and worker state when available.
+- The ordinary delay is 450 ms after typing stops. A [ready worker](../research/worker/README.md) shortens this to 130 ms. These delays exclude checking time. Worker startup and unsupported edits can take many seconds.
+- Pin the panel with `p` or close it with `q` to pause automatic checks. A source-only `:RattleInfo` panel never starts them. Set `vim.g.sidefang_live_feedback = false` before loading Sidefang for manual proof checks.
 
 ## Keyboard shortcuts
 
@@ -106,7 +115,7 @@ The Node server supports incremental LSP sync, completion, document/workspace sy
 
 Use **Node.js 20+** and **Neovim 0.11+**. The source index works without a compiler. Choose one installation method.
 
-The [v0.8.0 beta](https://github.com/Maokami/sidefang/releases/tag/v0.8.0-beta.5) includes a [matching compiler driver](design.md#compiler-session) for checked names and read-only rename previews. The [application observer](../research/application/README.md) and [trial worker](../research/worker/README.md) require separate private builds. Both are off by default. Fresh proof diagnostics can still take several seconds. See [measurements and limits](research/incremental-checking.md#edits-through-a-held-trial).
+The [v0.8.0 beta](https://github.com/Maokami/sidefang/releases/tag/v0.8.0-beta.6) includes a [matching compiler driver](design.md#compiler-session) for checked names and read-only rename previews. The [application observer](../research/application/README.md) and [trial worker](../research/worker/README.md) require separate private builds. Both are off by default. Fresh proof diagnostics can still take several seconds. See [measurements and limits](research/incremental-checking.md#edits-through-a-held-trial).
 
 ### lazy.nvim
 
@@ -115,7 +124,7 @@ Add this plugin spec to your [lazy.nvim](https://github.com/folke/lazy.nvim) con
 ```lua
 {
   "Maokami/sidefang",
-  tag = "v0.8.0-beta.5",
+  tag = "v0.8.0-beta.6",
   ft = { "rattle", "antt" },
   build = "npm ci --ignore-scripts --include=dev && npm run build",
 }
@@ -126,7 +135,7 @@ Filetype detection loads before the plugin, so opening a `.rt` or `.antt` file s
 ### Manual installation
 
 ```sh
-git clone --branch v0.8.0-beta.5 https://github.com/Maokami/sidefang.git ~/projects/sidefang
+git clone --branch v0.8.0-beta.6 https://github.com/Maokami/sidefang.git ~/projects/sidefang
 cd ~/projects/sidefang
 npm ci --ignore-scripts --include=dev && npm run build
 ```

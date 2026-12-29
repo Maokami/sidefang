@@ -191,8 +191,11 @@ export function holeAt(file: Source, position: Position, diagnostics: Diagnostic
   const at = doc.offsetAt(position);
   const holes = diagnostics.filter(({ code, range }) =>
     code === 'hole' && doc.offsetAt(range.start) <= at && at < doc.offsetAt(range.end));
-  if (holes?.length !== 1) return;
+  if (holes.length !== 1) return;
   const { range } = holes[0];
+  const from = doc.offsetAt(range.start), until = doc.offsetAt(range.end);
+  if (diagnostics.some(issue => issue !== holes[0] &&
+      doc.offsetAt(issue.range.start) < until && from < doc.offsetAt(issue.range.end))) return;
   const { start, end } = range;
   if (start.line !== end.line) return;
   const line = doc.getText({

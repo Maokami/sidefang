@@ -53,10 +53,10 @@ The compiler rejects that term for the overflow goal. A complete diagnostic over
 
 ```sh
 "$sf" prove-report /path/to/run.jsonl
-"$sf" origins /path/to/draft.json --source src/main.rt --byte 1116 --sha256 "$PRODUCER_SHA256"
+"$sf" origins /path/to/draft.json --source src/main.rt --byte 1116
 ```
 
-Report paths are relative to the invoking directory. Use a regular UTF-8 report up to 16 MiB. For origins, supply the exact crate-relative file under `src/`, its zero-based byte offset and a SHA-256 obtained independently from the producer. Byte offsets include original line endings. The origins format is a proposal. It cannot currently be requested from the standard Sidefang installation.
+Report paths are relative to the invoking directory. Use a regular UTF-8 report up to 16 MiB. For origins, supply the exact crate-relative file under `src/`, and its zero-based byte offset. The [updated draft](foundation.md#selecting-an-obligation) reads the producer digest from the exact entry in `files`. For a legacy report without that list, add `--sha256 "$PRODUCER_SHA256"`. Byte offsets include original line endings. The origins format is a proposal. It cannot currently be requested from the standard Sidefang installation.
 
 | Exit | Meaning |
 | --- | --- |

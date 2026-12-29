@@ -2,6 +2,8 @@ local api = vim.api
 local panels = {}
 local focus = require('sidefang.focus')
 local holes = require('sidefang.holes')
+local live = require('sidefang.live')
+local inputs = require('sidefang.inputs')
 -- Defines the highlight groups, which the source-only view needs as well.
 local progress = require('sidefang.progress')
 local M = {}
@@ -19,6 +21,7 @@ function M.refresh_evidence(client, revision)
       and result.origin.client == client and result.revision then
       if revision and result.revision < revision then
         panel.stale = true
+        live.bar(panel, 'stale')
       end
       panel.redraw()
     end
@@ -148,7 +151,8 @@ local function draw(panel, rows, diagnostics, native, result, again)
   -- that the trial already lists is shown once, there.
   local function reports()
     for _, d in ipairs(diagnostics) do
-      if d.source ~= 'Rattle theorem' or not (result and result.issues and #result.issues > 0) then
+      local waiting = result and result.remaining and not result.origin
+      if d.source ~= 'Rattle theorem' or not (waiting or result and result.issues and #result.issues > 0) then
         add('! ' .. (d.source or 'Diagnostic'), nil, 'SidefangWarning')
         for _, line in ipairs(vim.split(d.message, '\n', { plain = true })) do add('  ' .. line) end
       end
@@ -226,7 +230,7 @@ local function draw(panel, rows, diagnostics, native, result, again)
     if result.owner then pair(result.owner, where, target, 'SidefangTitle', target and 'SidefangLink') end
     -- In an answer the list holds that field's goal alone. A total would then
     -- contradict the goal's place among the reports for its line.
-    local mode = (panel.remaining and 'Remaining goals' or 'Generated goals')
+    local mode = ((result.remaining or panel.remaining) and 'Remaining goals' or 'Generated goals')
       .. (#goals > 0 and not result.answer and (' (%d)'):format(#goals) or '')
     local check = origin and not panel.stale and result.revision
       and progress.crate(origin.client, result.revision)
@@ -392,6 +396,7 @@ local function draw(panel, rows, diagnostics, native, result, again)
         if driver_labels[result.driver] then add('  ' .. driver_labels[result.driver], nil, 'SidefangMuted') end
         local facts = {}
         if result.reused then facts[#facts + 1] = 'reused' elseif result.held then facts[#facts + 1] = 'rechecked in session' end
+        if result.worker then facts[#facts + 1] = 'worker ' .. result.worker end
         if result.proofState and result.revision then facts[#facts + 1] = 'snapshot ' .. result.revision end
         if #facts > 0 then add('  Trial · ' .. table.concat(facts, ' · '), nil, 'SidefangMuted') end
         if step then
@@ -498,7 +503,7 @@ local function clear_progress(panel)
   end
 end
 
-local function ask(panel, win)
+local function ask(panel, win, reason)
   win = win or api.nvim_get_current_win()
   if not api.nvim_win_is_valid(win) or (panel and panel.win == win) then return end
   local source = api.nvim_win_get_buf(win)
@@ -506,6 +511,13 @@ local function ask(panel, win)
   local client = vim.lsp.get_clients({ bufnr = source, name = 'rattle_lsp' })[1]
   local native = vim.lsp.get_clients({ bufnr = source, name = 'antt' })[1]
   local trial = panel and panel.remaining ~= nil and client and api.nvim_buf_get_commands(source, {}).RattleGoals
+  if panel then
+    live.cancel(panel)
+    if not reason or panel.follow ~= source then panel.follow = nil end
+    live.bar(panel)
+  end
+  local proof = trial and live.proof(panel, source)
+  local remaining = trial and (panel.remaining or panel.follow == source)
   if panel and (not trial or panel.progress_buf ~= source) then clear_progress(panel) end
   if panel and (native or not client) then panel.input, panel.request, panel.stale = nil, nil, false end
   if native then
@@ -519,15 +531,18 @@ local function ask(panel, win)
   end
   local params = vim.lsp.util.make_position_params(win, client.offset_encoding)
   local tick = api.nvim_buf_get_changedtick(source)
-  local input = { client = client, buf = source, tick = tick, params = params }
+  local input = { client = client, buf = source, tick = tick, params = params, cursor = cursor }
+  if proof then input.stamps = inputs(client) end
   local serial
   if panel then
     panel.request = input
     panel.serial = panel.serial + 1
     serial = panel.serial
+    input.win, input.serial = win, serial
   end
   local function render(rows, result)
     if panel and (not focus.owned(panel) or panel.serial ~= serial or panel.request ~= input or panel.pinned) then return end
+    if proof and not vim.deep_equal(inputs(client), input.stamps) then return end
     if not api.nvim_win_is_valid(win) or api.nvim_win_get_buf(win) ~= source
       or api.nvim_buf_get_changedtick(source) ~= tick or not vim.deep_equal(api.nvim_win_get_cursor(win), cursor) then return end
     if api.nvim_get_current_win() ~= win and (not panel or api.nvim_get_current_win() ~= panel.win) then return end
@@ -549,31 +564,46 @@ local function ask(panel, win)
     panel.target = paired.observation
   end
   panel.paired = nil
-  local key = table.concat({ client.id, source, tick, cursor[1], cursor[2], tostring(panel.remaining) }, ':')
+  local key = table.concat({ client.id, source, tick, cursor[1], cursor[2], tostring(remaining) }, ':')
   if panel.key ~= key then
     panel.key, panel.selected, panel.expanded, panel.choice = key, 1, {}, nil
   end
-  result = { status = 'Checking line ' .. cursor[1] .. '…', goals = {} }
+  result = { status = 'Checking line ' .. cursor[1] .. '…', goals = {}, remaining = remaining }
+  if proof and remaining then live.bar(panel, 'checking…') end
   render(rows, result)
   local finish_progress = function() end
   if vim.bo[source].filetype == 'rattle' then
     panel.progress_buf = source
-    finish_progress = progress.start(source, cursor[1], panel.remaining, params, client)
+    finish_progress = progress.start(source, cursor[1], remaining, params, client)
   end
   local pending = { serial = serial, win = win, buf = source, tick = tick, cursor = cursor }
   panel.pending = pending
-  local function finish(err, reply)
+  local function finish(err, reply, live_trial)
     if panel.pending == pending then panel.pending = nil end
+    if proof and (panel.serial ~= serial or panel.pinned or panel.request ~= input
+      or not focus.owned(panel) or not vim.deep_equal(input.stamps, inputs(client))) then return end
     if not err and not progress.observe(client, reply) then
       err = { message = 'Sources changed, refresh goals' }
     end
     finish_progress(err, reply)
     result = err and { status = err.message, goals = {} } or reply
-    result.origin = input
+    result.origin, result.remaining = input, remaining and not live_trial
+    if proof and remaining then live.finish(panel, not err and live_trial or result) end
     render(rows, result)
   end
-  local request = vim.tbl_extend('force', params, { remaining = panel.remaining, panel = panel.win })
-  if not client:request('proofline/goals', request, finish) then
+  local request = vim.tbl_extend('force', params, { remaining = remaining, panel = panel.win })
+  if proof and reason and not live.enabled() then
+    request.cachedOnly = true
+  elseif proof and remaining then
+    if reason == 'edit' then request.live = true
+    elseif reason == 'cursor' then request.cachedOnly = true end
+  end
+  local function receive(err, reply)
+    if proof and remaining and not panel.remaining and not err and reply and panel.serial == serial
+      and panel.request == input and not panel.pinned and live.restore(client, params, reply, finish) then return end
+    finish(err, reply)
+  end
+  if not client:request('proofline/goals', request, receive) then
     finish({ message = 'Could not request Rattle goals' })
   end
 end
@@ -581,7 +611,8 @@ end
 local function pin(panel)
   if not panel then return vim.notify('Open :RattleInfo first') end
   panel.pinned = not panel.pinned
-  vim.wo[panel.win].winbar = panel.pinned and ' Sidefang · pinned   p resume   ? help' or ' Sidefang · live   ? help'
+  live.cancel(panel)
+  live.bar(panel)
   if not panel.pinned then
     if panel.source and api.nvim_win_is_valid(panel.source) then api.nvim_set_current_win(panel.source) end
     ask(panel)
@@ -639,10 +670,11 @@ local function open(remaining)
   -- Rows below the text belong to no file. Only this window drops their marks.
   local chars = vim.go.fillchars
   api.nvim_set_option_value('fillchars', (chars == '' and '' or chars .. ',') .. 'eob: ', { scope = 'local', win = win })
-  vim.wo[win].winbar = ' Sidefang · live   ? help'
+  live.bar(panel)
   local function forget()
     if panels[tab] ~= panel then return end
     panels[tab] = nil
+    live.cancel(panel)
     clear_progress(panel)
   end
   api.nvim_create_autocmd('WinClosed', { pattern = tostring(win), once = true, callback = forget })
@@ -750,11 +782,25 @@ function M.attach(buf)
   for cmd, fn in pairs(cmds) do api.nvim_buf_create_user_command(buf, cmd, fn, { force = true }) end
 end
 
-api.nvim_create_autocmd({ 'CursorMoved', 'BufEnter', 'LspAttach', 'DiagnosticChanged', 'TextChanged', 'InsertLeave' }, {
+api.nvim_create_autocmd({ 'CursorMoved', 'CursorMovedI', 'WinEnter', 'BufEnter', 'LspAttach', 'DiagnosticChanged', 'TextChanged', 'InsertLeave' }, {
   group = api.nvim_create_augroup('SidefangInfo', { clear = true }),
   callback = function(event)
     local panel = M.panel()
     if not panel or panel.pinned or event.buf == panel.buf or event.buf ~= api.nvim_get_current_buf() then return end
+    local proof = live.proof(panel, event.buf)
+    local view = event.event == 'WinEnter'
+    local request = panel.request
+    if view and not (proof and request and request.buf == event.buf) then return end
+    local cursor = view or event.event == 'CursorMoved' or event.event == 'CursorMovedI'
+    if proof then
+      -- The edit listener owns proof checks. Other events must neither hurry
+      -- a typing burst nor start another trial when diagnostics are published.
+      if event.event == 'TextChanged' or event.event == 'InsertLeave' or event.event == 'DiagnosticChanged'
+        or panel.waiting and panel.follow == event.buf then return end
+      if cursor and request and request.serial == panel.serial and request.buf == event.buf
+        and request.win == api.nvim_get_current_win()
+        and vim.deep_equal(request.cursor, api.nvim_win_get_cursor(0)) then return end
+    elseif event.event == 'CursorMovedI' then return end
     -- The server publishes diagnostics before replying. The pending request
     -- already reads them at render time. Reissuing it would hide its origin.
     local pending = panel.pending
@@ -762,12 +808,12 @@ api.nvim_create_autocmd({ 'CursorMoved', 'BufEnter', 'LspAttach', 'DiagnosticCha
       and pending.buf == event.buf and pending.win == api.nvim_get_current_win()
       and pending.tick == api.nvim_buf_get_changedtick(event.buf)
       and vim.deep_equal(pending.cursor, api.nvim_win_get_cursor(0)) then return end
-    -- Only shorten a pure cursor burst inside the completed trial's function.
-    -- A trailing CursorMoved must not accelerate a pending edit or diagnostic.
+    -- A proof cursor can reuse a current trial. Source operations also need
+    -- a matching function before using the short delay.
     local result = panel.result
     local origin = result and result.origin
     local row = api.nvim_win_get_cursor(0)[1] - 1
-    local fast = event.event == 'CursorMoved' and panel.slowSerial ~= panel.serial
+    local fast = proof and cursor or event.event == 'CursorMoved' and panel.slowSerial ~= panel.serial
       and not panel.stale and origin and origin.buf == event.buf and origin.tick == api.nvim_buf_get_changedtick(event.buf)
       and result.timeline and result.scope and not result.answer
       and result.scope.start.line <= row and row <= result.scope['end'].line
@@ -777,7 +823,7 @@ api.nvim_create_autocmd({ 'CursorMoved', 'BufEnter', 'LspAttach', 'DiagnosticCha
     vim.defer_fn(function()
       if panel.serial ~= serial or panel.pinned or M.panel() ~= panel then return end
       if not api.nvim_win_is_valid(source) or api.nvim_win_get_buf(source) ~= event.buf then return end
-      ask(panel, source)
+      ask(panel, source, cursor and 'cursor' or 'enter')
     end, fast and 35 or 120)
   end,
 })
@@ -788,12 +834,31 @@ api.nvim_create_autocmd({ 'WinResized', 'VimResized' }, {
   end,
 })
 
-progress.on_input_change('SidefangInfo', function(affected)
+progress.on_input_change('SidefangInfo', function(affected, event)
+  local edit = event.event:match('^TextChanged')
   for _, panel in pairs(panels) do
-    if panel.request and affected(panel.request) then panel.request = nil end
-    if panel.input and not panel.stale and affected(panel.input) and focus.owned(panel) then
-      panel.stale = true
-      panel.redraw()
+    local ref = panel.request or panel.input
+    local stamp = ref and ref.stamps and ref.stamps[event.buf]
+    -- Saves can arrive during a trial. Preserve the request if the same
+    -- buffer text was saved, and reschedule any changes made on save.
+    local changed = edit or event.event == 'BufWritePost' and not panel.pinned
+    local same = changed and stamp and stamp[1] == vim.uri_from_bufnr(event.buf)
+      and stamp[2] == api.nvim_buf_get_changedtick(event.buf)
+    if not same then
+      if panel.request and affected(panel.request) then panel.request = nil end
+      if panel.input and not panel.stale and affected(panel.input) and focus.owned(panel) then
+        panel.stale = true
+        live.bar(panel, 'stale')
+        panel.redraw()
+      end
+      if changed and not panel.pinned and M.panel() == panel then
+        local win, buf = api.nvim_get_current_win(), api.nvim_get_current_buf()
+        if live.proof(panel, buf) and (event.buf == buf or ref and affected(ref)) then
+          live.queue(panel, win, buf, function(source)
+            if M.panel() == panel then ask(panel, source, 'edit') end
+          end)
+        end
+      end
     end
   end
 end)

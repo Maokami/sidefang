@@ -52,5 +52,5 @@ export function foundationOrigins(
     source: { uri: doc.uri, range: range(span!) },
     focus: focus && range(focus),
   }));
-  return { source: report.source, version: doc.version, status: selected.status, goals };
+  return { source: report.source, crate: report.crate, version: doc.version, status: selected.status, goals };
 }

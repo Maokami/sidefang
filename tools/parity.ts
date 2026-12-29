@@ -180,6 +180,22 @@ cases.set('@cursor\t4\t3\t4\t1', 'invalid');
 cases.set('@cursor\t0\t1\t2\t1', 'invalid');
 cases.set('@cursor\t3\t1\t6', 'invalid');
 
+for (const point of [0, 1, 2, 3, 4]) {
+  for (let left = 0; left < 4; ++left) for (let right = left + 1; right <= 4; ++right) {
+    const targets = [[0, 0]];
+    for (let first = left; first < right; ++first)
+      for (let last = first + 1; last <= right; ++last) targets.push([first, last]);
+    for (const [first, last] of targets) for (const [lo, hi] of [[left, right], [1, 3], [2, 3]]) {
+      const hit = left <= point && point < right;
+      const focused = first <= point && point < last;
+      const rank = !hit ? 0 : focused ? 2 : lo === left && hi === right ? 1 : 0;
+      cases.set(['@origin', point, lo, hi, left, right, first, last].join('\t'), String(rank));
+    }
+  }
+}
+cases.set('@origin\t0\t1', 'invalid');
+cases.set('@origin\t0\t0\t4\t0\t4\t0\t0\t0', 'invalid');
+
 const input = [...cases.keys()].join('\n') + '\n';
 const expected = [...cases.values()].join('\n') + '\n';
 const actual = load(process.argv[2])(input);

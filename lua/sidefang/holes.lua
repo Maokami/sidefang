@@ -34,6 +34,19 @@ function M.selected(result)
       return issue, i, #list
     end
   end
+  -- An insertion caret sits just beyond the token being typed. This is a
+  -- display hint only. Jump targets keep their original half-open ranges.
+  if vim.fn.mode() ~= 'i' or origin.buf ~= api.nvim_get_current_buf() then return end
+  local preceding
+  for i, issue in ipairs(list) do
+    local last = issue.range['end']
+    if issue.uri == uri and last.line == pos.line and last.character == pos.character
+      and before(issue.range.start, pos) then
+      if preceding then return end
+      preceding = i
+    end
+  end
+  if preceding then return list[preceding], preceding, #list end
 end
 
 local function choose(panel, list, direction)
