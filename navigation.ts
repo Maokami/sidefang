@@ -1,6 +1,7 @@
 import { SymbolKind } from 'vscode-languageserver/node';
 import { URI } from 'vscode-uri';
 import * as engine from './engine/host';
+import { recordSites } from './proofRefs';
 import type { Source, Token, Declaration } from './language';
 import type { Location, Range } from 'vscode-languageserver/node';
 type Site = { name: string; loc: Location };
@@ -108,13 +109,7 @@ function declarations(file: Source) {
       ? file.doc.offsetAt({ line: next.selectionRange.start.line, character: 0 })
       : file.text.length;
 
-    const section = file.text.slice(item.at, item.until);
-    for (const m of section.matchAll(/(?:^|\{|;)\s*([\w-]+)\s*=\s*λ/gm)) {
-      item.fields.push({
-        name: m[1],
-        loc: mark(file, item.at + m.index + m[0].indexOf(m[1]), m[1]),
-      });
-    }
+    item.fields = recordSites(file, item.at, item.until);
   }
   return items;
 }

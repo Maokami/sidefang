@@ -108,6 +108,8 @@ test('let wrappers skip initializers, preserve scope and refuse ambiguous or mal
   const graph = index([file, proof]);
   const owner = graph.functions[0];
   assert.equal(fieldAt(owner, proof, proof.text.indexOf('k.fake')), undefined);
+  const links = related(graph, file, file.text.indexOf('sum')).filter(s => s.label === 'returns');
+  assert.deepEqual(links.map(s => s.range), [proofField(owner, 'returns')!.loc.range]);
   assert.equal(proofField(owner, 'returns')?.body, 'λ k. local helper k.real');
   assert.deepEqual(proofRefs(graph, owner, 'returns').map(ref => ref.label), ['k.real']);
   assert.deepEqual(answerScope(graph, proof, proof.text.indexOf('k.real'))?.locals.map(v => [v.name, v.kind]),
@@ -121,5 +123,19 @@ test('let wrappers skip initializers, preserve scope and refuse ambiguous or mal
     'let x = f in ' + record + '.returns',
     'let x = y in ' + record + '\nsum = ' + record,
     'let x = f.in ' + record,
+    'let x = f . in ' + record,
+    record + '.returns',
   ]) assert.equal(proofField(index([file, wrap(rhs)]).functions[0], 'returns'), undefined, rhs);
+});
+
+test('only outer record fields appear as navigation destinations', () => {
+  const file = source('src/lib.rt', 'fn f() {}');
+  const destinations = (rhs: string) => {
+    const proof = source('proofs/Lib.antt', 'pub f : f-needs\nf = ' + rhs);
+    return related(index([file, proof]), file, 0).map(s => s.label);
+  };
+  const local = 'record { nested = λ k. k.args; }';
+  assert.deepEqual(destinations('record { top = λ t. ' + local + ' }'), ['f', 'f', 'top']);
+  assert.deepEqual(destinations('let x = ' + local + ' in x'), ['f', 'f']);
+  assert.deepEqual(destinations('let x = ' + local + ' in wrap ' + local), ['f', 'f']);
 });
