@@ -4,6 +4,17 @@ Start at a Rattle operation. Read its contract and the obligation the compiler g
 
 [Live roadmap and progress](https://github.com/Maokami/sidefang/issues/13) · [Milestones](https://github.com/Maokami/sidefang/milestones) · [Decisions](adr/README.md) · [Releases](https://github.com/Maokami/sidefang/releases)
 
+## Current work
+
+| Milestone | Work and acceptance criteria |
+| --- | --- |
+| [Proof clients and responsive editing](https://github.com/Maokami/sidefang/milestone/6) | [CLI](https://github.com/Maokami/sidefang/issues/61), [overlapping edits](https://github.com/Maokami/sidefang/issues/62), [Foundation origins](https://github.com/Maokami/sidefang/issues/63), [cursor latency](https://github.com/Maokami/sidefang/issues/64) and [operation corpus](https://github.com/Maokami/sidefang/issues/68) |
+| [Agent sessions and proof review](https://github.com/Maokami/sidefang/milestone/7) | [Read-only agent sessions](https://github.com/Maokami/sidefang/issues/65), [candidate review](https://github.com/Maokami/sidefang/issues/66) and [checked state transitions](https://github.com/Maokami/sidefang/issues/67) |
+
+The [retained checker gate](https://github.com/Maokami/sidefang/issues/37) stays separate. It needs a second compatible compiler revision. A [draft import](foundation.md) also cannot settle live parity with the [upstream report](https://github.com/rattle-foundation/rattle/issues/820). The [candidate policy](../research/candidate-policy/README.md) is an independently checked experiment.
+
+## Release sequence
+
 Versions below are targets. Each linked issue owns its acceptance criteria, dependencies and current state. The [v0.5.0 walkthrough](https://github.com/Maokami/sidefang/blob/v0.5.0/docs/neovim.ko.md) is the starting point.
 
 ## P0 · [v0.6.0 · Proof Workbench](https://github.com/Maokami/sidefang/milestone/1)

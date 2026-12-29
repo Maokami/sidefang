@@ -18,7 +18,7 @@ Use the same bounded file discovery, source index, Workbench, trial scheduler, h
 2. The typed driver supplies steps, the trial reader supplies goals. Match only unique observations. Batch expensive mappings inside one query. No longer-lived source cache can bypass input checks.
 3. A candidate is an in-memory replacement at a freshly reported hole. Never write an edit from a CLI request. An unrelated failure cannot reject the selected term. Only a fresh attached theorem check can report a verified crate, under dependency contracts.
 4. Import Foundation reports explicitly and offline. [#975](https://github.com/rattle-foundation/rattle/pull/975) describes provider diagnostics and coverage. [#820](https://github.com/rattle-foundation/rattle/issues/820) is a draft for origins. Compare raw file bytes with an independently supplied producer digest before selecting a location. Neither report can establish current Sidefang verification. Keep unsupported or stale results observable.
-5. Defer a persistent agent daemon and MCP transport until client workloads justify cross-request state. A separate compiler fork would multiply version, distribution and trust obligations. Re-evaluate native origins once a released producer and test corpus exist.
+5. Keep the one-shot interface stateless. [ADR 0014](0014-saved-query-sessions.md) evaluates reuse inside a separate local MCP process for repeated reads. A separate compiler fork would multiply version, distribution and trust obligations. Re-evaluate native origins once a released producer and test corpus exist.
 
 ## Consequences
 

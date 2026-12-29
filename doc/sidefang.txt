@@ -167,6 +167,8 @@ matches at the cursor. With both names it jumps within the open file only.
 A changed digest cancels the lookup. An answer in a report does not certify
 the proof. See docs/foundation.md for the experimental format.
 
+The candidate popup shows the replacement and up to three earlier attempts
+at the same hole. Only a fresh, attached check can grant a buffer edit.
 Use :RattleTry [term] at a reported hole to check a single-line term in a
 temporary copy. Omit the term for a prompt. This checks the crate theorem,
 so other errors can block it. :RattleTry! [term] checks again and replaces

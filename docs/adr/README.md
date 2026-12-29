@@ -17,6 +17,7 @@ A decision record explains a choice future maintainers will need to understand. 
 | [0011](0011-held-trial.md) | Accepted | Recheck a single answer in a retained AnTT trial |
 | [0012](0012-proof-clients.md) | Proposed | Share proof queries across editor and command line |
 | [0013](0013-superseded-edits.md) | Proposed | Keep a synchronized trial worker across rapid edits |
+| [0014](0014-saved-query-sessions.md) | Proposed | Reuse saved proof queries in one local client |
 
 ## When a record helps
 

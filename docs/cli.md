@@ -60,4 +60,4 @@ Report paths are relative to the invoking directory. Use a regular UTF-8 report 
 | 1 | No matching goal or span, a candidate was rejected at its site, or the attached theorem check reported a rejection. |
 | 2 | Invalid arguments or inputs, missing configuration, detached verification, stale or inconclusive results, or an unresolved link. |
 
-The CLI shares the [analysis and evidence rules](adr/0012-proof-clients.md) with the editor. A new invocation pays process and compiler startup costs. For repeated cursor movement, keep the LSP running.
+The CLI shares the [analysis and evidence rules](adr/0012-proof-clients.md) with the editor. A new invocation pays process and compiler startup costs. Keep the LSP running for unsaved editor changes. An agent can [reuse a read-only MCP session](mcp.md) for repeated queries on saved inputs.
