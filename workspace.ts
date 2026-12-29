@@ -144,7 +144,7 @@ export function checkReportCrate(root: string, crate?: string) {
     if (!stat) continue;
     if (!stat.isFile() || stat.size > 1024 * 1024) throw Error('Unsupported crate definition');
     const meta: TrialMeta = { crate: '' };
-    proofRule(fs.readFileSync(file, 'utf8'), root, undefined, meta);
+    proofRule(fs.readFileSync(file, 'utf8').replaceAll('\r\n', '\n'), root, undefined, meta);
     if (meta.crate !== crate) throw Error('Origin report names a different crate');
     return;
   }

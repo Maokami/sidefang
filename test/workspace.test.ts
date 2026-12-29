@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { dependencies, type TrialMeta } from '../workspace';
+import { checkReportCrate, dependencies, type TrialMeta } from '../workspace';
 
 test('source dependencies follow literal local labels in build order within the trusted root', (t) => {
   const tmp = mkdtempSync(join(tmpdir(), 'proofline-'));
@@ -139,7 +139,9 @@ test('proof requests distinguish detached snapshots from unsupported workspace t
   const build = (text: string) => writeFileSync(join(app, 'BUILD'), text);
   const target =
     'program_test(name = "demo", deps = ["//lib", "//library/std",], status = 33, optimize_too = True, root = "src/main.rt",)';
-  build('# top\nload("//tests:defs.bzl", "program_test")\n' + target + ' # trailing');
+  build('# top\r\nload("//tests:defs.bzl", "program_test")\r\n' + target + ' # trailing');
+  checkReportCrate(app, 'demo');
+  assert.throws(() => checkReportCrate(app, 'other'), /different crate/);
   writeFileSync(join(lib, 'BUILD'), 'rattle_library(name = "lib", root = "src/lib.rt")');
   assert.equal(read().size, 1);
   assert.equal(meta.detached, false);
