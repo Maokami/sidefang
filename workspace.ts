@@ -21,25 +21,7 @@ function testSetting(key: string, value: string) {
   return false;
 }
 
-// Consume the entire BUILD file. A partial match could silently select a
-// different crate or drop compiler options from the theorem request.
-function proofRule(text: string, dir: string, requested: string | undefined, meta: TrialMeta) {
-  const input = text.replace(/"[^"\\\n]*"|#[^\n]*/g, (s) => (s.startsWith('#') ? '' : s)).trim();
-  const call = input.match(
-    /^(?:load\s*\(([^()]*)\)\s*)?(rattle_library|rattle_binary|program_test)\s*\(([^()]*)\)$/,
-  );
-  if (!call) throw Error('Unsupported or computed BUILD rule in ' + dir);
-  const [, imports, kind, body] = call;
-  let externalRules = false;
-  if (imports !== undefined) {
-    const module = kind === 'program_test' ? '//tests:defs.bzl' : '//bazel:rules.bzl';
-    const load = imports.replace(/,\s*$/, '').split(',').map((s) => s.trim()).join(',');
-    externalRules = kind !== 'program_test' && load === `"@rattle${module}","${kind}"`;
-    if (!externalRules && load !== `"${module}","${kind}"`)
-      throw Error('Unsupported BUILD load in ' + dir);
-  }
-  if (requested && kind !== 'rattle_library') throw Error('Expected library dependency in ' + dir);
-  const root = kind === 'rattle_library' ? 'src/lib.rt' : 'src/main.rt';
+function attributes(body: string, dir: string) {
   const attrs = new Map<string, string>();
   const arg = /\s*(\w+)\s*=\s*(\[[^\]]*\]|\{[^}]*\}|"[^"\\\n]*"|\w+)\s*(?:,|$)/y;
   const end = body.trimEnd().length;
@@ -50,14 +32,95 @@ function proofRule(text: string, dir: string, requested: string | undefined, met
     const [, key, value] = match;
     if (attrs.has(key)) throw Error('Duplicate BUILD attribute ' + key);
     attrs.set(key, value);
+  }
+  return attrs;
+}
+
+const visibility = /^"\/\/(?:visibility:(?:public|private)|[\w-]+(?:\/[\w-]+)*:(?:__pkg__|__subpackages__))"$/;
+
+function literalList(value: string, entry: RegExp) {
+  if (!value.startsWith('[') || !value.endsWith(']')) return false;
+  const items = value.slice(1, -1).trim().replace(/,$/, '').split(',');
+  return items.every(item => entry.test(item.trim()));
+}
+
+// These two upstream macros declare separate test targets, never source
+// dependencies of the primary crate. Only accept the literal forms we know.
+function companion(kind: string, body: string, dir: string, crate: string, names: Set<string>) {
+  const attrs = attributes(body, dir);
+  const name = attrs.get('name');
+  if (!name || !/^"[a-zA-Z_]\w*"$/.test(name) || names.has(name))
+    throw Error('Expected a distinct test name in ' + dir);
+  names.add(name);
+  attrs.delete('name');
+  if (/^"(small|medium|large|enormous)"$/.test(attrs.get('size') ?? '')) attrs.delete('size');
+  if (kind === 'rattle_test') {
+    if (attrs.size === 1 && attrs.get('crate') === '":' + crate + '"') return;
+  } else if (kind === 'errors_test') {
+    const deps = attrs.get('deps');
+    if (deps === '[]' || (deps && literalList(deps, /^"\/\/[\w-]+(?:\/[\w-]+)*(?::\w+)?"$/))) attrs.delete('deps');
+    if (attrs.size === 2 && /^"[\w-]+\.rt"$/.test(attrs.get('src') ?? '') &&
+        /^"[\w-]+\.stderr"$/.test(attrs.get('expected') ?? '')) return;
+  }
+  throw Error('Unsupported test declaration in ' + dir);
+}
+
+// Consume the entire BUILD file. A partial match could silently select a
+// different crate or drop compiler options from the theorem request.
+function declarations(text: string, dir: string) {
+  const input = text.replace(/"[^"\\\n]*"|#[^\n]*|["\\]/g, s => {
+    if (s === '"' || s === '\\') throw Error('Unsupported BUILD string in ' + dir);
+    return s.startsWith('#') ? '' : s;
+  }).trim();
+  const call = /([a-z_]+)[ \t]*\(([^()]*)\)[ \t]*(?:\n\s*|$)/y;
+  const calls = [];
+  while (call.lastIndex < input.length) {
+    const match = call.exec(input);
+    if (!match || calls.length >= 64) throw Error('Unsupported or computed BUILD rule in ' + dir);
+    calls.push({ kind: match[1], body: match[2].trim() });
+  }
+  return calls;
+}
+
+function proofRule(text: string, dir: string, requested: string | undefined, meta: TrialMeta) {
+  const calls = declarations(text, dir);
+  const imports = calls[0]?.kind === 'load' ? calls.shift()!.body : undefined;
+  if (calls[0]?.kind === 'exports_files' &&
+      !literalList(calls.shift()!.body.replace(/,$/, '').trim(), /^"[\w-][\w.-]*\.[a-zA-Z0-9]+"$/))
+    throw Error('Unsupported exported file list in ' + dir);
+  const primary = calls.shift();
+  if (!primary || !['rattle_library', 'rattle_binary', 'program_test'].includes(primary.kind))
+    throw Error('Unsupported or computed BUILD rule in ' + dir);
+  const { kind, body } = primary;
+  const test = kind === 'program_test' ? 'errors_test' : 'rattle_test';
+  if (calls.length && (!imports || kind === 'rattle_binary' || calls.some(c => c.kind !== test)))
+    throw Error('Unsupported additional BUILD target in ' + dir);
+  let externalRules = false;
+  if (imports !== undefined) {
+    const module = kind === 'program_test' ? '//tests:defs.bzl' : '//bazel:rules.bzl';
+    const [source, ...symbols] = imports.replace(/,$/, '').split(',').map(s => s.trim());
+    externalRules = kind !== 'program_test' && source === '"@rattle' + module + '"';
+    const expected = calls.length ? [kind, test] : [kind];
+    if ((!externalRules && source !== '"' + module + '"') || symbols.length !== expected.length ||
+        !expected.every(name => symbols.includes('"' + name + '"')))
+      throw Error('Unsupported BUILD load in ' + dir);
+  }
+  if (requested && kind !== 'rattle_library') throw Error('Expected library dependency in ' + dir);
+  const root = kind === 'rattle_library' ? 'src/lib.rt' : 'src/main.rt';
+  const attrs = attributes(body, dir);
+  for (const [key, value] of attrs) {
+    if (key === 'visibility' && literalList(value, visibility)) continue;
     if (key === 'name' && /^"[a-zA-Z_]\w*"$/.test(value)) continue;
     if (key === 'deps' && /^\[[^\]]*\]$/.test(value)) continue;
     if (key === 'root' && value === '"' + root + '"') continue;
     if (kind === 'program_test' && testSetting(key, value)) continue;
     throw Error('Unsupported proof BUILD setting ' + key + ' in ' + dir);
   }
-  const name = attrs.get('name')?.slice(1, -1);
-  if (!name || (requested && name !== requested)) throw Error('Missing BUILD target in ' + dir);
+  const target = attrs.get('name');
+  if (!target || (requested && target !== '"' + requested + '"')) throw Error('Missing BUILD target in ' + dir);
+  const name = target.slice(1, -1);
+  const names = new Set([target]);
+  for (const call of calls) companion(call.kind, call.body, dir, name, names);
   for (const file of ['src/main.rt', 'src/lib.rt', 'src/main.rs', 'src/lib.rs']) {
     if (file !== root && fs.existsSync(path.join(dir, file)))
       throw Error('Unsupported or ambiguous crate root in ' + dir);

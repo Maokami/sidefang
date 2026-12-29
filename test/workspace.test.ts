@@ -233,3 +233,49 @@ test('program_test run settings are literal and leave the proof inputs unchanged
     'interpret = False, const_eval = True',
   ]) assert.throws(() => read(settings), Error, settings);
 });
+
+test('literal exports, visibility and adjacent test declarations leave the selected crate unchanged', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'sidefang-companions-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const app = join(dir, 'app'), lib = join(dir, 'lib');
+  for (const root of [app, lib]) mkdirSync(join(root, 'src'), { recursive: true });
+  writeFileSync(join(app, 'src/main.rt'), '');
+  writeFileSync(join(lib, 'src/lib.rt'), '');
+  const library = 'rattle_library(name = "lib")';
+  const binary = 'program_test(name = "app", deps = ["//lib"])';
+  const read = (main: string, dep = library) => {
+    writeFileSync(join(app, 'BUILD'), main);
+    writeFileSync(join(lib, 'BUILD'), dep);
+    const meta = { crate: '', graph: new Map<string, string[]>() };
+    return { files: dependencies(app, dir, new Map(), meta), meta };
+  };
+  const expected = read(binary);
+  const load = 'load("//tests:defs.bzl", "errors_test", "program_test")';
+  const companion = 'errors_test(name = "reject", src = "bad.rt", expected = "bad.stderr", deps = ["//other"])';
+  const tests = [load, binary, companion].join('\n');
+  const harness = [
+    'load("//bazel:rules.bzl", "rattle_test", "rattle_library",)',
+    'rattle_library(name = "lib", visibility = ["//app:__pkg__", "//mod/x:__subpackages__",])',
+    'rattle_test(name = "lib_test", size = "small", crate = ":lib")',
+  ].join('\n');
+  assert.deepEqual(read(tests + '\n' + companion.replace('reject', 'second'), harness), expected);
+  const exported = 'exports_files(["variants.sh", "data.txt",])\n' + binary;
+  assert.deepEqual(read(exported, 'rattle_library(name = "lib", visibility = ["//visibility:public"])'), expected);
+  for (const bad of [
+    exported.replace('variants.sh', '../outside.sh'), exported.replace('"data.txt"', 'OTHER'),
+    'exports_files(glob(["*"]))\n' + binary, binary + '\n' + companion,
+    tests.replace('errors_test",', 'other",'), tests.replace('reject', 'app'),
+    tests.replace('bad.rt', 'src/main.rt'), tests.replace('"//other"', 'OTHER'),
+    tests.replace('src = ', 'proved = False, src = '), tests.replace('expected = ', 'expected = UNSET, other = '),
+    tests.replace('bad.stderr', ''), tests.replace('bad.rt', 'bad\\.rt'), tests + '\n' + companion,
+    tests + '\n' + binary, tests + '\nunknown()', tests + '\n# comment\ngenrule(name = "extra")',
+    tests.replace('program_test(name', 'program_test(proved = False, name'),
+  ]) assert.throws(() => read(bad), Error, bad);
+  for (const bad of [
+    harness.replace(':lib"', ':other"'), harness.replace('size = ', 'axioms = [], size = '),
+    harness.replace('size = ', 'size = SIZE, xx = '), harness.replace('lib_test', 'lib'),
+    harness.replace('rattle_test", ', ''), harness.replace('__pkg__', 'arbitrary'),
+    harness.replace('"//app:__pkg__"', 'VISIBILITY'), harness.replace('visibility = ', 'processor = "v3", visibility = '),
+    'rattle_library(name = "lib", needs_type_depth = 2)',
+  ]) assert.throws(() => read(binary, bad), Error, bad);
+});
