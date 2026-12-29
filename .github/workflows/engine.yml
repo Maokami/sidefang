@@ -58,6 +58,7 @@ jobs:
           node dist/test/steps.js
           node dist/test/operationLinks.js > "$RUNNER_TEMP/operation-links.json"
           node dist/test/operationLinksV2.js > "$RUNNER_TEMP/operation-links-v2.json"
+          node dist/tools/link-census.js > "$RUNNER_TEMP/link-census.json"
           node dist/test/cliLive.js
           node dist/test/mcpLive.js
           python3 research/candidate-policy/check.py
