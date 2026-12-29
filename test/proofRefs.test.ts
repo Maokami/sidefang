@@ -116,3 +116,51 @@ test('parameterized records retain the first lambda argument and skip rebindings
     ['v.args'],
   );
 });
+
+test('implicit parameters belong to the equation, not the fact record', () => {
+  const file = named([
+    'hidden : Type',
+    'pub sum {𝓁} : ⦃hidden : Hidden {𝓁}⦄ → sum-needs {𝓁}',
+    'sum ⦃hidden⦄ = record {',
+    '  take_two-requires = λ known. hidden known.requires;',
+    '  returns = λ k. k.value;',
+    '}',
+  ].join('\n'));
+  const graph = index([source, file]);
+  const owner = graph.functions[0];
+  const field = proofField(owner, 'take_two-requires')!;
+  assert.equal(field.binder, 'known');
+  assert.deepEqual(field.outer, [{ name: 'hidden', kind: 'parameter' }]);
+  assert.equal(fieldAt(owner, file, file.text.indexOf('known.requires'))?.name, field.name);
+  assert.deepEqual(proofRefs(graph, owner, field.name).map(r => r.label), ['known.requires']);
+});
+
+test('generated punctuation is part of the whole proof field or goal name', () => {
+  const file = proof('check!abort-ends = λ k. k.a; returns*-requires = λ k. k.b');
+  const owner = index([source, file]).functions[0];
+  for (const name of ['check!abort-ends', 'returns*-requires']) {
+    const field = proofField(owner, name)!;
+    assert.equal(file.doc.getText(field.loc.range), name);
+    assert.equal(fieldAt(owner, file, field.start)?.name, name);
+  }
+  assert.equal(proofField(owner, 'abort-ends'), undefined);
+  const star = named('pub sum-returns* : (e : Entry needs.sum-subject) → needs.sum-returns*-goal e\nsum-returns* e = e.args');
+  const scope = index([source, star]).functions[0];
+  assert.equal(proofField(scope, 'returns*')?.binder, 'e');
+  assert.equal(proofField(scope, 'returns'), undefined);
+  const lookalike = named('pub sum-returns* : sum-returns*-goal\nsum-returns e = e.args');
+  assert.equal(proofField(index([source, lookalike]).functions[0], 'returns*'), undefined);
+});
+
+test('an unsupported or additional pattern equation cannot masquerade as a single answer', () => {
+  const literal = 'record { returns = λ k. k.value }';
+  for (const equations of [
+    'sum ⦃hidden⦄ = ' + literal + '\nsum g = ' + literal,
+    'sum (record { n = zero }) = ' + literal + '\nsum g = ' + literal,
+    'sum ⦃g = hidden⦄ = ' + literal,
+    'sum hidden⦃x⦄ = ' + literal,
+  ]) {
+    const file = named('pub sum : sum-needs\n' + equations);
+    assert.equal(proofField(index([source, file]).functions[0], 'returns'), undefined, equations);
+  }
+});

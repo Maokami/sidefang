@@ -96,7 +96,7 @@ function declarations(file: Source) {
   });
   for (const [i, symbol] of symbols.entries()) {
     const at = file.doc.offsetAt(symbol.selectionRange.start);
-    const target = symbol.detail.match(/:\s*.*?([\w-]+-(?:needs|given|goal|requires))\b/)?.[1];
+    const target = symbol.detail.match(/:\s*.*?([\w!*-]+-(?:needs|given|goal|requires))(?![\w!*-])/)?.[1];
     const query = target || (/-size$|-by_hand$/.test(symbol.name) ? symbol.name : null);
     if (!query) continue;
     const next = symbols[i + 1];

@@ -77,3 +77,13 @@ test('completion replaces the full backslash prefix', () => {
   assert.equal(edit.newText, '→');
   assert.equal(f.doc.getText(edit.range), '\\to');
 });
+
+test('foreign safe function declarations retain their own contracts and have no body', () => {
+  const file = parse('unsafe extern "C" {\n  pub safe fn quotient(x: u32, y: u32) -> u32\n    requires { 0 < y };\n  safe fn hook();\n}\nfn main() {}');
+  assert.deepEqual(file.functions.map(f => f.name), ['quotient', 'hook', 'main']);
+  for (const fn of file.functions.slice(0, 2)) {
+    assert.equal(file.text[fn.body], ';');
+    assert.equal(fn.until, fn.body);
+  }
+  assert(file.inProof(file.text.indexOf('0 < y')));
+});
