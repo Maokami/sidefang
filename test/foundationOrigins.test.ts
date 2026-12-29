@@ -184,3 +184,47 @@ test('rejects clamped positions, split scalars, CRLF interiors and non-local sou
     'file:///app/proofs/Lib.antt', 'file://remote/app/src/main.rt', 'untitled:/app/src/main.rt'])
     assert.throws(() => foundationOrigins(report(call), '/app', buffer(text, uri), key, sha), /local Rattle/);
 });
+
+test('format 1 draft places returns on the signature or contract and leaves the body alone',
+  { skip: !blocks }, t => {
+    const sha256 = 'f7f2334d925428108b1b2fd65d908643886cc96379fa842d1aa9af486daab8a5';
+    const source = readFileSync(path.join(blocks!, file));
+    assert.equal(digest(source), sha256);
+    const doc = buffer(source.toString(), URI.file(path.join(blocks!, file)).toString());
+    const key = { function: 'main', goal: 'returns' };
+    const draft = {
+      format: 1, crate: 'blocks', files: [{ file, sha256 }],
+      obligations: [
+        { ...key, answered: true, precision: 'function', span: { file, start: 630, end: 645 } },
+        { ...entry('overflow_add-result', 841, 852, 846, 847), function: 'main-closure-1-async-block' },
+      ],
+    };
+    const parsed = parseFoundationObligations(JSON.stringify(draft));
+    const at = (byte: number) => selectFoundationGoals(parsed, file, source, byte);
+    for (const byte of [630, 635, 644]) assert.deepEqual(at(byte).goals, [parsed.obligations[0]]);
+    for (const byte of [645, 649, 650, 682, 697, 698]) assert.equal(at(byte).status, 'none');
+    assert.equal(at(846).goals[0].function, 'main-closure-1-async-block');
+    const [reverse] = foundationOrigins(parsed, blocks!, doc, key).goals;
+    assert.equal(doc.getText(reverse.source.range), 'fn main() -> u8');
+    assert.equal(reverse.precision, 'function');
+    const dir = mkdtempSync(path.join(tmpdir(), 'sf-head-'));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const input = path.join(dir, 'draft.json');
+    const run = (byte: number) => {
+      writeFileSync(input, JSON.stringify(draft));
+      return spawnSync(process.execPath, [path.resolve(__dirname, '../cli.js'), 'origins', input,
+        '--crate', blocks!, '--source', file, '--byte', String(byte)], { encoding: 'utf8', timeout: 10000 });
+    };
+    assert.deepEqual(JSON.parse(run(635).stdout).goals, [draft.obligations[0]]);
+    assert.equal(run(682).status, 1);
+    draft.obligations[0].span = { file, start: 650, end: 675 };
+    draft.obligations[0].answered = false;
+    const contract = parseFoundationObligations(JSON.stringify(draft));
+    assert.equal(foundationOrigins(contract, blocks!, doc, cursor(22, 3)).status, 'none');
+    const [specific] = foundationOrigins(contract, blocks!, doc, key).goals;
+    assert.equal(doc.getText(specific.source.range), 'ensures { result ≡ 42 }');
+    assert.equal(specific.answered, false);
+    assert.equal('verified' in specific, false);
+    draft.crate = 'other';
+    assert.equal(run(650).status, 2);
+  });

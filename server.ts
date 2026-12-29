@@ -34,6 +34,7 @@ import { dependencyRoots } from './installation';
 import { describeApplication, observerBuild, type ApplicationEvidence } from './application';
 import { configureEnvironment, crateIndex, holeAt, substitute, validTerm, theoremVerdict } from './analysis';
 import { parseFoundationObligations, type FoundationGoalKey } from './foundation';
+import { checkReportCrate } from './workspace';
 import { foundationOrigins } from './foundationOrigins';
 
 configureEnvironment();
@@ -205,7 +206,7 @@ process.on('exit', () => {
 });
 
 connection.onRequest<ProofReply, never>('sidefang/origins', (p: TextDocumentPositionParams & {
-  report: string; sha256: string; key?: FoundationGoalKey;
+  report: string; sha256?: string; key?: FoundationGoalKey;
 }) => {
   const file = active(p);
   if (!root || companion || !file.rt) return { error: 'Open a Rattle source in its crate' };
@@ -216,10 +217,11 @@ connection.onRequest<ProofReply, never>('sidefang/origins', (p: TextDocumentPosi
     return { error: 'Invalid function and goal' };
   try {
     const report = parseFoundationObligations(p.report);
+    checkReportCrate(root, report.crate);
     const query = p.key ? { function: p.key.function, goal: p.key.goal } : p.position;
     return foundationOrigins(report, root, file.doc, query, p.sha256);
   } catch {
-    return { error: 'Invalid draft report, digest or source position' };
+    return { error: 'Invalid draft report, crate, digest or source position' };
   }
 });
 

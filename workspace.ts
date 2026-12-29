@@ -134,6 +134,23 @@ function proofRule(text: string, dir: string, requested: string | undefined, met
   return { list, externalRules };
 }
 
+// Match a named external report to the active target without resolving its
+// dependencies or following any path supplied in the report.
+export function checkReportCrate(root: string, crate?: string) {
+  if (!crate) return;
+  for (const name of ['BUILD.bazel', 'BUILD']) {
+    const file = path.join(root, name);
+    const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+    if (!stat) continue;
+    if (!stat.isFile() || stat.size > 1024 * 1024) throw Error('Unsupported crate definition');
+    const meta: TrialMeta = { crate: '' };
+    proofRule(fs.readFileSync(file, 'utf8'), root, undefined, meta);
+    if (meta.crate !== crate) throw Error('Origin report names a different crate');
+    return;
+  }
+  throw Error('A named origin report requires a crate definition');
+}
+
 // Literal workspace labels and the pinned Rattle libraries only. Never evaluate Starlark.
 export function dependencies(
   root: string,

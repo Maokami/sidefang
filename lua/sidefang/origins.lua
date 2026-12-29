@@ -19,16 +19,17 @@ local function label(item)
 end
 
 function M.show(buf, client, args)
-  if #args ~= 2 and #args ~= 4 then
-    return vim.notify('Usage: RattleOrigins {report-file} {producer-sha256} [function goal]')
+  if #args < 1 or #args > 4 then
+    return vim.notify('Usage: RattleOrigins {report-file} [producer-sha256] [function goal]')
   end
   local report = read(vim.fn.fnamemodify(args[1], ':p'))
   if not report then return vim.notify('Sidefang · expected a regular report up to 16 MiB') end
   local win, tick = api.nvim_get_current_win(), api.nvim_buf_get_changedtick(buf)
   local cursor = api.nvim_win_get_cursor(win)
   local params = vim.lsp.util.make_position_params(win, client.offset_encoding)
-  params.report, params.sha256 = report, args[2]
-  if #args == 4 then params.key = { ['function'] = args[3], goal = args[4] } end
+  params.report = report
+  if #args == 2 or #args == 4 then params.sha256 = args[2] end
+  if #args >= 3 then params.key = { ['function'] = args[#args - 1], goal = args[#args] } end
   local request = (vim.b[buf].sidefang_origin_request or 0) + 1
   vim.b[buf].sidefang_origin_request = request
   local function current()
@@ -53,12 +54,13 @@ function M.show(buf, client, args)
       vim.lsp.util.open_floating_preview({
         'Foundation draft · no proof verdict',
         label(item),
+        result.crate and ('Crate · ' .. result.crate) or 'Legacy report · no crate identity',
         ('%s · line %d · UTF-16 column %d'):format(result.status, p.line + 1, p.character + 1),
       }, 'plaintext', { focusable = false })
     end
     if #result.goals == 1 then return inspect(result.goals[1]) end
     vim.ui.select(result.goals, { prompt = 'Foundation draft · no proof verdict', format_item = label }, inspect)
-  end, buf)
+  end)
   if not sent then vim.notify('Sidefang · could not request draft origins') end
 end
 

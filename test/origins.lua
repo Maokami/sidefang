@@ -50,6 +50,31 @@ local function check()
   vim.cmd(command .. ' impl-Node-sum sum-smaller')
   wait(function() return vim.deep_equal(api.nvim_win_get_cursor(0), { 47, 45 }) end)
   assert(not vim.bo[buf].modified)
+  -- Updated #820 draft. A function-wide goal deliberately stops before its contracts and body.
+  local function write_manifest(crate)
+    local function_goal = { ['function'] = 'impl-Node-sum', goal = 'returns', answered = false,
+      precision = 'function', span = { file = 'src/main.rt', start = 842, ['end'] = 861 } }
+    vim.fn.writefile({ vim.json.encode({ format = 1, crate = crate, files = {
+      { file = 'src/main.rt', sha256 = hash } }, obligations = { function_goal, items[4] } }) }, report)
+  end
+  local manifest = 'RattleOrigins ' .. vim.fn.fnameescape(report)
+  write_manifest('app')
+  lines, message = nil, nil
+  vim.cmd(manifest .. ' impl-Node-sum returns')
+  wait(function() return lines and lines:find('function · open', 1, true) end)
+  assert(lines:find('Crate · app', 1, true) and api.nvim_win_get_cursor(0)[1] == 40)
+  api.nvim_win_set_cursor(0, { 44, 10 })
+  lines = nil
+  vim.cmd(manifest)
+  wait(function() return message and message:find('none', 1, true) end)
+  assert(not lines)
+  write_manifest('wrong')
+  message = nil
+  vim.cmd(manifest)
+  wait(function() return message and message:find('Invalid', 1, true) end)
+  write_manifest('app')
+  api.nvim_win_set_cursor(0, { 47, 18 })
+  command = manifest
   api.nvim_buf_set_lines(buf, 0, 0, false, { '// changed' })
   message, lines = nil, nil
   vim.cmd(command .. ' impl-Node-sum sum-smaller')
