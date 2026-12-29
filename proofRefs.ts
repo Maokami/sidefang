@@ -50,9 +50,9 @@ function answerRecord(file: Source, at: number, until: number) {
   if (!head) return;
   const start = at + head[0].length;
   const end = file.pairs.get(start - 1);
-  if (end === undefined) return;
+  if (end === undefined || end >= until) return;
   const tail = file.text.slice(end + 1, until).trimStart();
-  if (tail.startsWith('.') || (lets.length && (end >= until || tail))) return;
+  if (tail.startsWith('.') || (lets.length && tail)) return;
   return { start, end, lets };
 }
 
@@ -90,8 +90,7 @@ export function recordSites(file: Source, at: number, until: number) {
     while (rhs < until && /\s/.test(file.text[rhs])) rhs++;
     const record = answerRecord(file, rhs, until);
     if (!record) return [];
-    for (const { start, body, name, loc } of recordFields(file, record.start, record.end)) {
-      if (start >= until) break;
+    for (const { body, name, loc } of recordFields(file, record.start, record.end)) {
       if (body.startsWith('λ')) sites.push({ name, loc });
     }
     i = record.end;
@@ -134,7 +133,7 @@ export function answerFields(answer: Owner['answers'][number], given = false) {
     ];
   }
   const result = answerRecord(file, rhs, until);
-  if (!result || result.end >= until) return [];
+  if (!result) return [];
   const { start, end, lets } = result;
   const bindings = [...outer, ...lets.map(name => ({ name, kind: 'let' as const }))];
   const matches = [];

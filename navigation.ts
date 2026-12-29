@@ -87,29 +87,31 @@ function owners(file: Source): Owner[] {
 // A proof record may live in a helper module, far from proofs/Lib.antt.
 function declarations(file: Source) {
   const items: Answer[] = [];
-  for (const symbol of file.symbols) {
+  // A typed record field such as "turns : ℕ;" is indexed for navigation,
+  // but its semicolon distinguishes it from an AnTT declaration.
+  const symbols = file.symbols.filter(({ name, detail, selectionRange }) => {
+    if (!detail.startsWith(name)) return true;
+    const start = file.doc.offsetAt(selectionRange.start);
+    return !file.text.slice(start, start + detail.length).trimEnd().endsWith(';');
+  });
+  for (const [i, symbol] of symbols.entries()) {
     const at = file.doc.offsetAt(symbol.selectionRange.start);
-    const line = symbol.detail;
-    const target = line.match(/:\s*.*?([\w-]+-(?:needs|given|goal|requires))\b/)?.[1];
+    const target = symbol.detail.match(/:\s*.*?([\w-]+-(?:needs|given|goal|requires))\b/)?.[1];
     const query = target || (/-size$|-by_hand$/.test(symbol.name) ? symbol.name : null);
-    if (query)
-      items.push({
-        file,
-        symbol,
-        at,
-        query,
-        until: file.text.length,
-        fields: [],
-        loc: location(file, symbol.selectionRange),
-      });
-  }
-  for (const item of items) {
-    const next = file.symbols.find((s) => file.doc.offsetAt(s.selectionRange.start) > item.at);
-    item.until = next
+    if (!query) continue;
+    const next = symbols[i + 1];
+    const until = next
       ? file.doc.offsetAt({ line: next.selectionRange.start.line, character: 0 })
       : file.text.length;
-
-    item.fields = recordSites(file, item.at, item.until);
+    items.push({
+      file,
+      symbol,
+      at,
+      query,
+      until,
+      fields: recordSites(file, at, until),
+      loc: location(file, symbol.selectionRange),
+    });
   }
   return items;
 }

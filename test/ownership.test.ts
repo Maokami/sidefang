@@ -139,3 +139,30 @@ test('only outer record fields appear as navigation destinations', () => {
   assert.deepEqual(destinations('let x = ' + local + ' in x'), ['f', 'f']);
   assert.deepEqual(destinations('let x = ' + local + ' in wrap ' + local), ['f', 'f']);
 });
+
+test('an answer cannot close beyond the next declaration', () => {
+  const file = source('src/lib.rt', 'fn f() {}\nfn g() {}');
+  for (const prefix of ['', 'let x = test in ']) {
+    const proof = source('proofs/Lib.antt', [
+      'pub f : f-needs',
+      'f = ' + prefix + 'record { wrong = λ k. k.args;',
+      'pub g : g-needs',
+      'g = record { right = λ k. k.other; }',
+      '}',
+    ].join('\n'));
+    const graph = index([file, proof]);
+    assert.deepEqual(related(graph, file, 0).map(s => s.label), ['f', 'f']);
+    assert.equal(proofField(graph.functions[0], 'wrong'), undefined);
+    assert.equal(proofField(graph.functions[0], 'right'), undefined);
+    assert.equal(proofField(graph.functions[1], 'right')?.body, 'λ k. k.other');
+  }
+});
+
+test('typed fields nested in the counter invariant do not end the owner', upstream, () => {
+  const file = program('counter', 'src/main.rt');
+  const proof = program('counter', 'proofs/Invariants.antt');
+  const graph = index([file, proof]);
+  const labels = related(graph, proof, proof.text.indexOf('loop-done =')).map(s => s.label);
+  assert.ok(labels.includes('loop-done'));
+  assert.ok(labels.includes('loop-done-measure'));
+});
