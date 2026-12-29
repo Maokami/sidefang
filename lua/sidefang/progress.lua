@@ -335,7 +335,7 @@ function M.on_input_change(augroup, handler)
       end
       for _, dir in ipairs(dirs) do if inside(dir) then return true end end
       return false
-    end)
+    end, event)
   end })
 end
 

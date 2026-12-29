@@ -1,0 +1,123 @@
+local api = vim.api
+local function run()
+  local info = require('sidefang.info')
+  local buf, win = api.nvim_get_current_buf(), api.nvim_get_current_win()
+  local root = vim.fn.tempname()
+  api.nvim_buf_set_name(buf, root .. '/proofs/A.antt')
+  vim.cmd('noautocmd setlocal filetype=antt')
+  api.nvim_buf_set_lines(buf, 0, -1, true, { '?first', '?other' })
+  local peer = api.nvim_create_buf(false, false)
+  api.nvim_buf_set_name(peer, root .. '/proofs/B.antt')
+  local client = { id = 22, config = { root_dir = root }, offset_encoding = 'utf-16',
+    attached_buffers = { [buf] = true, [peer] = true } }
+  vim.lsp.get_clients = function(filter) return filter.name == 'rattle_lsp' and { client } or {} end
+  info.attach(buf)
+  local requests = {}
+  function client:request(method, params, receive, target)
+    if method == 'proofline/info' then receive(nil, {})
+    else
+      assert(method == 'proofline/goals' and not target, 'flush all pending buffers for proof checks')
+      requests[#requests + 1] = { params = params, receive = receive }
+    end
+    return true
+  end
+  local function issue(line, name)
+    local range = { start = { line = line, character = 0 }, ['end'] = { line = line, character = 2 } }
+    return { uri = vim.uri_from_bufnr(buf), file = 'proofs/A.antt', range = range,
+      diagnostic = { code = 'hole', message = 'this hole needs `' .. name .. '`', range = range } }
+  end
+  local function finish(i, name)
+    requests[i].receive(nil, { status = 'no proof verdict', proofState = 'empty',
+      goals = {}, timeline = {}, issues = { issue(0, name), issue(1, 'other') },
+      revision = i, worker = 'ready', detached = false })
+  end
+  local function event(what, b)
+    api.nvim_exec_autocmds(what, { buffer = b or buf, group = 'SidefangInfo' })
+  end
+  local function change(text, method, b)
+    api.nvim_buf_set_lines(b or buf, 0, 1, true, { text })
+    event(method or 'TextChangedI', b)
+  end
+  local function await(n)
+    assert(vim.wait(1500, function() return #requests >= n end, 5), 'no request ' .. n)
+    assert(#requests == n, #requests)
+    return requests[n].params
+  end
+  local function text()
+    return table.concat(api.nvim_buf_get_lines(info.panel().buf, 0, -1, false), '\n')
+  end
+  local function bar() return vim.wo[info.panel().win].winbar end
+  local function unchanged(n)
+    vim.wait(540)
+    assert(#requests == n, #requests)
+  end
+
+  vim.cmd.RattleInfo()
+  change('?edit')
+  unchanged(0)
+  vim.cmd.RattleGoals()
+  assert(not await(1).remaining)
+  finish(1, 'before')
+  change('?typing')
+  assert(info.panel().stale and bar():find('editing'), bar())
+  for i = 1, 5 do
+    change('?edit' .. i, 'TextChangedP')
+    event('DiagnosticChanged')
+    event('CursorMoved')
+    vim.wait(20)
+  end
+  event('InsertLeave')
+  assert(#requests == 1)
+  local a = await(2)
+  assert(a.remaining and a.live and not a.cachedOnly)
+  assert(bar():find('checking'), bar())
+  change('?latest')
+  finish(2, 'obsolete')
+  assert(not text():find('obsolete'), text())
+  assert(await(3).live)
+  finish(3, 'latest')
+  assert(text():find('Hole 1 / 2') and text():find('⊢ latest') and bar():find('2 holes'), text() .. bar())
+  assert(not text():find('theorem current'))
+  for _, what in ipairs({ 'DiagnosticChanged', 'InsertLeave', 'TextChanged' }) do event(what) end
+  unchanged(3)
+  assert(not info.panel().stale)
+  api.nvim_win_set_cursor(win, { 2, 0 })
+  event('CursorMoved')
+  assert(await(4).cachedOnly)
+  finish(4, 'latest')
+  assert(text():find('Hole 2 / 2'), text())
+  change('?newPeer', 'TextChanged', peer)
+  assert(await(5).live)
+  api.nvim_buf_set_lines(peer, 0, -1, true, { '?unflushed' })
+  finish(5, 'oldPeer')
+  assert(not text():find('oldPeer'), text())
+  event('TextChangedI', peer)
+  assert(await(6).live)
+  requests[6].receive(nil, { status = 'checker unavailable', goals = {}, revision = 6 })
+  assert(bar():find('unavailable') and text():find('checker unavailable'))
+  change('?paused')
+  vim.cmd.RattlePin()
+  unchanged(6)
+  assert(info.panel().pinned and bar():find('pinned'))
+  change('?stillPaused')
+  unchanged(6)
+  vim.cmd('RattleGoals!')
+  assert(await(7).remaining)
+  finish(7, 'resumed')
+  change('?cancel')
+  vim.cmd.RattleInfo()
+  unchanged(7)
+  assert(not info.panel())
+  vim.g.sidefang_live_feedback = false
+  vim.cmd('RattleGoals!')
+  finish(8, 'manual')
+  change('?manual')
+  unchanged(8)
+  assert(info.panel().stale)
+  vim.g.sidefang_live_feedback = nil
+  vim.cmd.RattleInfo()
+  print('Sidefang live edit debounce, peer inputs, scoped feedback and cached cursor follow passed')
+end
+local ok, err = xpcall(run, debug.traceback)
+if not ok then print(err); vim.cmd('cquit!') end
+vim.cmd('qa!')
