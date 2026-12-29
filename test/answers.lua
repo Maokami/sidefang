@@ -75,6 +75,18 @@ local function check()
     return assert(panel.goals[panel.selected].observation)
   end
   local observed = selected()
+  for _, col in ipairs({ 0, assert(src:find('sum(', 1, true)) - 1 }) do
+    api.nvim_win_set_cursor(source, { 47, col })
+    vim.cmd.doautocmd('CursorMoved')
+    assert(vim.wait(5000, function()
+      local p = info.panel()
+      return p.result.origin and p.result.origin.params.position.character == col
+        and #p.result.focus == (col == 0 and 0 or 2)
+    end), contents())
+    assert(info.panel().selected == 0 and api.nvim_win_get_cursor(proof)[1] == 70, contents())
+  end
+  move(source, 47, '+=')
+  await('▾ overflow_add-total')
   assert(observed.schema == 'proofline.goal-link.v1' and observed.owner == 'impl-Node-sum')
   assert(observed.crate == 'app' and observed.mode == 'generated' and observed.name == 'overflow_add-total')
   api.nvim_set_current_win(proof)

@@ -109,7 +109,7 @@ local function timeline(panel)
     if not row or not active(panel, result) then return end
     for i, goal in ipairs(panel.goals) do
       if row.observation and vim.deep_equal(goal.observation, row.observation) then
-        panel.selected = i
+        panel.choose(i)
         panel.redraw()
         api.nvim_win_set_cursor(panel.win, { panel.headings[i], 0 })
         return
