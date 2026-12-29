@@ -8,15 +8,12 @@ import type {
   TextDocumentIdentifier,
 } from 'vscode-languageserver/node';
 
-import fs from 'node:fs';
 import path from 'node:path';
-import { isDeepStrictEqual } from 'node:util';
 import { URI } from 'vscode-uri';
 import { CompletionItemKind, createConnection, TextDocuments, TextDocumentSyncKind } from 'vscode-languageserver/node';
 import { TextDocument } from 'vscode-languageserver-textdocument';
 import { Compiler, byteOffset, byteRange, compilerDiagnostics, driverProject, sameProject, schema, snapshot } from './compiler';
 import * as names from './references';
-import { project } from './workspace';
 import * as navigation from './navigation';
 import { revisit } from './revisit';
 import { scan, complete, docs } from './language';
@@ -29,23 +26,22 @@ import { proofChildren, proofSummary, proofTrace, proofTree } from './proofTree'
 import { fieldAt, proofField, proofRefs } from './proofRefs';
 import { proofSearch, termDefinitions } from './proofSearch';
 import { ProofGoals } from './goals';
-import { toolchainIdentity } from './trialSession';
-import { isHole } from './trialIssues';
 import { describeApplication, observerBuild, type ApplicationEvidence } from './application';
+import { configureEnvironment, crateIndex, holeAt, substitute } from './analysis';
 
-// Older driver and trial subprocesses still read the original environment keys.
-for (const option of ['DRIVER', 'STDLIB', 'WORKSPACE', 'TOOLCHAIN', 'LINUX_BINARY']) {
-  const value = process.env['SIDEFANG_' + option];
-  if (value !== undefined) process.env['PROOFLINE_' + option] = value;
-}
+configureEnvironment();
 
 // Custom methods return different records for success, stale input and failure.
 type ProofReply = Record<string, unknown>;
 const connection = createConnection(process.stdin, process.stdout);
 const trials = new ProofGoals();
 const documents = new TextDocuments(TextDocument);
-const opened = new Map<string, Source>(),
-  disk = new Map<string, { file: Source; stamp: string }>();
+let revision = 0;
+const index = crateIndex((next) => {
+  revision = next;
+  if (proofRevision !== undefined || checked.size || crate) clearChecks();
+});
+const { opened } = index;
 let root: string | null | undefined,
   companion = false;
 
@@ -125,74 +121,8 @@ documents.onDidClose(({ document }) => {
   if (!companion) connection.sendDiagnostics({ uri: document.uri, diagnostics: [] });
 });
 
-// Bound disk reads to the current crate. Open buffers always win over disk.
-function* sources(dir: string, depth = 0, strict = false): Generator<string> {
-  let entries;
-  try {
-    entries = fs.readdirSync(dir, { withFileTypes: true });
-  } catch (error) {
-    if (strict) throw error;
-    return;
-  }
-  for (const entry of entries) {
-    const name = path.join(dir, entry.name);
-    const inTree = depth > 0 || ['src', 'proofs', 'specs', 'lemmas'].includes(entry.name);
-    if (strict && inTree && (entry.isSymbolicLink() || entry.name.endsWith('.rs') ||
-        (entry.isDirectory() && (depth >= 12 || entry.name.startsWith('.')))))
-      throw Error('Unsupported proof input path ' + name);
-    if (entry.isDirectory() && depth < 12 && !entry.name.startsWith('.') && inTree) {
-      if (['BUILD', 'BUILD.bazel', 'antt-project.json'].some((marker) => fs.existsSync(path.join(name, marker)))) {
-        if (strict) throw Error('Nested package under active crate: ' + name);
-        continue;
-      }
-      yield* sources(name, depth + 1, strict);
-    } else if (entry.isFile() && /\.(rt|antt)$/.test(name)) yield name;
-  }
-}
-
-function* files(current?: Source, strict = false) {
-  let budget = 4 * 1024 * 1024,
-    count = 0;
-  if (current) yield current;
-  for (const f of opened.values()) {
-    if (strict) {
-      const size = Buffer.byteLength(f.doc.getText());
-      if (++count > 300 || size > 512 * 1024 || (budget -= size) < 0)
-        throw Error('Open inputs exceed the trial snapshot limit');
-    }
-    if (f !== current) yield f;
-  }
-  if (!root || companion || root === path.parse(root).root) return;
-  for (const name of sources(root, 0, strict)) {
-    const uri = URI.file(name).toString();
-    if (opened.has(uri)) continue;
-    if (++count > 300) {
-      if (strict) throw Error('Crate exceeds the 300 file limit');
-      return;
-    }
-    try {
-      const { mtimeMs, size } = fs.statSync(name);
-      if (size > 512 * 1024 || size > budget) {
-        if (strict) throw Error('Trial snapshot exceeds the file or crate size limit');
-        continue;
-      }
-      budget -= size;
-      const stamp = mtimeMs + ':' + size;
-      const old = disk.get(uri);
-      if (strict || old?.stamp !== stamp) {
-        const text = fs.readFileSync(name, 'utf8');
-        if (old && old.file.doc.getText() === text) old.stamp = stamp;
-        else {
-          const lang = name.endsWith('.rt') ? 'rattle' : 'antt';
-          disk.set(uri, { stamp, file: scan(TextDocument.create(uri, lang, 0, text)) });
-        }
-      }
-      yield disk.get(uri)!.file;
-    } catch (error) {
-      if (strict) throw error;
-      /* A file can disappear between listing and reading. */
-    }
-  }
+function files(current?: Source) {
+  return index.files(companion ? undefined : root, current);
 }
 
 function* symbols(current?: Source) {
@@ -212,49 +142,8 @@ function word(file: Source, position: Position) {
   }
 }
 
-let revision = 0;
-let cached: navigation.Graph | undefined;
-let checkedProject: ReturnType<typeof project> | undefined;
-let checkedToolchain: string | undefined;
 function graph(file?: Source, strict = false) {
-  const all = [...files(file, strict)].sort((a, b) => a.doc.uri.localeCompare(b.doc.uri));
-  // Strict queries also observe changes outside the open buffers, including
-  // BUILD, dependencies and the compiler inputs used by the trial cache.
-  let target = checkedProject;
-  let installation = checkedToolchain;
-  if (strict && root && !companion) {
-    const toolchain = process.env.PROOFLINE_TOOLCHAIN;
-    try {
-      installation = toolchain && path.isAbsolute(toolchain) ? toolchainIdentity(toolchain) : undefined;
-    } catch {
-      installation = undefined;
-    }
-    try {
-      target = project(root, snapshot(root, all));
-    } catch {
-      target = undefined; // The requested checker reports unsupported projects.
-    }
-  }
-  const prior = cached;
-  const sameTarget = installation === checkedToolchain && isDeepStrictEqual(checkedProject, target);
-  const sameFiles = prior && sameTarget && prior.files.length === all.length;
-  if (sameFiles && all.every((f, i) => prior.files[i] === f)) return prior;
-
-  // Opening a file during a cross-file jump replaces its disk Source.
-  // Compare only that immutable snapshot. A live TextDocument mutates in place.
-  const sameInputs = sameFiles && all.every((f, i) => {
-    const old = prior.files[i];
-    return old === f || (old === disk.get(f.doc.uri)?.file &&
-      opened.get(f.doc.uri) === f && old.doc.getText() === f.doc.getText());
-  });
-  checkedProject = target;
-  checkedToolchain = installation;
-  cached = navigation.index(all);
-  if (!sameInputs) {
-    revision++;
-    if (proofRevision !== undefined || checked.size || crate) clearChecks();
-  }
-  return cached;
+  return index.graph(companion ? undefined : root, file, strict);
 }
 
 const executable = process.env.PROOFLINE_DRIVER;
@@ -475,20 +364,7 @@ connection.onRequest<ProofReply, never>('proofline/verify', async (p: { textDocu
 });
 
 function reportedHole(file: Source, position: Position) {
-  if (proofRevision !== revision) return;
-  const { doc } = file;
-  const at = doc.offsetAt(position);
-  const holes = proofDiagnostics.get(doc.uri)?.filter(({ code, range }) =>
-    code === 'hole' && doc.offsetAt(range.start) <= at && at < doc.offsetAt(range.end));
-  if (holes?.length !== 1) return;
-  const { range } = holes[0];
-  const { start, end } = range;
-  if (start.line !== end.line) return;
-  const line = doc.getText({
-    start: { line: start.line, character: 0 },
-    end: { line: start.line + 1, character: 0 },
-  });
-  return isHole(line, start.character, end.character) ? range : undefined;
+  if (proofRevision === revision) return holeAt(file, position, proofDiagnostics.get(file.doc.uri) ?? []);
 }
 
 connection.onRequest<ProofReply, never>('proofline/suggestions', (p: TextDocumentPositionParams) => {
@@ -540,8 +416,7 @@ connection.onRequest<ProofReply, never>(
     const range = reportedHole(file, p.position);
     if (!range) return { status: 'Run :RattleGoals! and place the cursor on a reported hole' };
     const proof = path.relative(root, URI.parse(doc.uri).fsPath);
-    const text = doc.getText();
-    const input = text.slice(0, doc.offsetAt(range.start)) + p.term + text.slice(doc.offsetAt(range.end));
+    const input = substitute(doc, range, p.term);
     const issued = { revision, owner: 0 };
     const result = await trials.verify(root, before.files, proof, { file: proof, text: input, range });
     if (opened.get(doc.uri) !== file || graph(file, true) !== before)
@@ -588,7 +463,7 @@ connection.onRequest<ProofReply, never>('proofline/revisit', (p: TextDocumentPos
   if (!root || companion) return { status: 'Open a Rattle crate' };
   const file = active(p);
   const current = graph(file, true);
-  const crate = checkedProject?.detached ? undefined : checkedProject?.crate;
+  const crate = index.target?.detached ? undefined : index.target?.crate;
   const paths = revisit(current, file, file.doc.offsetAt(p.position), crate);
   if (!paths) return { revision, status: 'Select a requires clause or a loop invariant field' };
   return { revision, ...paths };
@@ -631,7 +506,7 @@ connection.onRequest<ProofReply, never>(
     if (p.action !== 'search' && p.action !== 'definition') {
       const key = current.keys[current.functions.indexOf(owner)];
       if (!bench.observations.matches(revision, key, p.name, p.observation) ||
-          p.observation?.crate !== checkedProject?.crate ||
+          p.observation?.crate !== index.target?.crate ||
           (!file.rt && fieldAt(owner, file, file.doc.offsetAt(p.position))?.name !== p.name))
         return { items: [], status: 'Goal changed or ambiguous, refresh goals' };
     }
@@ -641,7 +516,7 @@ connection.onRequest<ProofReply, never>(
         if (!process.env.SIDEFANG_ORIGIN_BUILD || !process.env.SIDEFANG_CHECKER_BUILD)
           return { note: 'No origin producer configured · D to leave' };
         if (!p.observation || !key || current.keys.indexOf(key) !== current.keys.lastIndexOf(key) ||
-            checkedProject?.detached || path.relative(root, URI.parse(owner.file.doc.uri).fsPath) !== p.observation.file)
+            index.target?.detached || path.relative(root, URI.parse(owner.file.doc.uri).fsPath) !== p.observation.file)
           return { note: 'Needs one owner in an attached crate' };
         const report = await trials.origin(root, current.files, p.observation,
           byteOffset(owner.file, owner.fn.body), byteOffset(owner.file, owner.fn.until + 1)).catch(() => undefined);
@@ -651,7 +526,7 @@ connection.onRequest<ProofReply, never>(
         return report ? { report } : { note: 'No matching ordinary compiler record · source links retained' };
       }
       case 'trace': {
-        const crate = checkedProject?.detached ? undefined : checkedProject?.crate;
+        const crate = index.target?.detached ? undefined : index.target?.crate;
         const key = current.keys[current.functions.indexOf(owner)];
         const field = proofField(owner, p.name);
         const record = owner.answers.filter(a => a.kind === 2 && a.symbol.name === key);
@@ -681,7 +556,7 @@ connection.onRequest<ProofReply, never>(
       case 'summary':
       case 'children':
       case 'tree': {
-        const crate = checkedProject?.detached ? undefined : checkedProject?.crate;
+        const crate = index.target?.detached ? undefined : index.target?.crate;
         if (p.action === 'summary') return { summary: proofSummary(current, owner, p.name, crate) };
         if (p.action === 'children') return proofChildren(current, owner, p.name, crate, p.path);
         return { items: proofTree(current, owner, p.name, crate) };

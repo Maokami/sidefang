@@ -1,0 +1,38 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { URI } from 'vscode-uri';
+import { TextDocument } from 'vscode-languageserver-textdocument';
+import { crateIndex } from '../analysis';
+import { scan } from '../language';
+
+test('strict snapshots re-read disk, preserve identical overlay revisions and notice new inputs', (t) => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sidefang-index-')));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(dir, 'src'));
+  const file = path.join(dir, 'src/main.rt'), uri = URI.file(file).toString();
+  const text = 'fn foo() {}';
+  fs.writeFileSync(file, text);
+  const { graph, opened, revision } = crateIndex();
+  const read = () => graph(dir, undefined, true);
+  const original = read();
+  assert.equal(read(), original);
+  const version = revision();
+  opened.set(uri, scan(TextDocument.create(uri, 'rattle', 1, text)));
+  assert.notEqual(read(), original);
+  assert.equal(revision(), version);
+  fs.writeFileSync(file, 'fn bar() {}');
+  assert.equal(read().functions[0].fn.name, 'foo');
+  opened.clear();
+  assert.equal(read().functions[0].fn.name, 'bar');
+  assert.ok(revision() > version);
+  const prior = read(), stamp = fs.statSync(file);
+  fs.writeFileSync(file, text);
+  fs.utimesSync(file, stamp.atime, stamp.mtime);
+  assert.notEqual(read(), prior);
+  assert.equal(read().functions[0].fn.name, 'foo');
+  fs.symlinkSync(file, path.join(dir, 'src/link.rt'));
+  assert.throws(read, /Unsupported proof input/);
+});
