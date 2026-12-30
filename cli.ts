@@ -5,6 +5,7 @@ import { repairContract } from './contractRepair';
 import { reviewProofs } from './proofReview';
 import { compareCandidates } from './proofCandidates';
 import { readReceipt } from './receipt';
+import { preflight } from './preflight';
 import { localTools } from './localTools';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -23,7 +24,7 @@ const usage = [
   'sidefang proposals TASK.json --crate DIR --from RESULT.json [--raw]',
   'sidefang review --base BASE --crate HEAD [--verify]',
   'sidefang repair --base BASE --crate HEAD',
-  'sidefang dashboard | doctor',
+  'sidefang dashboard | doctor [--crate DIR]',
   'sidefang verify [--receipt] | replay RESULT.json',
   'sidefang mcp-config --crate DIR --client copilot|claude|vscode [--checks]',
   'sidefang prove-report RUN.jsonl',
@@ -50,7 +51,7 @@ function options(args: string[]) {
     ['candidates', ['crate', 'from', 'jobs']],
     ['task', ['crate', 'agent', 'attempts', 'jobs', 'timeout-ms']],
     ['submit', ['crate', 'from', 'checks']], ['proposals', ['crate', 'from', 'raw']],
-    ['doctor', []], ['dashboard', ['crate']], ['verify', ['crate', 'receipt']], ['replay', ['crate']], ['try', ['crate', 'term', 'term-file']],
+    ['doctor', ['crate']], ['dashboard', ['crate']], ['verify', ['crate', 'receipt']], ['replay', ['crate']], ['try', ['crate', 'term', 'term-file']],
     ['goals', ['crate', 'remaining', 'goal']], ['context', ['crate', 'remaining', 'goal']],
     ['locate', ['crate', 'remaining', 'goal']], ['prove-report', []], ['origins', ['crate', 'byte', 'source', 'sha256']],
   ]);
@@ -109,6 +110,10 @@ function imported(input: ReturnType<typeof options>) {
 async function run(input: ReturnType<typeof options>) {
   const { command, term } = input;
   if (command === 'doctor') {
+    if (input.crate) {
+      const report = preflight(input.crate);
+      return report.blockers.length ? result(2, 'incomplete', report) : result(0, 'configured', report);
+    }
     const { configured, ...files } = localTools();
     return result(configured ? 0 : 2, configured ? 'configured' : 'incomplete', files);
   }

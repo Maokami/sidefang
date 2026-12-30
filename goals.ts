@@ -129,10 +129,14 @@ function generatedInputs(data: Map<string, string>) {
 
 const session = new TrialSession();
 
+export function checkSnapshotPath(name: string) {
+  if (!/^[\w./-]+$/.test(name) || name.split('/').includes('..'))
+    throw Error('Unsupported source path');
+}
+
 function writeSnapshot(dir: string, data: Map<string, string>) {
   for (const [name, text] of data) {
-    if (!/^[\w./-]+$/.test(name) || name.split('/').includes('..'))
-      throw Error('Unsupported source path');
+    checkSnapshotPath(name);
     const dest = path.join(dir, name);
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.writeFileSync(dest, text);
