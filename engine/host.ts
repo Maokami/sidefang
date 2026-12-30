@@ -104,6 +104,19 @@ export function reviewMatches(sameRevision: boolean, sameScope: boolean, sameToo
   return batch([['@review', ...flags]])[0] === 'allow';
 }
 
+const argumentStates = ['missing', 'unique', 'ambiguous', 'incomplete'] as const;
+
+export function argumentChoices(rows: { count: number; uncertain: boolean }[]) {
+  return batch(rows.map(({ count, uncertain }) => {
+    if (!Number.isSafeInteger(count) || count < 0 || typeof uncertain !== 'boolean')
+      throw Error('Invalid argument evidence');
+    return ['@argument', String(count), uncertain ? '1' : '0'];
+  })).map(raw => {
+    if (!/^[0-3]$/.test(raw)) throw Error('Invalid argument choice');
+    return argumentStates[Number(raw)];
+  });
+}
+
 export function lemmaRanks(rows: { shape: boolean; head: boolean; argument: boolean }[]) {
   return batch(rows.map(({ shape, head, argument }) =>
     ['@rank', ...[shape, head, argument].map(value => value === true ? '1' : '0')])).map(raw => {
