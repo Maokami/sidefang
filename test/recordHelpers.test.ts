@@ -42,6 +42,15 @@ test('a multiline record helper keeps only its explicit argument at an anonymous
   assert.equal(probe(cases).helpers[0].application, 'assemble _');
 });
 
+test('strings supply record fields while comments containing quotes do not', () => {
+  for (const value of ['"present"', '""', '"⟦?hidden⟧; }"', '{- "ignored" -} "present"', '⟦refl⟧']) {
+    const body = 'assemble _ = record { name = ' + value + '; }';
+    assert.equal(probe(signature + '\n' + body).helpers[0]?.application, 'assemble _', value);
+  }
+  for (const value of ['{- "ignored" -}', '-- "ignored"\n', '⟦?hidden⟧'])
+    assert.deepEqual(probe(declaration.replace('refl', value)).helpers, [], value);
+});
+
 test('a closing delimiter cannot hide incomplete or unrelated equations', () => {
   for (const body of [
     clause.slice(0, -1), clause + '\n}', clause + '\nother = done', clause + '\nassemble x =',
