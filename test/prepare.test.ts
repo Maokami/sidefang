@@ -211,7 +211,7 @@ function gate() {
   return { promise, resolve };
 }
 
-for (const change of ['proof', 'dependency', 'logic', 'other panel', 'ordinary', 'cached only']) {
+for (const change of ['proof', 'dependency', 'logic', 'other panel', 'ordinary', 'cached only', 'verify']) {
   test('interrupted cold panel followed by ' + change, async t => {
     const { root, base, dep, files, service } = fixture(t);
     const calls: string[] = [];
@@ -234,9 +234,9 @@ for (const change of ['proof', 'dependency', 'logic', 'other panel', 'ordinary',
         assert.deepEqual(fs.readdirSync(dir).sort(), ['deps', 'graph']);
         preparing.resolve();
         await release.promise;
-        assert(!signal.aborted);
+        assert.equal(signal.aborted, change === 'verify');
       }
-      return { error: null, stderr: '', stdout: mode === 'prepare' ? rows : '' };
+      return { error: null, stderr: '', stdout: mode === 'prepare' ? rows : mode === 'verify' ? 'crate-theorem' : '' };
     });
 
     const initial = panel(false);
@@ -256,6 +256,14 @@ for (const change of ['proof', 'dependency', 'logic', 'other panel', 'ordinary',
 
     const second = panel();
     await Promise.race([preparing.promise, second.then(() => assert.fail('expected a dependency build'))]);
+    if (change === 'verify') {
+      const verify = service.verify(root, files(), 'src/lib.rt');
+      release.resolve();
+      assert((await verify).passed);
+      assert((await second).timeline);
+      assert.deepEqual(calls, ['remaining:cold', 'prepare:cold', 'verify:cold', 'remaining:cold']);
+      return;
+    }
     if (change === 'dependency') fs.appendFileSync(path.join(dep, 'src/lib.rt'), '\n');
     if (change === 'logic') fs.appendFileSync(path.join(base, 'toolchain/root/logic/src/A.antt'), '\n');
     fs.mkdirSync(path.join(root, 'proofs'), { recursive: true });

@@ -14,7 +14,7 @@ On the [pinned examples](../research/incremental-checking.md#stage-boundaries), 
 
 Keep the first request as a single ordinary trial. If an edit interrupts a remaining-goals panel while its ordinary trial lacks dependency artifacts, [remember only the panel and root](../../goals.ts). Discard the cancelled check's output. Cursor-only cache lookups cannot initiate work.
 
-When the next active request is a live edit for the same panel and attached project, queue a separate [dependency preparation](../../test/prepare.test.ts) ahead of the current trial. The preparation reads only the saved dependencies and the graph. It can finish across further edits to the active answer. Only a complete, validated export enters the existing in-memory bundle. A changed dependency or installation prevents stale reuse. Each superseded trial loses publication rights. Explicit verification and candidate checks still cancel pending preparation and rebuild fresh inputs.
+When the next active request is a live edit for the same panel and attached project, queue a separate [dependency preparation](../../test/prepare.test.ts) ahead of the current trial. The preparation reads only the saved dependencies and the graph. It can finish across further edits to the active answer. Only a complete, validated export enters the existing in-memory bundle. A changed dependency or installation prevents stale reuse. Each superseded trial loses publication rights. An explicit verification or candidate check that interrupts preparation runs once the cancelled work has cleaned up, ahead of queued panel refreshes. It rebuilds fresh inputs.
 
 ## Consequences
 

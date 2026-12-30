@@ -36,7 +36,10 @@ local function run()
       for i, delay in ipairs({ 1200, 2800 }) do
         vim.wait(delay, function() return transient end, 10)
         local panel = info.panel()
-        assert(not transient and panel.pending, panel.result and panel.result.status or 'expected a pending trial')
+        local pending = panel.pending
+        assert(not transient and pending and pending.buf == buf and pending.serial == panel.serial
+          and pending.tick == api.nvim_buf_get_changedtick(buf),
+          panel.result and panel.result.status or 'expected a pending trial for the current text')
         latest = now()
         put(prefix .. (i == 1 and 'known.sidefang_transient1;' or 'known.sidefang_absent;'))
         api.nvim_exec_autocmds('TextChangedI', { buffer = buf })

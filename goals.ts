@@ -282,7 +282,8 @@ export class ProofGoals {
     const { mode } = request;
     const candidate = request.mode === 'verify' ? request.candidate : undefined;
     if (candidate?.signal?.aborted) throw Error('Trial superseded');
-    if (mode === 'verify') this.preparing?.abort();
+    const interrupted = mode === 'verify' && this.preparing;
+    if (interrupted) interrupted.abort();
     const { selection, panel, cachedOnly, live } = request.mode === 'verify' ? {} : request;
     const toolchain = process.env.PROOFLINE_TOOLCHAIN;
     if (
@@ -359,7 +360,7 @@ export class ProofGoals {
           return this.held.booting ? this.held.yield().then(cold) : cold();
         const startup = panel !== undefined ? 'foreground' : live ? 'overlap' : 'wait';
         return this.held.run({ root, toolchain, toolchainId, data: trialData, args: options, signal, startup }, cold);
-      });
+      }, interrupted ? 'interrupt-preparation' : 'ordinary');
       void trial.catch(() => {
         if (this.cache.get(key) === trial) this.cache.delete(key);
       });
