@@ -3,6 +3,7 @@ import { SymbolKind, type Location } from 'vscode-languageserver/node';
 import type { Graph } from './navigation';
 import type { Binding, Lemma } from './answerScope';
 import { equalityContext, equalityProjection, projectionDetail } from './proofContext';
+import { letArguments, type letContext } from './letProjection';
 import { admitPreview, argumentChoice, lemmaRanks } from './engine/host';
 
 type Candidate = Location & { label: string; detail: string };
@@ -170,7 +171,7 @@ function arithmeticPremise({ type, shape: { args } }: Lemma) {
   return linked;
 }
 
-type GeneratedScope = { binder: string; imports: Map<string, string>; facts: string[] };
+type GeneratedScope = { alias?: ReturnType<typeof letContext>; binder: string; imports: Map<string, string>; facts: string[] };
 type Trial = { kind: 'compositionTrial' | 'arithmeticTrial'; values: string[]; reason: string };
 
 function generatedEqualities(scope: GeneratedScope) {
@@ -320,8 +321,8 @@ export function rankLemmas(lemmas: Lemma[], locals: Binding[], diagnostic: strin
   const target = claim ? parse(claim) : undefined;
   const repeated = target && claim && !opaqueCalls.test(claim)
     ? repeatedFunctions(target, locals) : undefined;
-  const facts = localTypes(diagnostic, locals);
-  const equalities = scope && target && generatedEqualities(scope);
+  const facts = localTypes(scope?.alias?.diagnostic ?? diagnostic, locals);
+  const equalities = scope && !scope.alias && target ? generatedEqualities(scope) : undefined;
   const mapped = mappedEquality(target, facts, equalities);
   const rows = lemmas.map(lemma => {
     const { args, conclusion } = lemma.shape;
@@ -360,7 +361,6 @@ export function rankLemmas(lemmas: Lemma[], locals: Binding[], diagnostic: strin
         ? equalityArgument(lemma, equalities, facts, goal) : undefined;
       const decision = argumentChoice(paths?.length ?? count, uncertain);
       if (decision === 'unique' && paths?.length) {
-        reasons.push('arg ' + (i + 1) + ': generated equality ' + paths[0]);
         return { ...slot, value: paths[0], reason: 'generated equality' };
       }
       if (decision === 'unique' && choice) {
@@ -368,23 +368,36 @@ export function rankLemmas(lemmas: Lemma[], locals: Binding[], diagnostic: strin
         support.add(choice.name);
         return { ...slot, value: choice.name, reason: 'local type' };
       }
-      const label = name && name !== '_' ? ' (' + name + ')' : '';
       if (decision === 'missing' && name && goal) {
         const projection = goalProjection(goal.get('?' + name), facts);
         if (projection) {
-          reasons.push('arg ' + (i + 1) + label + ': goal projection ' + projection);
           return { ...slot, value: projection, reason: 'goal projection' };
         }
       }
       if (goal && decision === 'missing' && i === args.length - 1 && arithmeticPremise(lemma) &&
           facts.every(f => f.reported && f.term && f.name !== 'omega' && f.name !== 'length')) tryArithmetic = true;
       const reason = decision === 'missing' ? 'no match' : decision;
-      reasons.push('arg ' + (i + 1) + label + ': ' + reason);
       return { ...slot, value: '_', reason };
     });
+    const projected = scope?.alias && goal && facts.every(f => f.reported && f.term) &&
+        parameters.every(arg => arg.reason === 'no match')
+      ? letArguments(lemma, goal, scope) : undefined;
+    if (projected) {
+      parameters[0] = { ...parameters[0], value: projected.witness, reason: 'let projection' };
+      parameters[2] = { ...parameters[2], value: projected.branch, reason: 'generated equality' };
+    }
+    for (const { index, name, reason, value } of parameters) {
+      if (reason === 'local type') continue;
+      const label = name && name !== '_' ? ' (' + name + ')' : '';
+      reasons.push('arg ' + index + label + ': ' + reason + (value === '_' ? '' : ' ' + value));
+    }
     const filled = parameters.map(arg => arg.value);
     const missing = filled.filter(arg => arg === '_').length;
     const trials = missing === 2 ? compositions(lemma, mapped) : [];
+    if (projected?.preview) trials.push({
+      kind: 'compositionTrial', values: projected.preview,
+      reason: 'trial: product equality ' + projected.preview[1] + ' and earlier selector ' + projected.preview[3],
+    });
     if (tryArithmetic && missing === 1) trials.push({
       kind: 'arithmeticTrial', values: [...filled.slice(0, -1), 'omega'], reason: 'trial for final natural bound',
     });
