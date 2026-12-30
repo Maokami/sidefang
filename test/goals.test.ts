@@ -619,3 +619,71 @@ test('a toolchain change while a typed result is pending invalidates the trial',
   assert.deepEqual(result.goals, []);
   assert.equal(run.calls(), 1);
 });
+
+function answerPanel(t: TestContext, outstanding: boolean) {
+  toolchain(t);
+  const text = 'fn f() {\n  child()\n}';
+  const [source] = sources(text);
+  const proof = scan(TextDocument.create('file:///project/proofs/Lib.antt', 'antt', 1,
+    'pub f : f-needs\nf = record { child-requires = λ known. ?proof; }'));
+  const graph = index([source, proof]);
+  const pos = proof.doc.positionAt(proof.text.indexOf('?proof'));
+  const issue = { file: 'proofs/Lib.antt', diagnostic: {
+    code: 'hole', message: 'this hole needs a proof', range: { start: pos, end: { ...pos, character: pos.character + 6 } },
+  } };
+  const goal = { name: 'child-requires', line: 2, claim: 'true', facts: [], hints: [], given: [] };
+  const events: string[] = [];
+  const driver = new Compiler('/unused');
+  let proceed!: () => void;
+  const gate = new Promise<void>(resolve => { proceed = resolve; });
+  driver.check = async () => {
+    events.push('driver');
+    await gate;
+    return [['step', file, text.indexOf('f()'), text.indexOf('child()'), 7, 'call', 'child'].join('\t'), 'ok'];
+  };
+  const service = new ProofGoals(async () => {
+    events.push('trial');
+    return { all: outstanding ? [goal] : [], issues: [issue] };
+  });
+  const bench = new Workbench(service, driver);
+  const ask = (cachedOnly = false) => bench.query('/project', graph, proof, pos, true, 1, () => true, 2, { cachedOnly });
+  return { events, service, ask, proceed };
+}
+
+test('remaining AnTT diagnostics without operations need no typed driver, even on a cache hit', async t => {
+  const { ask, events, proceed } = answerPanel(t, false);
+  proceed();
+  for (const cached of [false, true]) {
+    const result = await ask(cached);
+    assert('answer' in result, result.status);
+    assert.equal(result.answer, 'child-requires');
+    assert.equal(result.driver, 'configured');
+    assert.equal(result.reused, cached);
+    assert.equal(result.issues?.[0].diagnostic.code, 'hole');
+    assert.deepEqual(result.operations, []);
+    assert.deepEqual(events, ['trial']);
+  }
+});
+
+test('remaining AnTT goals still acquire typed links alongside diagnostics', async t => {
+  const { ask, events, proceed } = answerPanel(t, true);
+  proceed();
+  const result = await ask();
+  assert('answer' in result, result.status);
+  assert.equal(result.issues?.[0].diagnostic.code, 'hole');
+  assert.equal(result.goals[0].step, 'child');
+  assert.equal(result.selectedStep?.label, 'child');
+  assert.deepEqual(events, ['trial', 'driver']);
+});
+
+test('a toolchain change during deferred AnTT linking invalidates the report', async t => {
+  const { ask, events, proceed } = answerPanel(t, true);
+  const pending = ask();
+  await new Promise(resolve => setImmediate(resolve));
+  fs.appendFileSync(path.join(process.env.PROOFLINE_TOOLCHAIN!, 'goal-reader'), 'replacement');
+  proceed();
+  const result = await pending;
+  assert.match(result.status, /inputs changed/);
+  assert.deepEqual(result.goals, []);
+  assert.deepEqual(events, ['trial', 'driver']);
+});

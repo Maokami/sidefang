@@ -29,6 +29,7 @@ local function preview(view, add)
     add((scope.owner or 'Owner unknown') .. ' · ' .. (scope.field or 'Field unknown'), 'Title')
   end
   add(view.where .. (view.revision and ' · revision ' .. view.revision or ''), 'Comment')
+  if view.original then add('Selected hole · ' .. view.original, 'Title') end
   add('⊢ ' .. (view.claim or (view.revision and 'Claim unavailable' or 'Waiting for the reported goal')), 'Special')
   local cursor
   for i, row in ipairs(view.rows) do
@@ -45,6 +46,7 @@ local function preview(view, add)
   if view.original then add('- ' .. view.original, 'Removed') end
   for _, line in ipairs(vim.split(selected.term, '\n', { plain = true })) do add('+ ' .. line, 'Added') end
   if selected.detail and selected.outcome ~= 'passed' then add(selected.detail, 'DiagnosticWarn') end
+  for _, line in ipairs(selected.observation or {}) do add(line, 'DiagnosticInfo') end
   if state then
     add('Hole context · theorem diagnostic', 'Title')
     for _, binding in ipairs(state.binding) do add('  ' .. binding) end
@@ -54,7 +56,7 @@ local function preview(view, add)
   if view.goal then
     local goal = view.goal
     local source = goal.source
-    local start = add('Generated · ' .. goal.name, 'Title')
+    local start = add('Enclosing answer · ' .. goal.name .. ' · generated', 'Title')
     if view.focus == 'goal' then cursor = start end
     if source then
       add(vim.fs.basename(vim.uri_to_fname(source.uri)) .. ':' .. (source.range.start.line + 1)

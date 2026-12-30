@@ -6,6 +6,7 @@ import { URI } from 'vscode-uri';
 import { crateIndex, holeAt, substitute, theoremVerdict } from './analysis';
 import { dashboard } from './dashboard';
 import { beginReceipt, receiptInputs, type Receipt } from './receipt';
+import { suggestionsAt } from './suggestions';
 import { savedTerm } from './savedTerm';
 import { Compiler } from './compiler';
 import { candidateOutcome, evidence } from './engine/host';
@@ -14,7 +15,7 @@ import type { Graph } from './navigation';
 import { Workbench } from './workbench';
 
 export type SavedQuery = {
-  command: 'goals' | 'context' | 'locate';
+  command: 'goals' | 'context' | 'locate' | 'suggest';
   file: string;
   remaining?: boolean;
   goal?: string;
@@ -117,9 +118,12 @@ function open(root: string, retainWorker: boolean) {
 }
 
 async function read(session: ReturnType<typeof open>, input: SavedQuery) {
-  const { command, remaining = false, goal } = input;
+  const { command, goal } = input;
+  const remaining = command === 'suggest' || input.remaining === true;
   const { root, index, graph, revision, bench, live } = session;
-  const { file, position } = cursor(root, graph, input.file);
+  const { name, file, position } = cursor(root, graph, input.file);
+  if (command === 'suggest' && (file.rt || goal !== undefined || input.remaining !== undefined))
+    throw Error('Suggest expects only the position of an AnTT proof hole');
   // Like editor typing, saved edits should not queue behind a worker still starting.
   const reply = await bench.query(root, graph, file, position, remaining, undefined, live, revision, { live: remaining });
   if (!('focus' in reply) || !reply.timeline)
@@ -129,6 +133,30 @@ async function read(session: ReturnType<typeof open>, input: SavedQuery) {
   const proofState = evidence({ revision: index.revision(), owner: reply.ownerOrdinal }, owner,
     remaining ? 'remaining' : 'generated', reply.detached === false, reply.goals.length);
   if (proofState === 'invalidated') return stale();
+  if (command === 'suggest') {
+    const range = holeAt(file, position, diagnostics.filter(d => d.file === name).map(d => d.diagnostic));
+    if (!live()) return stale();
+    if (!range || reply.detached !== false || !reply.crate)
+      return result(2, 'unavailable', { message: 'Expected one reported hole in an attached crate', diagnostics });
+    const diagnostic = diagnostics.find(d => d.diagnostic.range === range)!.diagnostic;
+    // The local hole gives the actual goal. An enclosing answer can contribute facts only.
+    const generated = await bench.query(root, graph, file, position, false, undefined, live, revision);
+    if (!live()) return stale();
+    const matches = 'focus' in generated && generated.detached === false && generated.owner === reply.owner &&
+      generated.crate === reply.crate && generated.answer === reply.answer
+      ? generated.goals.filter(g => g.name === reply.answer && g.observation && g.proof) : [];
+    const enclosing = matches.length === 1 ? matches[0] : undefined;
+    const hints = suggestionsAt(graph, file, file.doc.offsetAt(range.start), reply.crate,
+      diagnostic.message, enclosing);
+    if (!hints) return result(2, 'unavailable', { message: 'No unambiguous scope for this hole' });
+    const locals = hints.items.filter(item => !('label' in item));
+    return result(0, 'suggestions', {
+      evidence: 'source', scope: 'hole', owner: reply.owner, answer: reply.answer,
+      range, diagnostic: diagnostic.message, context: enclosing ? 'generated' : 'unavailable',
+      locals: locals.slice(0, 32), helpers: hints.helpers.slice(0, 16),
+      truncated: locals.length > 32 || hints.helpers.length > 16,
+    });
+  }
   const focus = reply.focus;
   const atCursor = reply.goals.filter(g => focus.includes(g.name) && g.observation);
   const selected = command === 'goals' ? reply.goals : atCursor;
@@ -231,7 +259,7 @@ export class SavedQueries {
   }
 
   async query(input: SavedQuery, signal?: AbortSignal): Promise<SavedReply> {
-    if (!['goals', 'context', 'locate'].includes(input.command)) throw Error('Expected a read-only query');
+    if (!['goals', 'context', 'locate', 'suggest'].includes(input.command)) throw Error('Expected a read-only query');
     return this.use(input.revision, signal, session => read(session, input));
   }
 

@@ -122,6 +122,12 @@ export function argumentChoice(count: number, uncertain: boolean): ArgumentState
   return argumentTable[2 * count + Number(uncertain)];
 }
 
+export function admitPreview(missing: number, supplied: number, choices: number) {
+  const counts = [missing, supplied, choices];
+  if (!counts.every(n => Number.isSafeInteger(n) && n >= 0)) return false;
+  return batch([['@preview', ...counts.map(String)]])[0] === 'allow';
+}
+
 export function lemmaRanks(rows: { shape: boolean; head: boolean; argument: boolean }[]) {
   return batch(rows.map(({ shape, head, argument }) =>
     ['@rank', ...[shape, head, argument].map(value => value === true ? '1' : '0')])).map(raw => {

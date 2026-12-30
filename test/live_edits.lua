@@ -48,7 +48,7 @@ local function run()
     local check = result.held and result.held.check
     assert(#api.nvim_buf_get_extmarks(buf, api.nvim_create_namespace('sidefang.theorem'), 0, -1, {}) == 0)
     print(vim.json.encode({ name = binder, revision = last, worker = check or 'cold',
-      ms = (now() - start) / 1e6, diagnostic = vim.fn.sha256(diagnostics[1].message), held = result.held }))
+      ms = (now() - start) / 1e6, driver = result.driver, diagnostic = vim.fn.sha256(diagnostics[1].message), held = result.held }))
     return result
   end
   assert(not inspect('known').held)

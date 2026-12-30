@@ -30,6 +30,9 @@ test('agent commands fail closed on bad flags, out-of-crate paths and invalid UT
   assert.equal(run(2, 'goals', 'src/main.rt:1:5').status, 'error');
   for (const where of ['src/main.rt:2:21', 'src/main.rt:1:7', 'src/main.rt:0:1', '../src/main.rt:1:1'])
     assert.equal(run(2, 'context', where).status, 'error');
+  for (const args of [['src/main.rt:2:5'], ['../bad.antt:1:1'], ['proofs/Lib.antt:1:1', '--remaining'],
+    ['proofs/Lib.antt:1:1', '--goal', 'returns']])
+    assert.equal(run(2, 'suggest', ...args).status, 'error');
   assert.equal(run(2, 'verify', '--term', 'wrong').status, 'error');
   assert.equal(run(2, 'verify', '--crate', '.', '--crate', '..').status, 'error');
   assert.equal(run(2, 'try', 'src/main.rt:2:5', '--term', 'bad\nmore').status, 'error');

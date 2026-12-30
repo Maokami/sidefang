@@ -72,3 +72,15 @@ Run this block only when you trust the checkout, tools and local image. A succes
 Look for `status: "verified"`, `proofState: "crate"` and `verified: true` in the first response, then `replayed: true` in the second. Both assume dependency contracts. If verification exits early, inspect the JSON in the printed directory. A changed source or checker can cause `stale`. Review the change and start a new check.
 
 To measure time to first proof, use a fresh machine or disposable profile. Record OS, architecture, Sidefang commit, Node version, pre-existing caches, image and toolchain. Time steps 1–4 from dependency installation through the first successful saved verification. Record installation, preflight, verification and replay separately, including failures. Replaying the check is outside the first-proof time. A warm machine with an installed kit measures only part of this process.
+
+## Repeat the installation test
+
+From a trusted macOS or Linux Git checkout with the prerequisites in steps 1 and 3, run the [same test](../test/first-check.sh) as the [Linux CI job](../.github/workflows/first-check.yml).
+
+```sh
+bash test/first-check.sh
+```
+
+The test exports the current commit without local edits, uses an empty npm cache and downloads the pinned toolchain into a temporary directory. It reuses a local Linux amd64 Debian image when available. A missing image is pulled and stays in Docker. The temporary checkout, npm cache, toolchain and proof reports are removed at exit. Existing Sidefang installations and shell settings stay intact.
+
+The log records the host, commit, Node and npm versions and prior image availability. Each stage reports its duration and cumulative seconds. Read the `verified` total for time to first proof. A successful run also matches the preflight inputs to the saved receipt, repeats the check in a second CLI process and compares both receipts. The test covers the engine under dependency contracts. It excludes getting the repository, installing system tools and starting Docker.

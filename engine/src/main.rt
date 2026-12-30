@@ -227,6 +227,22 @@ fn argument(text: &str) -> Option<u8> {
     Some(argument_choice(count.parse::<usize>().ok()?, flag(uncertain)?))
 }
 
+#[total]
+pub fn admit_preview(missing: usize, supplied: usize, choices: usize) -> bool
+    ensures { result ≡ true ↔ specs.CompletePreview missing supplied choices }
+{
+    0 < missing && missing <= 2 && supplied == missing && choices == 1
+}
+
+fn preview(text: &str) -> Option<bool> {
+    let mut fields = text.split('\t');
+    let missing = fields.next()?.parse::<usize>().ok()?;
+    let supplied = fields.next()?.parse::<usize>().ok()?;
+    let choices = fields.next()?.parse::<usize>().ok()?;
+    if fields.next().is_some() { return None; }
+    Some(admit_preview(missing, supplied, choices))
+}
+
 // Only orders source hints. No rank confers evidence of a successful check.
 #[total]
 pub fn lemma_rank(shape: bool, head: bool, argument: bool) -> u8
@@ -585,6 +601,10 @@ fn answer(line: &str) {
         if line == "@bundle" { println!("fresh"); } else { println!("0"); }
         return;
     };
+    if query == "@preview" {
+        if let Some(true) = preview(candidates) { println!("allow"); } else { println!("deny"); }
+        return;
+    }
     if query == "@argument" {
         if let Some(state) = argument(candidates) { println!("{state}"); } else { println!("invalid"); }
         return;

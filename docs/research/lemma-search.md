@@ -4,7 +4,7 @@
 
 ## Try it in Neovim
 
-1. Put the cursor on an AnTT hole in a Rattle answer. Run `:RattleGoals!` to obtain a diagnostic against this revision.
+1. Put the cursor on an AnTT hole in a Rattle answer. Run `:RattleGoals` to load generated facts for the answer, then `:RattleGoals!` to obtain the diagnostic for the hole on the same revision.
 2. Press `\L` or run `:RattleSuggest`. The menu starts with visible local bindings. Helpers follow with a source location and a reason. `:RattleSuggest!` jumps to a declaration without a trial. Use Ctrl-O to return.
 3. Choose a term in the ordinary menu. Edit any `_` placeholders and confirm to **preview** it. Cancel to leave the buffer unchanged. Only this explicit preview asks the checker about the application. An optional [application observer](../../research/application/README.md) may explain why a term fits one hole while another remains open.
 4. Inspect the proposed edit. Use `:RattleTry!` to check again and apply a passing term in memory. A separate saved crate check is required for a saved verdict.
@@ -63,7 +63,19 @@ A run with the [new choice rule](https://github.com/Maokami/sidefang/issues/126)
 
 When the goal identifies a projection from a uniquely scoped fact, the menu can now show `is_empty now.bytes.now _` and explain the projection. The final underscore records a missing proof. A separate `arithmeticTrial` offers `is_empty now.bytes.now omega` for preview. This option requires one remaining final premise, an explicit natural-number comparison tied to a supplied natural or list length, and no ambiguity in the local context. Choosing the suggestion opens the usual editable preview. It never applies an edit by itself.
 
-On a rerun of these three cases, retrieval stayed at 3/3 and the regular templates still passed 1/8. The one additional arithmetic preview passed the temporary check. It coincided with the complete loop reference, so the harness ran that expression once and recorded both roles. The recursive template still has two blanks. Inferring a composition such as `ap keys known.in-None.is` remains open. These are the same small examples, with no evidence of a general success rate.
+On a rerun of these three cases, retrieval stayed at 3/3 and the regular templates still passed 1/8. The one additional arithmetic preview passed the temporary check. It coincided with the complete loop reference, so the harness ran that expression once and recorded both roles. In that run the recursive template still had two blanks and no composition preview. These are the same small examples, with no evidence of a general success rate.
+
+### Use one equality from the enclosing answer
+
+In `set/tree`, replace the expression inside `sym (...)` in `proofs/Lib.antt` on line 105 with `?probe`. The hole calls for an equality about membership. The generated answer also contains a fact that the input is empty. The menu keeps `same_keys _ _` intact and adds a separate `compositionTrial` of `same_keys known.args.key (ap keys known.in-None.is)`. This maps the branch equality through `keys` and then uses the helper at the requested key. The [Neovim rehearsal](../../test/compose_live.lua) and [saved CLI](../cli.md#inspect-a-saved-hole) exercise the same candidate. The CLI can request both compiler trials. The menu reads only already loaded facts.
+
+[Search](../../proofSearch.ts) handles a narrow shape. It requires a single binder, explicit imports, a matching field on both endpoints, and one usable equality from a directly nested record field. It checks up to 64 facts of at most 4,096 code units each. Duplicates, ambiguous bindings, missing locations and incomplete equality parses withhold the composition. [The rule for authorizing a preview](../self-development.md#one-new-rule-two-independent-checks) covers the supplied counts. The checker decides whether the expression works.
+
+### Measure a saved repair
+
+[The expanded study](https://github.com/Maokami/sidefang/issues/130) adds four upstream expressions, selected before running the new search, to the three original tasks. `ended` uses an effect proof, `inputs/variable` needs several projections, `reopen` uses a file operation and `steps` uses a record helper. This is a diagnostic sample from one upstream repository. The original tasks influenced the design.
+
+The harness masks each expression, asks for saved suggestions, compares them with local search and tries the top three templates plus any separate previews. It marks reference expressions independently and tries identical terms only once. In replay mode it writes the first passing **proposed** expression to a separate copy of the crate, verifies it and replays the receipt in a fresh session. A reference supplied only by the harness cannot count as a repair. For instance, the new search ranked `at_zero` first but failed to complete its application. The reference passed at the same hole.
 
 ### Reproduce
 
@@ -71,7 +83,9 @@ Apple M4, Node 26.0.0, Docker Linux amd64, Rattle `3237c1496`, 2026-12-30. Run f
 
 ```sh
 npm run build
-node dist/test/lemmaSearchLive.js
+SIDEFANG_LEMMA_REPLAY=1 node dist/test/lemmaSearchLive.js
 ```
 
-[The replay](../../test/lemmaSearchLive.ts) uses one initial diagnostic per case, then one search and 100 repeated searches with the same graph and diagnostic. Search times include scope analysis, source matching, Rattle ordering and construction of result rows. They exclude compiler startup, graph creation, the temporary checks, transport and drawing. The first diagnostic is timed separately. Machine load can affect both measurements. Every temporary check uses the same revision token and the harness checks that the saved proof still contains the hole.
+[The replay](../../test/lemmaSearchLive.ts) uses one initial diagnostic per case, then one search and 100 repeated searches with the same graph and diagnostic. Search times include scope analysis, source matching, Rattle ordering and construction of result rows. They exclude compiler startup, graph creation, the temporary checks, transport and drawing. The first diagnostic is timed separately. Machine load can affect both measurements. Every temporary check uses a revision token for the masked file. After the independent saved checks, the harness requests the current token again and requires unchanged source bytes and the same hole diagnostics before any remaining attempts.
+
+Pass one or more task names to run a subset. Omit `SIDEFANG_LEMMA_REPLAY` to measure temporary checks only. The per-case clock starts just before the initial diagnostic, after exporting and masking the source. It includes subsequent saved queries, repeated searches and temporary attempts. In replay mode, `verifiedMs` measures to first successful saved verification and `replayedMs` through the second check. Missing `repair` in this mode means none of the proposals made it to a saved result. `elapsedMs` includes the rest of the attempts and the reference control.

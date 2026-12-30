@@ -5,7 +5,7 @@ import { Compiler, driverProject, sameProject, snapshot } from './compiler';
 import { sameSnapshot } from './workspace';
 import { focus, operationAt, type Graph } from './navigation';
 import { containsCursor, operations, operationAtCursor, stepAnchor, stepIndex, stepsFor, type Operation } from './operations';
-import { Observations } from './observations';
+import { Observations, uniqueRows } from './observations';
 import { scaffold } from './scaffold';
 import { answerFields, fieldAt } from './proofRefs';
 import { projectionCompletions } from './proofContext';
@@ -73,7 +73,7 @@ export class Workbench {
     };
     const { owner, name, prefix, at, field } = selected;
     const doc = owner.file.doc;
-    const typed = this.steps(root, graph, options.cachedOnly)
+    const lookup = () => this.steps(root, graph, options.cachedOnly)
       .then(({ rows, driver }) => {
         const steps = rows.at(-1) === 'ok' ? stepsFor(rows, name, owner) : [];
         const hit = file.rt && !file.inProof(at) && /\S/.test(file.text[at] ?? '')
@@ -81,15 +81,22 @@ export class Workbench {
         return { rows, driver, steps, hit };
       })
       .catch(() => ({ rows: [], driver: 'unavailable', steps: [], hit: undefined }));
-    // Queue the independent trial beside the driver. Recheck before dispatch
-    // so an already superseded request never starts a second process.
-    const trial = Promise.resolve().then(() => {
-      if (!current()) return;
-      const line = typed.then(({ hit }) => field?.name ?? (hit?.range.start.line ?? position.line) + 1);
-      return this.trials.query(root, graph.files, name, prefix, remaining, line, panel, options.cachedOnly, options.live);
-    });
-    const [{ rows, driver, steps, hit }, result] = await Promise.all([typed, trial]);
-    if (!result) return { status: 'Sources changed, retry', goals: [] };
+    // An AnTT answer already names its field. With no outstanding goals the
+    // typed driver cannot add operation links to the remaining-mode diagnostic.
+    let typed: ReturnType<typeof lookup> | undefined;
+    const check = () => typed ??= lookup();
+    const line = field && remaining ? async (hasGoals: boolean) => {
+      if (hasGoals && current()) await check();
+      return field.name;
+    } : check().then(({ hit }) => field?.name ?? (hit?.range.start.line ?? position.line) + 1);
+    // Recheck before dispatch so superseded requests never start a second process.
+    await Promise.resolve();
+    if (!current()) return { status: 'Sources changed, retry', goals: [] };
+    const result = await this.trials.query(root, graph.files, name, prefix, remaining, line, panel,
+      options.cachedOnly, options.live);
+    const { rows, driver, steps, hit } = typed ? await typed : {
+      rows: [], driver: this.compiler ? 'configured' : 'disabled', steps: [], hit: undefined,
+    };
     if (!current()) return { status: 'Sources changed, retry', goals: [] };
     if (rows.at(-1) === 'ok') {
       const checked = this.checked;
@@ -193,6 +200,19 @@ export class Workbench {
 
   // Only explicit goal requests start trials. Ordinary LSP completion and
   // hover can consume a completed, still matching generation.
+  async cachedAnswer(root: string, graph: Graph, file: Source, position: Position, crate: string) {
+    const selected = target(root, graph, file, position);
+    if (!selected?.field?.binder || selected.at < selected.field.expression) return;
+    const { name, prefix, field, owner } = selected;
+    const reply = await this.trials.query(root, graph.files, name, prefix, false, field.name, undefined, true);
+    if (reply.detached !== false || reply.crate !== crate || reply.goals.length !== 1 || !reply.timeline) return;
+    const doc = owner.file.doc;
+    const scope = { start: doc.positionAt(owner.fn.at), end: doc.positionAt(owner.fn.until + 1) };
+    const [goal] = reply.goals;
+    if (goal.name === field.name && !goal.missingSource && uniqueRows(scope, reply.timeline).get(field.name)?.line === goal.line)
+      return { name: field.name, proof: field.loc, facts: goal.facts };
+  }
+
   async projections(root: string, graph: Graph, file: Source, position: Position) {
     if (file.rt || !file.doc.uri.includes('/proofs/')) return;
     const selected = target(root, graph, file, position);

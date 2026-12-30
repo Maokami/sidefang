@@ -249,7 +249,8 @@ local function suggestions()
   api.nvim_set_current_buf(buf)
   api.nvim_buf_set_name(buf, vim.fn.tempname() .. '.antt')
   api.nvim_buf_set_lines(buf, 0, -1, false, { '?goal' })
-  local client = { id = 24, offset_encoding = 'utf-16', attached_buffers = { [buf] = true } }
+  local peer = api.nvim_create_buf(false, true)
+  local client = { id = 24, offset_encoding = 'utf-16', attached_buffers = { [buf] = true, [peer] = true } }
   vim.lsp.get_clients = function() return { client } end
   local select, input = vim.ui.select, vim.ui.input
   local issued, send
@@ -258,6 +259,19 @@ local function suggestions()
       reply(nil, { revision = 7, items = { {
         label = 'empty', application = 'empty h.items _', detail = 'Source', missing = 1,
         arithmeticTrial = 'empty h.items omega',
+      }, {
+        label = 'collect', application = 'collect h.key _', missing = 1,
+        signature = '(key : Key) → left ≡ right → A', detail = 'Full source detail',
+        uri = vim.uri_from_bufnr(buf), range = { start = { line = 13 } },
+        arguments = {
+          { index = 1, name = 'key', value = 'h.key', reason = 'goal projection' },
+          { index = 2, value = '_', reason = 'no match' },
+        },
+        compositionTrial = 'collect h.key (ap f h.eq)',
+      }, {
+        label = 'other', application = 'other _', missing = 1,
+        signature = 'A → B', detail = 'Other helper', uri = vim.uri_from_bufnr(buf), range = { start = { line = 5 } },
+        arguments = { { index = 1, value = '_', reason = 'ambiguous' } },
       } } })
     else
       assert(method == 'proofline/try')
@@ -266,19 +280,37 @@ local function suggestions()
     end
     return true
   end
+  local selected = 2
   vim.ui.select = function(items, options, choose)
-    assert(#items == 2 and options.format_item(items[1]):find('fill 1', 1, true))
+    assert(#items == 5 and options.format_item(items[1]):find('fill 1', 1, true))
     assert(options.format_item(items[2]):find('arithmetic trial', 1, true))
-    choose(items[2])
+    local plain = options.format_item(items[3])
+    assert(plain:find('collect h.key _', 1, true) and plain:find('arg 1 (key)', 1, true))
+    assert(plain:find('goal projection', 1, true) and plain:find('arg 2', 1, true) and plain:find('no match', 1, true))
+    assert(plain:find('Source line 14', 1, true) and plain:find('left ≡ right', 1, true))
+    local proposed = options.format_item(items[4])
+    assert(proposed:find('composition trial', 1, true) and proposed:find('unchecked', 1, true))
+    assert(options.format_item(items[5]):find('ambiguous', 1, true))
+    choose(items[selected])
   end
   vim.ui.input = function(options, done)
-    assert(options.default == 'empty h.items omega')
+    assert(options.default == (selected == 2 and 'empty h.items omega' or 'collect h.key (ap f h.eq)'))
     send = done
   end
   require('sidefang.try').run(buf, { args = '', suggest = true })
   assert(not issued and send)
   send('empty h.items omega')
   assert(issued.term == 'empty h.items omega' and issued.revision == 7 and issued.apply == false)
+  selected, issued, send = 4, nil, nil
+  require('sidefang.try').run(buf, { args = '', suggest = true })
+  assert(not issued and send)
+  send('collect h.key (ap f h.eq)')
+  assert(issued.term == 'collect h.key (ap f h.eq)' and issued.revision == 7 and issued.apply == false)
+  issued, send = nil, nil
+  require('sidefang.try').run(buf, { args = '', suggest = true })
+  api.nvim_buf_set_lines(peer, 0, -1, false, { 'changed' })
+  send('collect h.key (ap f h.eq)')
+  assert(not issued, 'an open suggestion prompt must expire when a peer changes')
   assert(api.nvim_get_current_line() == '?goal')
   vim.ui.select, vim.ui.input = select, input
 end

@@ -22,6 +22,12 @@ cd "$SIDEFANG_WORKSPACE/tests/programs/vec/app"
 
 The example uses the pinned upstream checkout. For your own program, run in the crate directory or add `--crate DIR`. A file name is relative to that directory. Input lines and columns start at **1** and columns count UTF-16 code units. JSON location ranges use LSP coordinates with **zero-based** lines and UTF-16 characters, excluding the end. The separate goal `line` is one-based, with zero for an unlocated goal.
 
+## Inspect a saved hole
+
+Run `"$sf" suggest proofs/Lib.antt:105:27` at a reported AnTT hole. This example assumes the masked [set/tree proof](research/lemma-search.md). Use the actual location in your saved file. Omit `--remaining` and `--goal`. The command asks the checker for the hole diagnostic and queries the enclosing answer for generated facts. This can take two trials.
+
+On success, `status: "suggestions"` describes **unchecked source hints**. Read `diagnostic` for the selected hole, `answer` for its enclosing field and `context` for availability of matching generated facts. Inspect up to 32 `locals` and 16 ranked `helpers`. Check `truncated` before treating either list as complete. Each helper keeps its `application`, `arguments` with reasons, declaration and count of `missing` arguments. An optional `arithmeticTrial` or `compositionTrial` is a separate expression you can submit to `try`. No candidate runs automatically. A missing or ambiguous diagnostic can yield `unavailable`.
+
 ## Print a client configuration
 
 Run `"$sf" mcp-config --client copilot --crate "$PWD"` from the crate. Choose `copilot`, `vscode` or `claude` and add `--checks` for opt-in temporary and saved checks. This command prints [host-specific JSON](agent-hosts.md) on success and leaves the host settings alone. Check the exit code before importing it.

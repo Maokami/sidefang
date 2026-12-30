@@ -53,9 +53,6 @@ local function overlay(result, params, encoding)
   return { '-' .. line, '+' .. line:sub(1, left) .. params.term .. line:sub(right + 1) }
 end
 
-local outcomes = {
-  fits = 'Fits selected hole only', goals = 'Unfinished term', refused = 'Term refused', undecided = 'Inconclusive',
-}
 local reports = {
   otherHoles = 'Only other holes reported', atCandidate = 'Diagnostic at candidate', inconclusive = 'Inconclusive',
 }
@@ -81,16 +78,7 @@ local function evidence(lines, result)
     if result.claim then add('Current hole · ' .. result.claim) end
     return
   end
-  add('Local checker · ' .. (outcomes[app.kind] or 'Inconclusive'))
-  if app.reason then add(app.reason) end
-  for _, goal in ipairs(app.before or {}) do add('Before · ' .. goal.claim) end
-  if app.kind == 'goals' then
-    for _, goal in ipairs(app.after) do
-      add('After' .. (goal.name and ' ?' .. goal.name or '') .. ' · ' .. goal.claim)
-    end
-  end
-  if app.expected then add('Expected · ' .. app.expected) end
-  if app.actual then add('Found · ' .. app.actual) end
+  require('sidefang.application')(app, add, true)
 end
 
 function M.setup(buf, client)
