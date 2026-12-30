@@ -494,7 +494,14 @@
         "helpers": { "type": "array", "maxItems": 16, "items": { "$ref": "#/$defs/helper" } }
       },
       "if": { "properties": { "context": { "const": "unavailable" } } },
-      "then": { "properties": { "helpers": { "items": { "properties": { "compositionTrial": false } } } } }
+      "then": {
+        "properties": {
+          "helpers": { "items": { "properties": {
+            "compositionTrial": false,
+            "arguments": { "items": { "properties": { "reason": { "not": { "const": "generated equality" } } } } }
+          } } }
+        }
+      }
     },
     "helper": {
       "type": "object", "additionalProperties": false,
@@ -512,7 +519,7 @@
             "properties": {
               "index": { "type": "integer", "minimum": 1, "maximum": 8 },
               "name": { "type": "string" }, "value": { "type": "string" },
-              "reason": { "enum": ["local type", "goal projection", "no match", "ambiguous", "incomplete"] }
+              "reason": { "enum": ["local type", "goal projection", "generated equality", "no match", "ambiguous", "incomplete"] }
             }
           }
         }
