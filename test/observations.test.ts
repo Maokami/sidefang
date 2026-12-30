@@ -4,7 +4,7 @@ import { TextDocument } from 'vscode-languageserver-textdocument';
 import { ProofGoals } from '../goals';
 import { scan } from '../language';
 import { index } from '../navigation';
-import { Observations } from '../observations';
+import { Observations, uniqueRows } from '../observations';
 import { Workbench } from '../workbench';
 
 const context = { revision: 3, crate: 'app', owner: 'f', file: 'src/main.rt', mode: 'generated' } as const;
@@ -38,6 +38,23 @@ test('missing lines, out-of-scope and duplicate names cannot acquire an identity
     assert.equal(observations.record(context, scope, rows).size, 0);
     assert(!observations.matches(3, 'f', goal.name, id));
   }
+});
+
+test('owner boundaries are inclusive and unknown rows still compete in the complete timeline', () => {
+  const rows = [
+    { name: 'first', line: 2 }, { name: 'before', line: 1 }, { name: 'last', line: 6 },
+    { name: 'after', line: 7 }, { name: 'fraction', line: 3.5 }, { name: 'unlocated', line: 0 },
+    { name: 'unknown', line: NaN }, { name: '', line: 4 }, goal, { ...goal, missingSource: true },
+  ];
+  assert.deepEqual([...uniqueRows(scope, rows)], [
+    ['first', { line: 2, occurrence: 1 }], ['last', { line: 6, occurrence: 3 }],
+  ]);
+  assert.equal(uniqueRows({ ...scope, start: { line: -1, character: 0 } }, rows).size, 0);
+  assert.equal(uniqueRows({ start: scope.end, end: scope.start }, rows).size, 0);
+  const many = Array.from({ length: 3500 }, (_, i) => ({ name: 'other-' + i, line: 4 }));
+  const split = uniqueRows(scope, [goal, ...many, { ...goal, line: 0 }]);
+  assert.equal(split.size, many.length);
+  assert(!split.has(goal.name));
 });
 
 test('a unique line-only obligation round trips across source and answer, ambiguous and stale replies do not', async () => {

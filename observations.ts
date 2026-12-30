@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
+import { admitOccurrences } from './engine/host';
 import type { Range } from 'vscode-languageserver/node';
 
 type Context = {
@@ -19,15 +20,15 @@ export type Observation = Context & {
 
 export function uniqueRows(scope: Range, rows: Row[]) {
   const unique = new Map<string, { line: number; occurrence: number }>();
-  const seen = new Set<string>();
-  rows.forEach(({ name, line, missingSource }, i) => {
-    if (seen.has(name)) {
-      unique.delete(name);
-      return;
-    }
-    seen.add(name);
-    if (!name || missingSource || line <= scope.start.line || line > scope.end.line + 1) return;
-    unique.set(name, { line, occurrence: i + 1 });
+  // Count the complete timeline before filtering. Even an unlocated duplicate
+  // prevents the located row from identifying a unique source occurrence.
+  const counts = new Map<string, number>();
+  for (const { name } of rows) counts.set(name, (counts.get(name) ?? 0) + 1);
+  const decisions = admitOccurrences(scope.start.line, scope.end.line + 1, rows.map(row => ({
+    count: counts.get(row.name)!, sourced: !row.missingSource, line: row.line,
+  })));
+  rows.forEach(({ name, line }, i) => {
+    if (name && decisions[i]) unique.set(name, { line, occurrence: i + 1 });
   });
   return unique;
 }

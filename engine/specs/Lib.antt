@@ -117,6 +117,15 @@ pub competing-previews : (missing supplied choices : ℕ) → 1 < choices →
   ¬ (CompletePreview missing supplied choices)
 competing-previews missing supplied choices several admitted = omega admitted.3
 
+-- Compiler lines start at one. Owner rows use a zero-based half-open interval.
+abbrev pub LocatedOccurrence : ℕ → Bool → ℕ → ℕ → ℕ → Type 0
+LocatedOccurrence count sourced line lower upper =
+  (count ≡ 1) × (sourced ≡ true) × (lower < line) × (line ≤ upper)
+
+pub competing-occurrences : (count : ℕ) (sourced : Bool) (line lower upper : ℕ) →
+  1 < count → ¬ (LocatedOccurrence count sourced line lower upper)
+competing-occurrences count sourced line lower upper several admitted = omega admitted.0
+
 abbrev pub lemma_rank : Bool → Bool → Bool → ℕ
 lemma_rank shape head argument =
   cond shape (cond argument 5 4) (cond head (cond argument 3 2) (cond argument 1 0))

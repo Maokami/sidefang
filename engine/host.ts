@@ -128,6 +128,15 @@ export function admitPreview(missing: number, supplied: number, choices: number)
   return batch([['@preview', ...counts.map(String)]])[0] === 'allow';
 }
 
+export function admitOccurrences(lower: number, upper: number,
+    rows: { count: number; sourced: boolean; line: number }[]) {
+  const valid = (n: number) => Number.isInteger(n) && n >= 0 && n <= 0xffffffff;
+  if (!valid(lower) || !valid(upper)) return rows.map(() => false);
+  return batch(rows.map(({ count, sourced, line }) =>
+    ['@occurrence', valid(count) ? String(count) : '0', sourced === true ? '1' : '0',
+      valid(line) ? String(line) : '0', String(lower), String(upper)])).map(raw => raw === 'allow');
+}
+
 export function lemmaRanks(rows: { shape: boolean; head: boolean; argument: boolean }[]) {
   return batch(rows.map(({ shape, head, argument }) =>
     ['@rank', ...[shape, head, argument].map(value => value === true ? '1' : '0')])).map(raw => {
