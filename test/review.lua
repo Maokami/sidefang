@@ -14,6 +14,7 @@ local function check()
   vim.cmd('noautocmd setlocal filetype=antt')
   local source, buf = api.nvim_get_current_win(), api.nvim_get_current_buf()
   local peer = api.nvim_create_buf(true, false)
+  api.nvim_buf_set_name(peer, dir .. '/proofs/Peer.antt')
   local client = { id = 90, offset_encoding = 'utf-16', attached_buffers = { [buf] = true, [peer] = true } }
   local start = first:find('?', 1, true) - 1
   local pos = vim.str_utfindex(first, 'utf-16', start)
@@ -169,6 +170,13 @@ local function check()
   moved(nil, response('passed', true))
   unchanged()
   vim.fn.writefile({ vim.json.encode(proposals) }, path)
+  local external = apply()
+  vim.fn.writefile({ 'external answer' }, proof)
+  external(nil, response('passed', true))
+  unchanged()
+  assert(vim.fn.readfile(proof)[1] == 'external answer')
+  vim.fn.writefile({ first }, proof)
+  vim.cmd('noautocmd edit!')
   local peerReply = apply()
   api.nvim_buf_set_lines(peer, 0, -1, true, { 'new input' })
   peerReply(nil, response('passed', true))
@@ -227,12 +235,13 @@ local function check()
   api.nvim_set_current_win(source)
   vim.cmd.write()
   api.nvim_set_current_win(panel)
-  contains('Saved · press v')
+  contains('Unsaved')
   keys('r')
   assert(#requests == count)
   keys('v')
   assert(#requests == count and notice:find('save'))
-  vim.bo[peer].modified = false
+  api.nvim_buf_call(peer, function() vim.cmd.write() end)
+  contains('Saved · press v')
   keys('v')
   local req = requests[#requests]
   assert(req.params.action == 'verify')
@@ -240,6 +249,17 @@ local function check()
     dependencies = 'contracts', receipt = req.params.expected, replayed = false }
   req.done(nil, { schema = 'sidefang.review.v1', verified = true, result = result })
   contains('Verified · saved crate')
+  for _, head in ipairs({ 'other', vim.NIL }) do
+    local input = vim.ui.input
+    vim.ui.input = function(_, cb) cb(dir .. '/base') end
+    keys('b')
+    vim.ui.input = input
+    requests[#requests].done(nil, { schema = 'sidefang.review.v1', head = head, toolchain = 'checker-digest' })
+    contains('no current verdict')
+    keys('v')
+    requests[#requests].done(nil, { schema = 'sidefang.review.v1', verified = true, result = result })
+    contains('Verified · saved crate')
+  end
   keys('r')
   req = requests[#requests]
   assert(req.params.action == 'replay' and req.params.previous == result)

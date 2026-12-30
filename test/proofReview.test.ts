@@ -420,3 +420,15 @@ test('review binds an edited proof to the saved crate and independently replays 
   assert.equal((await run(view.expected)).status, 'stale');
   assert.equal(verify.mock.callCount(), 3);
 });
+
+test('a late contract change survives the review panel limit and repeated identical clauses', async t => {
+  const { base, head } = fixture(t);
+  const prefix = Array.from({ length: 45 }, (_, i) => 'fn sample' + i + '() ensures { true } {}\n').join('');
+  write(base, 'src/lib.rt', prefix + code);
+  write(head, 'src/lib.rt', prefix + code.replace('x < 8', 'x < 9'));
+  const diff = await compareReview(base, head);
+  assert.equal(diff.truncated, false);
+  assert.deepEqual(diff.rows?.map(row => [row.sign, row.text]), [
+    ['-', 'requires limit { x < 8 }'], ['+', 'requires limit { x < 9 }'],
+  ]);
+});

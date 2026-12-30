@@ -6,7 +6,7 @@ import { focus, type Graph } from './navigation';
 import { fieldAt } from './proofRefs';
 import { projectedSources, sha256 } from './proofIdentity';
 import { checkerIdentity, readReceipt, receiptInputs, receiptSchema, type Receipt } from './receipt';
-import { reviewProofs } from './proofReview';
+import { changedClauses, reviewProofs } from './proofReview';
 import { SavedQueries } from './savedQueries';
 import { reviewMatches } from './engine/host';
 
@@ -75,15 +75,8 @@ export async function compareReview(base: string, root: string) {
   const view = await reviewProofs(base, root);
   if (!('contracts' in view) || !view.contracts) return { schema: reviewVersion,
     status: view.status, comparison: 'unknown', unknowns: view.unknowns };
-  const rows = [];
-  let count = 0;
-  for (const { file, base, head } of view.contracts) {
-    for (const [sign, items] of [['-', base], ['+', head]] as const)
-      for (const item of items) {
-        if (++count <= 40) rows.push({ file, sign, line: item.range.start.line + 1, text: item.text, clipped: item.clipped });
-      }
-  }
+  const changed = view.contracts.flatMap(changedClauses);
   return { schema: reviewVersion, status: view.status, comparison: view.comparison,
-    unknowns: view.unknowns, base: view.base.revision, head: view.head.revision,
-    rows, truncated: count > rows.length, coverage: view.coverage };
+    unknowns: view.unknowns, base: view.base.revision, head: view.head.revision, toolchain: view.toolchain,
+    rows: changed.slice(0, 40), truncated: changed.length > 40, coverage: view.coverage };
 }

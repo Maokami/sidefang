@@ -22,7 +22,11 @@ local function run()
     return table.concat(api.nvim_buf_get_lines(scratch, 0, -1, false), '\n')
   end
   local function wait(text)
-    local ok = vim.wait(360000, function() return contents() == 'closed' or contents():find(text, 1, true) ~= nil end)
+    local ok = vim.wait(360000, function()
+      local value = contents()
+      return value == 'closed' or value:find('No saved verification', 1, true)
+        or value:find('No unique generated context', 1, true) or value:find(text, 1, true) ~= nil
+    end)
     assert(ok and contents():find(text, 1, true), contents())
     print(text)
   end
@@ -52,6 +56,7 @@ local function run()
   vim.cmd('normal r')
   wait('Replayed · fresh verification passed')
   print(contents())
+  vim.cmd('normal q')
 end
 local ok, err = xpcall(run, debug.traceback)
 if not ok then print(err); vim.cmd('cquit!') end

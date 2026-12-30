@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { configureEnvironment } from '../analysis';
-import { reviewProofs } from '../proofReview';
+import { changedClauses, reviewProofs } from '../proofReview';
 
 type Review = Awaited<ReturnType<typeof reviewProofs>>;
 type Inputs = { base: string; head: string; crate: string };
@@ -84,30 +84,6 @@ function literal(s: string) {
   return s.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\x60]/gu, c => '\\u{' + c.codePointAt(0)!.toString(16) + '}');
 }
 
-// Match unchanged clauses in source order, including repeats. Each inventory has at most 500 rows.
-function contractLines({ file, base, head }: Report['contracts'][number]) {
-  const common = Array.from({ length: base.length + 1 }, () => new Uint16Array(head.length + 1));
-  for (let i = base.length - 1; i >= 0; i--) {
-    for (let j = head.length - 1; j >= 0; j--) {
-      common[i][j] = base[i].sha256 === head[j].sha256
-        ? 1 + common[i + 1][j + 1] : Math.max(common[i + 1][j], common[i][j + 1]);
-    }
-  }
-  const lines = [];
-  let i = 0, j = 0;
-  while (i < base.length || j < head.length) {
-    if (base[i]?.sha256 === head[j]?.sha256) {
-      i++; j++;
-      continue;
-    }
-    const remove = j === head.length || (i < base.length && common[i + 1][j] >= common[i][j + 1]);
-    const row = remove ? base[i++] : head[j++];
-    lines.push((remove ? '- ' : '+ ') + file + ':' + (row.range.start.line + 1) +
-      '  ' + row.text + (row.clipped ? ' …' : ''));
-  }
-  return lines;
-}
-
 export function summary(report: Report) {
   const { crate, base, head, verification, unknowns } = report;
   const lines = [
@@ -127,7 +103,8 @@ export function summary(report: Report) {
       return '  ' + label + '  ' + a.key;
     }),
     'Contract text changes (' + report.contracts.length + ' files)',
-    ...report.contracts.flatMap(contractLines),
+    ...report.contracts.flatMap(changedClauses).map(row =>
+      row.sign + ' ' + row.file + ':' + row.line + '  ' + row.text + (row.clipped ? ' …' : '')),
     'Other changed paths including outside the crate (' + report.otherPaths.total + ', first 30)',
     ...report.otherPaths.sample.map(file => '  ' + file),
   ];

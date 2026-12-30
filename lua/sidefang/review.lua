@@ -19,6 +19,11 @@ local function read(path)
   if data and #data == stat.size then return data end
 end
 
+local function disk_stamp(buf)
+  local st = uv.fs_lstat(api.nvim_buf_get_name(buf))
+  if st then return { st.type, st.dev, st.ino, st.size, st.mtime, st.ctime } end
+end
+
 local function proposals(data)
   local rows = vim.json.decode(data)
   if type(rows) ~= 'table' or not vim.islist(rows) or #rows < 1 or #rows > 8 then return end
@@ -48,6 +53,7 @@ local function open(buf, client, path)
     return vim.notify('Sidefang · expected a regular JSON file up to 256 KiB with 1–8 distinct {id, term} proposals')
   end
   local source, tick = api.nvim_get_current_win(), api.nvim_buf_get_changedtick(buf)
+  local proof_disk = disk_stamp(buf)
   local cursor, stamps = api.nvim_win_get_cursor(source), inputs(client)
   local origin = vim.lsp.util.make_position_params(source, client.offset_encoding)
   local view = { buf = api.nvim_create_buf(false, true), selected = 1, rows = rows,
@@ -92,6 +98,7 @@ local function open(buf, client, path)
   local function current()
     return not closed and owns() and api.nvim_win_is_valid(source) and api.nvim_win_get_buf(source) == buf
       and api.nvim_buf_get_changedtick(buf) == tick and (view.applied or vim.deep_equal(cursor, api.nvim_win_get_cursor(source)))
+      and vim.deep_equal(proof_disk, disk_stamp(buf))
       and origin.textDocument.uri == vim.uri_from_bufnr(buf)
       and vim.lsp.get_clients({ bufnr = buf, id = client.id })[1] == client
       and vim.deep_equal(stamps, inputs(client))
@@ -152,7 +159,12 @@ local function open(buf, client, path)
         vim.lsp.util.apply_text_edits({ reply.edit }, buf, client.offset_encoding)
         if not state.expected then return close('Applied in this buffer · save and verify separately') end
         tick, stamps = api.nvim_buf_get_changedtick(buf), inputs(client)
-        view.appliedText = api.nvim_buf_get_lines(buf, 0, -1, true)
+        view.appliedText = {}
+        for other in pairs(stamps) do
+          if vim.bo[other].modified then
+            view.appliedText[other] = api.nvim_buf_get_lines(other, 0, -1, true)
+          end
+        end
         view.applied = { selected = state.selected, scope = state.scope, expected = state.expected }
         view.context, view.rows, view.goal, view.diff, view.applying = nil, nil, nil, nil, nil
         rows, data = nil, nil
@@ -247,6 +259,10 @@ local function open(buf, client, path)
       request('sidefang/review', { textDocument = origin.textDocument, action = 'compare',
         base = vim.fn.fnamemodify(base, ':p') }, 'Comparing saved sources…', function(result)
         if result.schema ~= schema then return close(stale) end
+        if view.applied and (result.head ~= view.applied.expected.sources
+          or result.toolchain ~= view.applied.expected.toolchain) then
+          view.receipt, view.status = nil, 'Saved inputs differ or are unknown · no current verdict'
+        end
         view.diff, view.focus = result, 'base'
       end)
     end)
@@ -277,14 +293,20 @@ local function open(buf, client, path)
   end
   map('v', function() verify(false) end, 'Verify saved review')
   map('r', function() verify(true) end, 'Replay saved verification')
-  api.nvim_create_autocmd('BufWritePost', { group = group, buffer = buf, callback = function()
-    if not view.applied then return end
+  api.nvim_create_autocmd('BufWritePost', { group = group, callback = function(e)
+    if not view.applied or not stamps[e.buf] then return end
     -- A successful :write advances changedtick even without a text edit.
-    if not vim.deep_equal(view.appliedText, api.nvim_buf_get_lines(buf, 0, -1, true)) then return invalidate() end
-    tick = api.nvim_buf_get_changedtick(buf)
-    if stamps[buf] then stamps[buf][2] = tick end
+    local written = api.nvim_buf_get_changedtick(e.buf)
+    if written ~= stamps[e.buf][2] and not vim.deep_equal(view.appliedText[e.buf],
+      api.nvim_buf_get_lines(e.buf, 0, -1, true)) then return invalidate() end
+    if e.buf == buf then tick, proof_disk = written, disk_stamp(buf) end
+    stamps[e.buf][2] = written
     if current() then
-      view.status, view.receipt, view.diff = 'Saved · press v to verify', nil, nil
+      local status = 'Saved · press v to verify'
+      for other in pairs(stamps) do
+        if vim.bo[other].modified then status = 'Unsaved · save all proof inputs first' end
+      end
+      view.status, view.receipt, view.diff = status, nil, nil
       draw(view)
     end
   end })
