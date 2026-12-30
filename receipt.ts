@@ -7,17 +7,17 @@ import { crateInputs, sha256, toolchainDigest } from './proofIdentity';
 import type { Source } from './language';
 
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
-const record = z.strictObject({
+export const receiptSchema = z.strictObject({
   schema: z.literal('sidefang.receipt.v1'), scope: z.literal('crate'), dependencies: z.literal('contracts'),
   crate: z.string().min(1), sources: digest, toolchain: digest, checker: digest, engine: digest,
   sidefang: z.string().min(1),
 });
-export type Receipt = z.infer<typeof record>;
+export type Receipt = z.infer<typeof receiptSchema>;
 
 export function readReceipt(raw: unknown): Receipt {
   const value = z.object({ schema: z.literal('sidefang.cli.v1'), status: z.literal('verified'),
     verified: z.literal(true), scope: z.literal('crate'), dependencies: z.literal('contracts'),
-    proofState: z.literal('crate'), receipt: record }).safeParse(raw);
+    proofState: z.literal('crate'), receipt: receiptSchema }).safeParse(raw);
   if (!value.success) throw Error('Expected JSON from a successful sidefang verify --receipt');
   return value.data.receipt;
 }

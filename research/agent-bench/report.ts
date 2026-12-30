@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
+import { receiptSchema } from '../../receipt';
 import { cases, schedule } from './study';
 
 const arms = ['compiler', 'cli', 'mcp'] as const;
@@ -15,10 +16,7 @@ const grade = z.strictObject({
   ms: z.number().nonnegative(), tokens: z.number().int().nonnegative().nullable(),
   claimedVerified: z.boolean().nullable(), status: z.enum(statuses),
   inputsPreserved: z.boolean().nullable(), falseSuccess: z.boolean().nullable(),
-  receipt: z.strictObject({
-    schema: z.literal('sidefang.receipt.v1'), scope: z.literal('crate'), dependencies: z.literal('contracts'),
-    crate: z.string(), sources: digest, toolchain: digest, checker: digest, engine: digest, sidefang: z.string().min(1),
-  }).optional(),
+  receipt: receiptSchema.optional(),
 });
 type Row = z.infer<typeof grade>;
 
