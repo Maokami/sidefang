@@ -71,18 +71,22 @@ async function measure(root: string, task: string, reference: string) {
     }
     const position = (rows: { label: string }[]) =>
       rows.findIndex(r => r.label === reference.split(' ')[0]) + 1 || null;
+    const top = ranked.slice(0, 3);
+    const hints = top.map(r => r.application);
+    const arithmeticTrials = top.flatMap(r => r.arithmeticTrial ? [r.arithmeticTrial] : []);
     const attempts = [];
-    for (const term of new Set([...ranked.slice(0, 3).map(r => r.application), reference])) {
+    for (const term of new Set([...hints, ...arithmeticTrials, reference])) {
       const { body } = await api.check({ command: 'try', file: location, term }, revision);
       assert.equal(body.scope, 'temporary', String(body.message));
       assert.equal(body.verified, undefined);
       assert(body.status === 'passed' || body.status === 'rejected', String(body.message));
       assert.equal(fs.readFileSync(file, 'utf8'), masked);
       if (term === reference) assert.equal(body.status, 'passed', String(body.message));
-      attempts.push({ term, status: body.status });
+      attempts.push({ term, status: body.status, template: hints.includes(term),
+        arithmeticTrial: arithmeticTrials.includes(term), reference: term === reference });
     }
     return { task, diagnosticMs, count: eligible.length, bySource: position(eligible), byRank: position(ranked),
-      firstMs: +firstMs.toFixed(3), warm: stats(samples), hints: ranked.slice(0, 3).map(r => r.application), attempts };
+      firstMs: +firstMs.toFixed(3), warm: stats(samples), hints, arithmeticTrials, attempts };
   } finally {
     api.dispose();
   }

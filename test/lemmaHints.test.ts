@@ -188,6 +188,7 @@ test('copy an in-scope projection from the selected goal and keep its premise op
   const facts = '\nrow ≔ outer.loop : record {bytes : Bytes; state : T}\nouter : Context';
   const item = probe(prior, claim + facts, 'λ outer. let row = outer.loop in ?answer').items[0];
   assert.equal(item.application, 'empty row.bytes.now _');
+  assert.equal(item.arithmeticTrial, 'empty row.bytes.now omega');
   assert.equal(item.missing, 1);
   assert.equal(item.evidence, 'source');
   assert.equal(item.rank, 4);
@@ -231,4 +232,39 @@ test('never infer a projection from an argument match or a shadowed helper param
   assert.equal(probe(hidden, 'Box h.part\nh : Record').items.length, 0);
   const local = probe(prior, 'Done\nh : Record\np : P h.part', 'λ h p. ?answer');
   assert.equal(local.items[0].application, 'link _ p');
+});
+
+test('offer a separate arithmetic trial only for one final bound on a traced argument', () => {
+  const prior = ['small : (n : ℕ) → n < 16 → Small n', 'small n proof = witness n proof'];
+  const projected = probe(prior, 'Small h.n\nh : Record').items[0];
+  assert.equal(projected.application, 'small h.n _');
+  assert.equal(projected.arithmeticTrial, 'small h.n omega');
+  assert.equal(projected.missing, 1);
+  assert.equal(projected.evidence, 'source');
+  const local = probe(prior, 'Small h\nh : ℕ').items[0];
+  assert.equal(local.arithmeticTrial, 'small h omega');
+  const proved = probe(prior, 'Small h\nh : ℕ\nf : h < 16', 'λ h f. ?answer').items[0];
+  assert.equal(proved.application, 'small h f');
+  assert.equal(proved.arithmeticTrial, undefined);
+  const ambiguous = probe(prior, 'Small h\nh : ℕ\nf : h < 16\ng : h < 16', 'λ h f g. ?answer').items[0];
+  assert.equal(ambiguous.application, 'small h _');
+  assert.equal(ambiguous.arithmeticTrial, undefined);
+});
+
+test('do not guess arithmetic under incomplete scope, implicit binders or unrelated premises', () => {
+  const trial = (type: string, target = 'Small h.n\nh : Record', body = 'λ h. ?answer') =>
+    probe(['small : ' + type, 'small n proof = witness n proof'], target, body).items[0]?.arithmeticTrial;
+  const shape = '(n : ℕ) → n ≤ 3 → Small n';
+  assert.equal(trial(shape, 'Other h.n\nh : Record'), undefined);
+  assert.equal(trial(shape, 'Small h.n\nh : Record', 'λ x. ?answer'), undefined);
+  assert.equal(trial(shape, 'Small h.n\nh : Record\nh : Outer'), undefined);
+  assert.equal(trial(shape, 'Small h.n\nh : Record', 'λ h x. ?answer'), undefined);
+  assert.equal(trial(shape, 'Small h', 'λ (h : ℕ). ?answer'), undefined);
+  for (const type of [
+    '{m : ℕ} (n : ℕ) → n ≤ m → Small n', '{m : ℕ} (n : ℕ) → n ≤ 3 → Small n',
+    '(n : ℕ) → (p : n ≤ 3) → Small n', '(n : ℕ) → n ≡ 3 → Small n',
+    '(n : ℕ) → n ≤ 3 → n < 4 → Small n', '(n : ℕ) → 0 ≤ 3 → Small n',
+    '(n : ℕ) → custom n ≤ 3 → Small n', '(n : ℤ) → n < 0 → Small n',
+    '(n : X) → length n < 0 → Small n', '(n : ℕ) → n < unknown → Small n',
+  ]) assert.equal(trial(type), undefined, type);
 });

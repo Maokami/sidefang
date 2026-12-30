@@ -146,6 +146,29 @@ function goalProjection(term: Term | undefined, facts: ReturnType<typeof localTy
   if (roots.length === 1 && roots[0].reported && roots[0].term) return term.head;
 }
 
+// Offer a trial only for a final natural-number comparison tied to a supplied input.
+function arithmeticPremise({ type, shape: { args } }: Lemma) {
+  if (/[{}⦃⦄?]/u.test(type)) return false;
+  const last = args.at(-1);
+  if (!last || last.name !== undefined || !['<', '≤'].includes(last.type.head)) return false;
+  const numbers = new Set<string>(), lists = new Set<string>();
+  for (const { name, type } of args.slice(0, -1)) {
+    if (!name || name === '_') return false;
+    if (type.head === 'ℕ') numbers.add('?' + name);
+    else if (type.head === '@' && type.args.length === 2 && type.args[0].head === 'List' &&
+        !type.args[1].args.length && /^[\p{L}][\p{L}\p{N}_'-]*$/u.test(type.args[1].head)) lists.add('?' + name);
+    else return false;
+  }
+  let linked = false;
+  for (const { head, args } of last.type.args) {
+    if (/^\d+$/.test(head)) continue;
+    if (!numbers.has(head) && !(head === '@' && args.length === 2 && args[0].head === 'length' &&
+        lists.has(args[1].head))) return false;
+    linked = true;
+  }
+  return linked;
+}
+
 export function rankLemmas(lemmas: Lemma[], locals: Binding[], diagnostic: string) {
   const claim = /^this hole needs `(.+)`$/m.exec(diagnostic)?.[1]
     .split(/  \((?:unfolded:|normal form not shown:|`.+` computes no further:)/)[0];
@@ -163,6 +186,7 @@ export function rankLemmas(lemmas: Lemma[], locals: Binding[], diagnostic: strin
     const reasons: string[] = [];
     if (shape) reasons.push('conclusion shape');
     else if (head) reasons.push('same head ' + key(conclusion));
+    let tryArithmetic = false;
     const filled = args.map(({ name, type }, i) => {
       const known = !!key(type) || captures.has(type.head);
       let uncertain = !known;
@@ -196,15 +220,19 @@ export function rankLemmas(lemmas: Lemma[], locals: Binding[], diagnostic: strin
           return projection;
         }
       }
+      if (goal && decision === 'missing' && i === args.length - 1 && arithmeticPremise(lemma) &&
+          facts.every(f => f.reported && f.term && f.name !== 'omega' && f.name !== 'length')) tryArithmetic = true;
       reasons.push('arg ' + (i + 1) + label + ': ' + (decision === 'missing' ? 'no match' : decision));
       return '_';
     });
+    const missing = filled.filter(arg => arg === '_').length;
     if (support.size) reasons.push('argument type matches ' + [...support].join(', '));
     return {
       shape, head, argument: !!support.size,
       hint: {
         uri: lemma.uri, range: lemma.range, label: lemma.label, evidence: 'source' as const,
-        application: [lemma.label, ...filled].join(' '), missing: filled.filter(arg => arg === '_').length,
+        application: [lemma.label, ...filled].join(' '), missing,
+        ...(tryArithmetic && missing === 1 ? { arithmeticTrial: [lemma.label, ...filled.slice(0, -1), 'omega'].join(' ') } : {}),
         detail: (lemma.origin ? lemma.origin + ':' : 'Source line ') + (lemma.range.start.line + 1) +
           ' · ' + (reasons.join(' · ') || 'source helper') + ' · ' + lemma.type,
       },
