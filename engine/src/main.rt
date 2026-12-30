@@ -187,6 +187,29 @@ fn trial(text: &str) -> Option<bool> {
     Some(admit_trial(expected, received, count, positions, source))
 }
 
+#[total]
+pub fn candidate_outcome(attached: bool, passed: bool, diagnostic: bool) -> u8
+    ensures { result ≡ specs.candidate_outcome attached passed diagnostic }
+    ensures accepted { result ≡ 1 → (attached ≡ true) × (passed ≡ true) × (diagnostic ≡ false) }
+    ensures rejected { result ≡ 2 → (attached ≡ true) × (passed ≡ false) × (diagnostic ≡ true) }
+{
+    if !attached || passed == diagnostic { return 0; }
+    if passed { 1 } else { 2 }
+}
+
+fn flag(text: &str) -> Option<bool> {
+    if text == "0" { Some(false) } else if text == "1" { Some(true) } else { None }
+}
+
+fn outcome(text: &str) -> Option<u8> {
+    let mut fields = text.split('\t');
+    let attached = flag(fields.next()?)?;
+    let passed = flag(fields.next()?)?;
+    let diagnostic = flag(fields.next()?)?;
+    if fields.next().is_some() { return None; }
+    Some(candidate_outcome(attached, passed, diagnostic))
+}
+
 #[derive(Clone, Copy)]
 pub struct CandidateTicket {
     pub crate_id: usize,
@@ -543,6 +566,10 @@ fn answer(line: &str) {
     }
     if query == "@trial" {
         if let Some(true) = trial(candidates) { println!("allow"); } else { println!("deny"); }
+        return;
+    }
+    if query == "@outcome" {
+        if let Some(state) = outcome(candidates) { println!("{state}"); } else { println!("invalid"); }
         return;
     }
     if query == "@candidate" {

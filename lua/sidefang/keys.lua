@@ -16,6 +16,7 @@ local groups = {
     { 'g', 'Goals', 'Show generated goals' },
     { 'G', 'Goals!', 'Show remaining goals' },
     { 'T', 'Try', 'Preview a proof term at a hole' },
+    { 'U', 'Review', 'Review proposals at a hole' },
     { 'L', 'Suggest', 'Preview a local or helper at a hole' },
     { 'n', 'NextHole', 'Next reported proof hole' },
     { 'N', 'PrevHole', 'Previous reported proof hole' },

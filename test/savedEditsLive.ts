@@ -9,6 +9,7 @@ import { configureEnvironment } from '../analysis';
 import { ProofGoals } from '../goals';
 import { SavedQueries, type SavedQuery } from '../savedQueries';
 import { examples, fixtures, pin } from '../tools/bench-incremental';
+import { observeStartup } from './savedStartup';
 
 async function replay(workspace: string, [project, file, field]: string[], worker: string) {
   const root = path.join(workspace, 'tests/programs', project);
@@ -26,14 +27,17 @@ async function replay(workspace: string, [project, file, field]: string[], worke
 
   const controls: unknown[] = [];
   delete process.env.SIDEFANG_WORKER_BUILD;
-  for (const { source, query } of edits) {
+  for (const [edit, { source, query }] of edits.entries()) {
     fs.writeFileSync(proof, source);
     const fresh = new SavedQueries(root);
     try {
+      const start = performance.now();
       const { body } = await fresh.query(query);
+      const ms = performance.now() - start;
       assert(Array.isArray(body.diagnostics) && body.diagnostics.length === 1, JSON.stringify(body));
       assert.equal(body.diagnostics[0].diagnostic.code, 'hole');
       controls.push(body.diagnostics);
+      console.log(JSON.stringify({ project, phase: 'control', edit, ms: +ms.toFixed(1) }));
     } finally {
       fresh.dispose();
     }
@@ -43,6 +47,8 @@ async function replay(workspace: string, [project, file, field]: string[], worke
   // Observe real checker responses without adding benchmark fields to public JSON.
   process.env.SIDEFANG_WORKER_BUILD = worker;
   const trials = mock.method(ProofGoals.prototype, 'query');
+  const startup = observeStartup((worker, ms) =>
+    console.log(JSON.stringify({ project, phase: 'startup', worker, ms: +ms.toFixed(1) })));
   const api = new SavedQueries(root);
   const tokens = new Set<string>();
   let revision: string | undefined;
@@ -63,12 +69,16 @@ async function replay(workspace: string, [project, file, field]: string[], worke
       const trial = await trials.mock.calls[i].result;
       assert(trial && !trial.reused);
       const check = trial.held?.check ?? (i ? 'fallback' : 'cold');
-      console.log(JSON.stringify({ project, edit: i, check, worker: trial.worker, ms: +ms.toFixed(1) }));
+      console.log(JSON.stringify({
+        project, phase: i ? 'edit' : 'first-result', edit: i, check, worker: trial.worker, ms: +ms.toFixed(1),
+        rssKiB: trial.held?.rss, peakKiB: trial.held?.peak,
+      }));
       assert.equal(trial.held?.check, i ? i + 1 : undefined,
         `${project} edit ${i} matched the ordinary diagnostic, worker ${trial.worker} · ${trial.status}`);
     }
   } finally {
     api.dispose();
+    startup.mock.restore();
     trials.mock.restore();
   }
 }

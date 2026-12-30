@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { digest, HeldTrial, readFrame, target, type Limits, type Trial } from '../heldTrial';
 import { trialIssues } from '../trialIssues';
+import { observeStartup } from './savedStartup';
 
 const file = 'proofs/Lib.antt';
 const text = 'pub f : T\nf = λ known. ?goal\n\ng : T\ng = h\n';
@@ -225,6 +226,29 @@ function harness(t: TestContext, mode = '', limits: Partial<Limits> = {}) {
   };
   return { held, state, run, said, until, resume: () => fs.writeFileSync(log + '.resume', '') };
 }
+
+test('the saved replay times startup independently of the first result and the next edit', async t => {
+  for (const [mode, expected] of [
+    ['starting', 'ready'], ['wrong', 'failed'], ['silent', 'timed-out'], ['disabled', 'not-started'],
+  ]) await t.test(mode, { timeout: 5000 }, async t => {
+    const { run, resume } = harness(t, mode, { boot: mode === 'silent' ? 150 : 3000 });
+    if (mode === 'disabled') delete process.env.SIDEFANG_WORKER_BUILD;
+    const events: string[] = [];
+    const startup = observeStartup((state, ms) => {
+      events.push(state);
+      assert(ms >= 0 && Number.isFinite(ms));
+    });
+    t.after(() => startup.mock.restore());
+    assert.equal((await run()).held, undefined);
+    if (mode === 'starting') {
+      assert.deepEqual(events, []);
+      resume();
+    }
+    const edit = await run(text.replace('known', 'prior'));
+    assert.equal(edit.held?.check, mode === 'starting' ? 2 : undefined);
+    assert.deepEqual(events, [expected]);
+  });
+});
 
 test('a startup hint overlaps the control but does not authorize a reply', { timeout: 15000 }, async t => {
   for (const mode of ['agrees', 'disagrees', 'superseded', 'failed', 'ambiguous']) {

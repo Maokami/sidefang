@@ -6,6 +6,8 @@ Follow a [Rattle](https://github.com/rattle-foundation/rattle) operation to the 
 
 [**Try the browser demo**](https://maokami.github.io/sidefang/) · [Try locally](#try-it-locally) · [한국어 안내](docs/start.ko.md) · [Upgrade from Proofline](docs/migration.md)
 
+**[Can Sidefang help build itself?](docs/self-development.md)** We used Sidefang to catch a conflicting result in its own Rattle rule for reviewing proof candidates. On main, [review two proposed proofs in Neovim](docs/self-development.md#review-proposals-in-neovim) and recheck the one you choose.
+
 | Where you work | Start here |
 | --- | --- |
 | [Neovim](docs/guide.md) | [Install](docs/guide.md#install) and edit a proof alongside the source with live goals, a timeline and a diff. |
@@ -35,7 +37,7 @@ The Infoview shows a **compiler trial**. Run `:RattleVerify` for a fresh crate t
 
 ## Try it locally
 
-Explore Sidefang’s own [Rattle resolver](engine/src/main.rt#L6) and [AnTT specification](engine/specs/Lib.antt#L16). You need **Node.js 20+** and **Neovim 0.11+**. The demo runs in a separate Neovim session with the bundled WebAssembly resolver. It needs no Docker or Rattle installation.
+Explore Sidefang’s own [Rattle resolver](engine/src/main.rt#L5) and [AnTT specification](engine/specs/Lib.antt#L110). You need **Node.js 20+** and **Neovim 0.11+**. The demo runs in a separate Neovim session with the bundled WebAssembly resolver. It needs no Docker or Rattle installation.
 
 ```sh
 git clone https://github.com/Maokami/sidefang.git

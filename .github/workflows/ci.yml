@@ -37,6 +37,7 @@ jobs:
           nvim --headless -i NONE -u nvim.lua -c 'luafile test/focus.lua'
           nvim --headless -i NONE -u nvim.lua -c 'luafile test/infoview.lua'
           nvim --headless -i NONE -u nvim.lua -c 'luafile test/try.lua'
+          nvim --headless -i NONE -u nvim.lua -c 'luafile test/review.lua'
           nvim --headless -i NONE -u nvim.lua -c 'luafile test/holes.lua'
           nvim --headless -i NONE -u nvim.lua -c 'luafile test/revisions.lua'
           nvim --headless -i NONE -u nvim.lua -c 'luafile test/dashboard.lua'

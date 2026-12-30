@@ -69,6 +69,25 @@ pub trial-no-replay : (old next count positions source : ℕ)
   → old < next → ¬ (TrialFrame next old count positions source)
 trial-no-replay old next count positions source newer accepted = omega accepted.2
 
+-- Temporary evidence only. 0 inconclusive, 1 passed, 2 rejected at the candidate.
+abbrev pub candidate_outcome : Bool → Bool → Bool → ℕ
+candidate_outcome attached passed diagnostic =
+  cond attached (cond passed (cond diagnostic 0 1) (cond diagnostic 2 0)) 0
+
+pub pass-needs-clean-check : (a p d : Bool) → candidate_outcome a p d ≡ 1
+  → (a ≡ true) × (p ≡ true) × (d ≡ false)
+pass-needs-clean-check a p d success = grind_qf
+
+pub rejection-needs-local-error : (a p d : Bool) → candidate_outcome a p d ≡ 2
+  → (a ≡ true) × (p ≡ false) × (d ≡ true)
+rejection-needs-local-error a p d rejection = grind_qf
+
+pub detached-inconclusive : (p d : Bool) → candidate_outcome false p d ≡ 0
+detached-inconclusive p d = refl
+
+pub conflicting-inconclusive : (a : Bool) → candidate_outcome a true true ≡ 0
+conflicting-inconclusive a = grind_qf
+
 -- Crate, revision, owner, attempt. Owner zero is reserved for crate verdicts.
 abbrev pub CandidateTicket : Type 0
 CandidateTicket = ℕ × ℕ × ℕ × ℕ

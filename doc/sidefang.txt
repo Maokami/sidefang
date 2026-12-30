@@ -34,6 +34,7 @@ to keep the commands without installing source mappings.
   \B         :RattleProofDiff        Compare saved or previous AnTT lines
   \w         :RattleWorkbench        Toggle the paired implementation and proof
   \T         :RattleTry              Preview a term at an AnTT hole
+  \U         :RattleReview [file]    Review proposals for an AnTT hole
   \L         :RattleSuggest          Edit and preview a local or helper
   \n         :RattleNextHole         Next reported proof hole
   \N         :RattlePrevHole         Previous reported proof hole
@@ -186,6 +187,17 @@ Use :RattleProofDiff [term] in AnTT to compare edits or preview a candidate
 without changing the buffer. A local observation cannot verify the crate.
 :RattleDashboard separates current reports from possible holes and links
 found in source. It lists up to 500 entries. Reopen it after edits.
+                                                     *:RattleReview*
+Run :RattleGoals! at a reported AnTT hole. With the cursor on the hole, use
+:RattleReview [file] or \U. The file is a JSON array of 1 to 8 objects with
+only "id" and "term", in the CLI candidates format (docs/cli.md). Omit the
+path for a prompt. The server checks each term against this editor snapshot.
+
+In Proof Review, j/k or ]c/[c select a replacement diff. Use q to cancel.
+Only a temporary pass enables a. Confirm "Check and apply" to request a new
+check and replace that hole in memory. If inputs change, refresh and reopen.
+Review the edit, save and use :RattleVerify to check the saved crate.
+
 Use :RattleTry [term] at a reported hole to check a single-line term in a
 temporary copy. Omit the term for a prompt. This checks the crate theorem,
 so other errors can block it. :RattleTry! [term] checks again and replaces

@@ -8,6 +8,9 @@ Start at a Rattle operation. Read its contract and the obligation the compiler g
 
 | Milestone | Work and acceptance criteria |
 | --- | --- |
+| [Can Sidefang help build itself?](https://github.com/Maokami/sidefang/milestone/13) | [Use Sidefang on the engine](self-development.md), review proposed proofs in Neovim, measure startup and [evaluate agents on controlled tasks](../research/agent-bench/README.md). |
+| [Across editors and pull requests](https://github.com/Maokami/sidefang/milestone/14) | Show changes to assumptions, find helpers and carry proof evidence between tools and CI. |
+| [Installation and compiler support](https://github.com/Maokami/sidefang/milestone/15) | Check clean installations, VS Code distribution and compatibility with official compiler releases. |
 | [Shared proof review](https://github.com/Maokami/sidefang/milestone/12) | [Inspect goals in VS Code](vscode.md), [review saved changes](proof-review.md), [compare proposals](cli.md#compare-proposals-for-one-hole), preview a label repair and replay a fresh check. |
 | [Saved proof checks](https://github.com/Maokami/sidefang/milestone/11) | [Discover saved answers, try a multiline candidate and verify after review](mcp.md). Connect [VS Code and Claude Code](agent-hosts.md) without changing editor settings. |
 | [Live proof feedback](https://github.com/Maokami/sidefang/milestone/9) | [Follow edits in Neovim](guide.md#edit-a-proof-with-live-feedback), keep current hole diagnostics during startup, import [function and contract ranges](foundation.md), and account for unsupported project inputs. |

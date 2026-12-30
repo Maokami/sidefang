@@ -22,7 +22,8 @@ import * as navigation from './navigation';
 import { revisit } from './revisit';
 import { scan, complete, docs } from './language';
 
-import { authorizeCandidate, compareTerms, evidence } from './engine/host';
+import { savedTerm } from './savedTerm';
+import { authorizeCandidate, candidateOutcome, compareTerms, evidence } from './engine/host';
 import type { Observation } from './observations';
 import { Workbench } from './workbench';
 import { answerScope, answerCompletions, answerLemmas } from './answerScope';
@@ -496,18 +497,22 @@ async function applicationAt(
 
 connection.onRequest<ProofReply, never>(
   'proofline/try',
-  async (p: TextDocumentPositionParams & { term: string; revision?: number; apply?: boolean }, token) => {
+  async (p: TextDocumentPositionParams & { term: string; revision?: number; apply?: boolean; review?: boolean }, token) => {
     const file = active(p);
     const { doc } = file;
     if (!root || companion || file.rt) return { status: 'Open an AnTT proof in a Rattle crate' };
-    if (!validTerm(p.term))
-      return { status: 'Enter one proof expression on a single line' };
+    if (typeof p.term !== 'string') return { status: 'Expected a proof expression' };
+    let term = p.term;
+    if (p.review === true) {
+      try { term = savedTerm(term); }
+      catch (error) { return { status: String(error) }; }
+    } else if (!validTerm(term)) return { status: 'Enter one proof expression on a single line' };
     const before = graph(file, true);
     if (p.revision !== undefined && p.revision !== revision) return { status: 'Sources changed, refresh holes' };
     const range = reportedHole(file, p.position);
     if (!range) return { status: 'Run :RattleGoals! and place the cursor on a reported hole' };
     const proof = path.relative(root, URI.parse(doc.uri).fsPath);
-    const input = substitute(doc, range, p.term);
+    const input = substitute(doc, range, term);
     const original = doc.getText(range);
     const hole = proofDiagnostics.get(doc.uri)?.find(d => d.code === 'hole' && d.range === range);
     const claim = typeof hole?.message === 'string' ? hole.message.match(/^this hole needs `(.+)`(?:\n|$)/)?.[1] : undefined;
@@ -526,18 +531,20 @@ connection.onRequest<ProofReply, never>(
         proofDiagnostics.get(doc.uri)?.some(d => isDeepStrictEqual(d, hole));
       const result = await trials.verify(root, before.files, proof, { file: proof, text: input, range, signal: attempt.signal });
       if (!current()) return { stale: true, status: 'Candidate superseded or inputs changed, retry' };
-      const seen = await applicationAt(before, file, p.position, proof, range, p.term, result, attempt.signal);
+      const seen = await applicationAt(before, file, p.position, proof, range, term, result, attempt.signal);
       if (!current()) return { stale: true, status: 'Candidate superseded or inputs changed, retry' };
       const live = { crate: crateId, revision, owner: before.files.indexOf(file) + 1, attempt: candidateAttempt };
       const attached = result.detached === false;
-      const allowed = authorizeCandidate(live, issued, attached, result.passed, p.apply === true);
+      const outcome = candidateOutcome(attached, result.passed, result.evidence?.kind === 'atCandidate');
+      const passed = outcome === 'passed';
+      const allowed = authorizeCandidate(live, issued, attached, passed, p.apply === true);
       return {
         status: ['Temporary proof candidate · ' + result.status, ...seen.lines].join('\n'),
-        revision, range, original, claim, detached: result.detached, passed: attached && result.passed,
+        revision, range, original, claim, detached: result.detached, outcome, passed,
         application: seen.application,
-        proofState: evidence({ revision, owner: 0 }, { revision: issued.revision, owner: 0 }, 'preview', attached, Number(result.passed)),
+        proofState: evidence({ revision, owner: 0 }, { revision: issued.revision, owner: 0 }, 'preview', attached, Number(passed)),
         evidence: result.evidence,
-        edit: allowed ? { range, newText: p.term } : undefined,
+        edit: allowed ? { range, newText: term } : undefined,
       };
     } finally {
       subscription.dispose();

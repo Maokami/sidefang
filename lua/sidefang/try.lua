@@ -17,11 +17,11 @@ api.nvim_create_autocmd({ 'LspDetach', 'BufWipeout', 'BufFilePost' }, {
 
 local inputs = require('sidefang.inputs')
 
-local function hole(range, position, encoding)
+local function hole(buf, range, position, encoding)
   local first, last = range.start, range['end']
   if first.line ~= position.line or last.line ~= position.line
     or position.character < first.character or position.character >= last.character then return end
-  local text = api.nvim_get_current_line()
+  local text = api.nvim_buf_get_lines(buf, first.line, first.line + 1, true)[1]
   local start = vim.str_byteindex(text, encoding, first.character, true)
   local stop = vim.str_byteindex(text, encoding, last.character, true)
   if text:sub(start + 1, start + 1) == '?' and vim.str_utfindex(text, encoding, start) == first.character
@@ -56,8 +56,20 @@ local function recall(buf, client, tick, params)
   local prior = history[buf]
   if not prior or prior.client_id ~= client.id or prior.key.uri ~= params.textDocument.uri
     or prior.key.tick ~= tick or not vim.deep_equal(prior.key.stamps, inputs(client)) then return end
-  local ok, text = pcall(hole, prior.key.range, params.position, client.offset_encoding)
+  local ok, text = pcall(hole, buf, prior.key.range, params.position, client.offset_encoding)
   if ok and text == prior.original then return prior end
+end
+
+-- Both the one-term prompt and the proposal panel need the exact source range.
+function M.matches(buf, encoding, params, result, previous)
+  local range, edit = result.range, result.edit
+  local ok, original = pcall(hole, buf, range, params.position, encoding)
+  return ok and original and original == result.original and not result.stale and result.proofState == 'preview'
+    and type(result.revision) == 'number' and result.revision >= 0 and result.revision % 1 == 0
+    and (not params.revision or params.revision == result.revision)
+    and (not previous or vim.deep_equal(previous, range))
+    and (not edit or (params.apply and result.passed == true
+      and vim.deep_equal(edit.range, range) and edit.newText == params.term))
 end
 
 local function review(buf, client, tick, params, result, stamps, prior)
@@ -68,13 +80,8 @@ local function review(buf, client, tick, params, result, stamps, prior)
     history[buf] = nil
     return vim.lsp.util.open_floating_preview(lines, 'plaintext', { border = 'rounded' })
   end
-  local ok, original = pcall(hole, range, params.position, client.offset_encoding)
-  if not ok or not original or result.stale or result.proofState ~= 'preview'
-    or type(result.revision) ~= 'number' or result.revision < 0 or result.revision % 1 ~= 0
-    or (params.revision and params.revision ~= result.revision) or original ~= result.original
-    or (prior and not vim.deep_equal(prior.key.range, range))
-    or (edit and (not params.apply or result.passed ~= true
-      or not vim.deep_equal(edit.range, range) or edit.newText ~= params.term)) then
+  local original = result.original
+  if not M.matches(buf, client.offset_encoding, params, result, prior and prior.key.range) then
     history[buf] = nil
     return vim.notify('Sidefang · candidate no longer matches this hole, refresh with :RattleGoals!')
   end
