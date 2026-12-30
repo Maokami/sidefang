@@ -177,6 +177,30 @@ function compare(base: Snapshot, head: Snapshot, toolchain: string | null) {
   };
 }
 
+// Match unchanged clauses in source order, including repeats. Each inventory has at most 500 rows.
+export function changedClauses({ file, base, head }: ReturnType<typeof compare>['contracts'][number]) {
+  const common = Array.from({ length: base.length + 1 }, () => new Uint16Array(head.length + 1));
+  for (let i = base.length - 1; i >= 0; i--) {
+    for (let j = head.length - 1; j >= 0; j--) {
+      common[i][j] = base[i].sha256 === head[j].sha256
+        ? 1 + common[i + 1][j + 1] : Math.max(common[i + 1][j], common[i][j + 1]);
+    }
+  }
+  const lines = [];
+  let i = 0, j = 0;
+  while (i < base.length || j < head.length) {
+    if (base[i]?.sha256 === head[j]?.sha256) {
+      i++; j++;
+      continue;
+    }
+    const remove = j === head.length || (i < base.length && common[i + 1][j] >= common[i][j + 1]);
+    const row = remove ? base[i++] : head[j++];
+    lines.push({ sign: remove ? '-' : '+', file, line: row.range.start.line + 1,
+      text: row.text, clipped: row.clipped });
+  }
+  return lines;
+}
+
 function stale() {
   return { status: 'stale' as const, proofState: 'invalidated' as const,
     comparison: 'unknown' as const, unknowns: ['inputs-changed'] };

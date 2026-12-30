@@ -10,4 +10,6 @@ Inspect the proof obligations for a Rattle operation. Read the assumptions, open
 
 Use **Sidefang: Go to Proof or Source** for a precise link between an operation and its answer. After editing, request goals again. A trial gives no final verification verdict.
 
+At a reported AnTT hole run **Sidefang: Review a Proof Candidate** and enter one expression. The read-only view shows the selected replacement and the local checker response. For a saved verdict, verify the crate separately.
+
 [Setup, limitations and tests](https://github.com/Maokami/sidefang/blob/main/docs/vscode.md) · [Connect an AI agent](https://github.com/Maokami/sidefang/blob/main/docs/agent-hosts.md)

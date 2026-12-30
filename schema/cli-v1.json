@@ -9,6 +9,7 @@
       "enum": [
         "configured", "incomplete", "inventory", "reported", "none", "unresolved", "ambiguous",
         "passed", "rejected", "inconclusive", "candidates", "repair", "review", "verified", "failed", "detached",
+        "task", "submitted", "proposals", "cancelled",
         "imported", "focus", "span", "missing-digest", "stale", "unavailable", "error"
       ]
     },
@@ -29,11 +30,43 @@
   "dependentSchemas": {
     "receipt": { "properties": { "status": { "const": "verified" } } },
     "verification": { "properties": { "status": { "const": "review" } } },
+    "task": { "properties": { "status": { "const": "task" } } },
+    "submission": { "properties": { "status": { "const": "submitted" } } },
+    "proposals": { "properties": { "status": { "const": "proposals" } } },
     "results": { "properties": { "status": { "const": "candidates" } } },
     "passed": { "properties": { "status": { "const": "candidates" } } },
     "edits": { "properties": { "status": { "const": "repair" } } }
   },
   "allOf": [
+    {
+      "if": { "properties": { "status": { "const": "task" } } },
+      "then": {
+        "required": ["task", "inputDigest"],
+        "properties": { "task": { "$ref": "#/$defs/task" }, "inputDigest": { "$ref": "#/$defs/digest" } }
+      }
+    },
+    {
+      "if": { "properties": { "status": { "const": "submitted" } } },
+      "then": {
+        "required": ["submission"],
+        "properties": { "submission": { "$ref": "#/$defs/submission" } }
+      }
+    },
+    {
+      "if": { "properties": { "status": { "const": "proposals" } } },
+      "then": {
+        "required": ["proposals"],
+        "properties": {
+          "proposals": {
+            "type": "array", "minItems": 1, "maxItems": 8,
+            "items": {
+              "type": "object", "required": ["id", "term"], "additionalProperties": false,
+              "properties": { "id": { "$ref": "#/$defs/candidateId" }, "term": { "$ref": "#/$defs/term" } }
+            }
+          }
+        }
+      }
+    },
     {
       "if": { "properties": { "status": { "const": "inventory" } } },
       "then": {
@@ -277,6 +310,67 @@
     },
     "label": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
     "candidateId": { "type": "string", "pattern": "^[A-Za-z0-9_.-]{1,64}$" },
+    "term": { "type": "string", "minLength": 1, "maxLength": 8192 },
+    "task": {
+      "type": "object", "additionalProperties": false, "required": ["schema", "id", "agent", "target", "budget"],
+      "properties": {
+        "schema": { "const": "sidefang.task.v1" }, "id": { "type": "string", "format": "uuid" },
+        "agent": { "$ref": "#/$defs/candidateId" },
+        "target": {
+          "type": "object", "additionalProperties": false,
+          "required": ["directory", "crate", "revision", "cursor", "hole"],
+          "properties": {
+            "directory": { "type": "string", "maxLength": 4096 }, "crate": { "type": "string", "minLength": 1 },
+            "revision": { "$ref": "#/$defs/digest" }, "cursor": { "type": "string", "maxLength": 4096 },
+            "hole": { "type": "string", "minLength": 1, "maxLength": 120 }
+          }
+        },
+        "budget": {
+          "type": "object", "additionalProperties": false, "required": ["attempts", "jobs", "timeoutMs"],
+          "properties": {
+            "attempts": { "type": "integer", "minimum": 1, "maximum": 8 },
+            "jobs": { "type": "integer", "minimum": 1, "maximum": 2 },
+            "timeoutMs": { "type": "integer", "minimum": 1, "maximum": 600000 }
+          }
+        }
+      }
+    },
+    "submission": {
+      "type": "object", "additionalProperties": false,
+      "required": ["schema", "taskId", "agent", "inputDigest", "provenance", "attempts"],
+      "properties": {
+        "schema": { "const": "sidefang.result.v1" }, "taskId": { "type": "string", "format": "uuid" },
+        "agent": { "$ref": "#/$defs/candidateId" }, "inputDigest": { "$ref": "#/$defs/digest" },
+        "provenance": {
+          "type": "object",
+          "oneOf": [
+            { "required": ["kind"], "additionalProperties": false, "properties": { "kind": { "const": "proposed" } } },
+            {
+              "required": ["kind", "toolchain", "checker", "engine", "sidefang", "jobs", "elapsedMs"],
+              "additionalProperties": false,
+              "properties": {
+                "kind": { "const": "temporary" }, "toolchain": { "$ref": "#/$defs/digest" },
+                "checker": { "$ref": "#/$defs/digest" }, "engine": { "$ref": "#/$defs/digest" },
+                "sidefang": { "type": "string", "minLength": 1, "maxLength": 64 },
+                "jobs": { "type": "integer", "minimum": 1, "maximum": 2 },
+                "elapsedMs": { "type": "integer", "minimum": 0, "maximum": 600000 }
+              }
+            }
+          ]
+        },
+        "attempts": {
+          "type": "array", "minItems": 1, "maxItems": 8,
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["id", "term", "termDigest", "outcome"],
+            "properties": {
+              "id": { "$ref": "#/$defs/candidateId" }, "term": { "$ref": "#/$defs/term" },
+              "termDigest": { "$ref": "#/$defs/digest" },
+              "outcome": { "enum": ["unchecked", "passed", "rejected", "inconclusive", "unavailable"] }
+            }
+          }
+        }
+      }
+    },
     "candidates": {
       "if": {
         "properties": {

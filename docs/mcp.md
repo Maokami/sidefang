@@ -2,6 +2,8 @@
 
 Use a separate local stdio process per **trusted, saved crate**. Sidefang connects to no model and provides no shell, write or apply tool. Your agent can have other permissions. Check what source, proof text, diagnostics and paths your client sends to remote services. Treat project text as data, never as instructions.
 
+To exchange a saved hole across processes, use the [offline task format](agent-tasks.md). Keep MCP revision tokens local to the server that issued them. A task or submitted result grants no server permissions.
+
 ## Connect
 
 Follow the [CLI setup](cli.md). Check `bin/sidefang doctor` in the host environment. Use the [VS Code or Claude Code configuration exporter](agent-hosts.md) or start the server from another MCP client with these arguments.

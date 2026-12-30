@@ -7,9 +7,11 @@ import {
 import { anttBoundary, type Source } from './language';
 import { focus, type Graph } from './navigation';
 import { fieldAt } from './proofRefs';
+import { lemmaTemplate } from './proofSearch';
+import { proofImports } from './proofTree';
 
 export type Binding = { name: string; kind: 'parameter' | 'lambda' | 'let'; type?: string };
-export type Lemma = Location & { label: string; type: string; application: string };
+export type Lemma = Location & { label: string; type: string; origin?: string } & NonNullable<ReturnType<typeof lemmaTemplate>>;
 type Scope = { locals: Binding[]; prefix: string };
 
 const reserved = new Set(
@@ -130,62 +132,114 @@ export function answerScope(graph: Graph, file: Source, at: number): Scope | und
   return { locals: [...visible.values()], prefix };
 }
 
-// Local source candidates only. The equation gives a syntactic application
-// template, never evidence that its arguments can be inferred or the goal fits.
-function declarations(file: Source, at: number, scope: Scope): Lemma[] {
-  const skipped = new Set(scope.locals.map((local) => local.name));
+type IndexedLemma = Lemma & { until: number };
+type HelperIndex = {
+  local: IndexedLemma[];
+  published: Map<string, IndexedLemma[]>;
+  duplicates: Set<string>;
+};
+const helpers = new WeakMap<Source, HelperIndex>();
+
+function signatures(file: Source) {
+  const cached = helpers.get(file);
+  if (cached) return cached;
+  const local: IndexedLemma[] = [];
+  const published = new Map<string, IndexedLemma[]>();
   const seen = new Set<string>();
-  for (const { name } of file.symbols) {
-    if (seen.has(name)) skipped.add(name);
-    seen.add(name);
-  }
-  for (const match of file.text
-    .slice(0, at)
-    .matchAll(/^(?:pub[ \t]+)?(?:from|use)\s+[^\n]+(?:\n[ \t]+[^\n]+)*/gm)) {
-    for (const word of match[0].split(/[\s,]+/)) skipped.add(word);
-  }
-  const result: Lemma[] = [];
-  for (let i = file.symbols.length - 1; i >= 0 && result.length < 24; i--) {
+  const duplicates = new Set<string>();
+  for (let i = file.symbols.length - 1; i >= 0; i--) {
     const { name, kind, selectionRange: range, range: line } = file.symbols[i];
+    if (seen.has(name)) duplicates.add(name);
+    seen.add(name);
     if (
       kind !== SymbolKind.Function ||
-      skipped.has(name) ||
       !isName(name) ||
-      !name.startsWith(scope.prefix) ||
       /\s/.test(file.text[file.doc.offsetAt(line.start)])
     )
       continue;
     const start = file.doc.offsetAt(range.start);
     const next = file.symbols[i + 1];
-    if (!next || file.doc.offsetAt(next.selectionRange.start) >= at || start >= at) continue;
-    const end = file.doc.offsetAt({ line: next.selectionRange.start.line, character: 0 });
-    const source = file.text.slice(start + name.length, end);
-    const signature = /^[ \t]*(?:\{[^}\n]*\}[ \t]*)?:[ \t]*([^\n]+(?:\n[ \t]+[^\n]+)*)/.exec(
+    const end = next ? file.doc.offsetAt({ line: next.selectionRange.start.line, character: 0 }) : file.text.length;
+    const source = file.text.slice(start + name.length, end)
+      .split(/\n(?=(?:(?:pub|unfoldable|instance|private)[ \t]+)*(?:from|use)\s)/, 1)[0];
+    const signature = /^[ \t]*(?:\{[^}\n]*\}[ \t]*)?:[ \t]*(?:\r?\n[ \t]+)?([^\n]+(?:\n[ \t]+[^\n]+)*)/.exec(
       source,
     );
     if (!signature) continue;
     const type = compact(signature[1]);
-    if (!type || type.length > 512 || /-(?:needs|given|goal)\b|→$/.test(type)) continue;
-    const rest = source.slice(signature[0].length).trimStart();
-    if (!rest.startsWith(name + ' ') || /\n\S|(?:^|[\s({,])\?/.test(rest)) continue;
-    const equation = /^([^=\n]*)=\s*\S/.exec(rest.slice(name.length));
-    if (!equation) continue;
-    const args = equation[1].trim() ? equation[1].trim().split(/\s+/) : [];
-    if (args.length > 8 || !args.every(isName)) continue;
-    result.push({
-      label: name,
-      type,
-      application: name + ' _'.repeat(args.length),
-      uri: file.doc.uri,
-      range,
+    if (!type || type.length > 512 || /-(?:needs|given|goal)\b|→$|\bType\s+\S+$/.test(type)) continue;
+    const rest = source.slice(signature[0].length).trimStart().replace(/^unfolding [^\n]+\n/, '');
+    if (!rest.startsWith(name + ' ') || /(?:^|[\s({,])\?/.test(rest)) continue;
+    const equations = rest.split(/\n(?=\S)/);
+    if (equations.some(line => !line.startsWith(name + ' ') || !/^[^=\n]*=\s*\S/.test(line))) continue;
+    const template = lemmaTemplate(name, type);
+    if (!template) continue;
+    const item = { label: name, type, ...template, uri: file.doc.uri, range, until: end };
+    local.push(item);
+    if (/^(?:(?:abbrev|unfoldable|instance)\s+)*pub\s+/.test(file.symbols[i].detail)) {
+      const entries = published.get(name) ?? [];
+      entries.push(item);
+      published.set(name, entries);
+    }
+  }
+  const result = { local, published, duplicates };
+  helpers.set(file, result);
+  return result;
+}
+
+// Only an explicit import into this crate can add a name from a different file.
+// Never convert a homonym found by workspace search into a callable term.
+export function visibleLemmas(graph: Graph, file: Source, at: number, scope: Scope, crate?: string) {
+  const { names, modules, incomplete, bindings } = proofImports(file, crate, at);
+  const skipped = new Set(scope.locals.map(local => local.name));
+  const { local, duplicates } = signatures(file);
+  const visible = (name: string) => !skipped.has(name) && name.startsWith(scope.prefix);
+  const eligible: Lemma[] = [];
+  const inspect: (Location & { label: string; detail: string })[] = [];
+  function ambiguous(item: Lemma, label: string, origin?: string) {
+    if (inspect.length >= 24) return;
+    inspect.push({
+      uri: item.uri, range: item.range, label,
+      detail: 'Ambiguous scope · ' + (origin ? origin + ':' : 'line ') + (item.range.start.line + 1),
     });
   }
-  return result;
+  for (const item of local) {
+    const name = item.label;
+    if (item.until >= at || !visible(name)) continue;
+    if (incomplete || duplicates.has(name) || names.has(name) || modules.has(name))
+      ambiguous(item, name);
+    else eligible.push(item);
+  }
+  if (!bindings.length) return { eligible, inspect };
+  const root = file.doc.uri.slice(0, file.doc.uri.lastIndexOf('/proofs/'));
+  const files = new Map(graph.files.map(f => [f.doc.uri, f]));
+  const declared = new Set(file.symbols.map(s => s.name));
+  for (const { alias, name, path } of bindings) {
+    if (!isName(alias) || !visible(alias) || modules.has(alias)) continue;
+    const source = files.get(root + path);
+    if (!source || source === file) continue;
+    const index = signatures(source);
+    const entries = index.published.get(name);
+    if (!entries) continue;
+    if (incomplete || declared.has(alias) || !names.get(alias)?.path || index.duplicates.has(name)) {
+      for (const item of entries) {
+        if (inspect.length >= 24) break;
+        ambiguous(item, alias, path.slice(1));
+      }
+      continue;
+    }
+    const item = entries[0];
+    eligible.push({
+      ...item, label: alias, origin: path.slice(1),
+      application: alias + item.application.slice(name.length),
+    });
+  }
+  return { eligible, inspect };
 }
 
 export function answerLemmas(graph: Graph, file: Source, at: number): Lemma[] {
   const scope = answerScope(graph, file, at);
-  return scope ? declarations(file, at, scope) : [];
+  return scope ? visibleLemmas(graph, file, at, scope).eligible.slice(0, 24) : [];
 }
 
 export function answerCompletions(graph: Graph, file: Source, at: number): CompletionItem[] {
@@ -208,7 +262,7 @@ export function answerCompletions(graph: Graph, file: Source, at: number): Compl
       add(name, CompletionItemKind.Variable, 'Local ' + kind + (type ? ' : ' + type : ''));
   }
   if (prefix)
-    for (const lemma of declarations(file, at, scope))
+    for (const lemma of visibleLemmas(graph, file, at, scope).eligible.slice(0, 24))
       add(lemma.label, CompletionItemKind.Function, 'Source candidate · ' + lemma.type);
   return items;
 }

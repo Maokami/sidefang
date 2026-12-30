@@ -1,6 +1,7 @@
 export function* imports(text: string) {
   const start = /^[ \t]*((?:(?:pub|unfoldable|instance|private)\s+)*)(?=(?:from|use)\s)/gm;
   for (const head of text.matchAll(start)) {
+    const topLevel = !/^[ \t]/.test(head[0]);
     const exported = /\bpub\b/.test(head[1]);
     // AnTT accepts module arguments between the path and `use`. Treat
     // unrecognized trees as wildcard imports so they cannot hide an answer.
@@ -23,7 +24,7 @@ export function* imports(text: string) {
     for (const entry of line[2].split(',')) {
       const item = /^([^\s{}«»]+)(?:\s+as\s+([^\s{}«»]+))?$/.exec(entry.trim());
       if (!item) yield unknown;
-      else yield { exported, module: line[1], original: item[1], name: item[2] || item[1] };
+      else yield { exported, topLevel, module: line[1], original: item[1], name: item[2] || item[1] };
     }
   }
 }

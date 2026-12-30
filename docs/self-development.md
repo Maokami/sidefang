@@ -33,13 +33,14 @@ Use the plugin **and** server from main with [compiler support](guide.md#compile
 
 ```text
 Sidefang · Proof Review
+impl Node::sum · overflow_add-total
 Nodes.antt:70 · revision 1
 ⊢ known.loop-index.total + known.sum.result < 256
 
   direct          Rejected here
 ▸ arithmetic      Temporary pass
 
-Saved verification · not checked by review
+Saved verification · not checked
 j/k select   a check and apply   q close
 
 Replacement · arithmetic
@@ -50,7 +51,12 @@ Replacement · arithmetic
 
 The example uses a line break in the second term. The first term supplies a precondition. The second also connects the call to that condition and uses the child's postcondition. **Inconclusive** includes a report mentioning only other holes. It gives no verdict on this expression.
 
-4. On a temporary pass, press `a` and select **Check and apply**. The server must authorize a fresh check of the same term. The client edits only the hole in memory. If inputs change, refresh and reopen. Inspect the diff, save deliberately, then request `:RattleVerify`. For a shareable result verify the saved crate with `--receipt`.
+4. On a temporary pass, press `a` and select **Check and apply**. The server must authorize a fresh check of the same term. The client edits only the hole in memory. If inputs change, refresh and reopen. All temporary results disappear. The source window receives focus.
+5. Save the reviewed buffers yourself. Switch back to the review window and press `v` to check the saved crate. A pass assumes dependency contracts. Press `r` to run the checker independently with the same input identities. Use `q` to cancel. If any source, dependency, tool or scope no longer matches the expected saved inputs, obtain a new review. For a portable result use [`verify --receipt`](cli.md).
+
+Before applying, press `g` for the generated obligation and the assumptions in its enclosing answer. The diagnostic bindings above this section refer to the selected hole itself. These contexts can differ inside a nested expression. Press `b` and choose a separate base crate directory for a [saved source comparison](proof-review.md). Set `SIDEFANG_BASE_WORKSPACE` for a base in a different workspace. Unsaved text stays out of the comparison. The first 40 changed clauses are shown, and unknown coverage remains visible. A change in postconditions can matter even when the new proof verifies.
+
+For separate agent checkouts use a [bounded task](agent-tasks.md). To exercise the whole path on a disposable vector example, build the server and set `RATTLE_ROOT` to the pinned checkout with your [compiler environment](guide.md#compiler-goals) configured. Run `node dist/test/reviewSession.js`. It exports a new fixture, checks two proposals, simulates the confirmation, writes only the disposable copy and checks the saved result twice. The [review decision](adr/0021-review-evidence.md) explains what the Rattle engine guarantees.
 
 ## Check a change to Sidefang itself
 

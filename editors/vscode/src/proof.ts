@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -81,4 +82,46 @@ export function render(reply: Goals, at: string, remaining: boolean) {
     lines.push('', file + ':' + (diagnostic.range.start.line + 1), diagnostic.message);
   }
   return lines.join('\n');
+}
+
+export type Preview = {
+  status: string;
+  stale?: boolean;
+  passed?: boolean;
+  detached?: boolean;
+  edit?: unknown;
+  proofState?: string;
+  original?: string;
+  revision?: number;
+  review?: {
+    schema: string;
+    selected: { id: string; term: string };
+    scope: { owner?: string; field?: string; hole: string; file: string; revision: number };
+    claim?: string;
+    binding: string[];
+    elapsedMs: number;
+    outcome: 'passed' | 'rejected' | 'inconclusive';
+    expected?: { toolchain: string };
+  };
+};
+
+export function renderPreview(reply: Preview, file: string, term: string) {
+  const review = reply.review;
+  if (!review) return 'Review unavailable. ' + reply.status;
+  if (review.schema !== 'sidefang.review.v1' || reply.stale || reply.edit ||
+      reply.proofState !== 'preview' || reply.revision !== review.scope.revision ||
+      reply.original !== review.scope.hole || file !== review.scope.file || review.selected.id !== 'editor' ||
+      review.selected.term !== createHash('sha256').update(term).digest('hex') ||
+      (review.outcome === 'passed' && (reply.detached !== false || reply.passed !== true)))
+    return 'Review context changed. Refresh the reported hole.';
+  const { scope } = review;
+  const verdict = { passed: 'Temporary pass', rejected: 'Rejected here', inconclusive: 'Inconclusive' }[review.outcome];
+  return [
+    'Sidefang · Proof Review', (scope.owner ?? 'Owner unknown') + ' · ' + (scope.field ?? 'Field unknown'),
+    file + ' · revision ' + scope.revision, '⊢ ' + (review.claim ?? 'Claim unavailable'),
+    '', verdict + ' · ' + review.elapsedMs + ' ms', 'Saved verification · not checked',
+    'Checker · ' + (review.expected?.toolchain.slice(0, 10) ?? 'unknown'),
+    '', 'Replacement · editor', '- ' + scope.hole, '+ ' + term,
+    '', 'Hole context · theorem diagnostic', ...review.binding.map(line => '  ' + line), '', reply.status,
+  ].join('\n');
 }

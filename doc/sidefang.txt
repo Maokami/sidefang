@@ -162,8 +162,10 @@ mode the caret just after a hole also selects it when unique. Press Enter on
 "Context" to fold or open it. A trial can omit holes outside its scope or in
 terms the checker did not reach.
 
-:RattleSuggest lists visible names and earlier helpers in the same file.
-Choose one, edit the suggested application and preview it. Source suggestions
+:RattleSuggest (\L) lists locals, then ranks earlier helpers and supported
+named public imports by conclusion shape and argument types. Fill in the
+_ arguments and preview your expression. :RattleSuggest! jumps to a source
+declaration, including ambiguous matches for inspection. Source suggestions
 are unchecked. A diagnostic at the candidate refers to the temporary text.
 "Only other holes reported" does not establish that the term was accepted.
 "Inconclusive" means the report cannot settle the question.
@@ -196,7 +198,12 @@ path for a prompt. The server checks each term against this editor snapshot.
 In Proof Review, j/k or ]c/[c select a replacement diff. Use q to cancel.
 Only a temporary pass enables a. Confirm "Check and apply" to request a new
 check and replace that hole in memory. If inputs change, refresh and reopen.
-Review the edit, save and use :RattleVerify to check the saved crate.
+Press g before applying for the compiler goal and assumptions. Press b to
+compare saved contracts against a separate base crate directory.
+After applying, inspect the source and save it with :write. Switch to the
+review window. Use v for a fresh saved crate check. If it succeeds, r runs
+the checker again against the same receipt. Both assume the dependency
+contracts. q closes the panel and cancels a pending request.
 
 Use :RattleTry [term] at a reported hole to check a single-line term in a
 temporary copy. Omit the term for a prompt. This checks the crate theorem,

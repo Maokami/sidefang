@@ -11,6 +11,8 @@ import { proposals, compareCandidates } from '../proofCandidates';
 import { SavedQueries, result } from '../savedQueries';
 import { reviewProofs } from '../proofReview';
 import { projectReview } from '../tools/pr-review';
+import { crateIndex } from '../analysis';
+import { compareReview, reviewTarget, verifyReview } from '../reviewState';
 
 const code = [
   '#[total]',
@@ -358,4 +360,75 @@ test('refuse an unchecked rename and discard a proposal after any input change',
   });
   assert.equal((await repairContract(base, head)).body.edits, undefined);
   assert.equal((await repairContract(base, head)).body.status, 'stale');
+});
+
+test('review binds an edited proof to the saved crate and independently replays only its receipt', async t => {
+  const { base, head, toolchain } = fixture(t);
+  const file = 'proofs/Lib.antt';
+  const before = crateIndex().graph(head, undefined, true);
+  const answer = before.files.find(f => f.doc.uri.endsWith(file))!;
+  const text = proof.replace('?answer', 'refl');
+  const range = answer.range(proof.indexOf('?answer'), 7);
+  const view = reviewTarget(head, before, answer, range, 1, 'claim\nknown : Facts', 'local', 'refl', text);
+  assert.equal(view.scope.owner, 'lookup');
+  assert.equal(view.scope.field, 'returns');
+  assert.deepEqual(view.binding, ['known : Facts']);
+  assert(view.expected);
+  assert.notEqual(view.expected.sources, crateDigest(head));
+  const verify = t.mock.method(ProofGoals.prototype, 'verify', async () =>
+    ({ passed: true, detached: false, status: 'fixture' }));
+  const cancel = new AbortController();
+  const run = (expected: unknown, previous?: unknown) => verifyReview(head,
+    crateIndex().graph(head, undefined, true).files, previous ? 'replay' : 'verify',
+    expected, previous, () => true, cancel.signal);
+  assert.equal((await run(view.expected)).status, 'stale');
+  write(head, file, text);
+  assert.equal(crateDigest(head), view.expected.sources);
+  for (const mismatch of [{ scope: 'file' }, { crate: 'other' }, { sidefang: 'older' }, { engine: '0'.repeat(64) }])
+    assert.equal((await run({ ...view.expected, ...mismatch })).status, 'stale');
+  assert.equal(verify.mock.callCount(), 0);
+  const saved = await run(view.expected);
+  assert('result' in saved && saved.result);
+  assert.equal(saved.result.replayed, false);
+  assert.equal((await run(view.expected, { ...saved.result, verified: false })).status, 'stale');
+  assert.equal((await run(view.expected, { ...saved.result, receipt: { ...view.expected, crate: 'another' } })).status, 'stale');
+  assert.equal(verify.mock.callCount(), 1);
+  const replay = await run(view.expected, saved.result);
+  assert('result' in replay && replay.result?.replayed);
+  assert.equal(verify.mock.callCount(), 2);
+  write(head, '../dep/src/lib.rt', 'fn g() {}');
+  assert.equal((await run(view.expected, saved.result)).status, 'stale');
+  write(head, '../dep/src/lib.rt', 'fn get() {}');
+  write(toolchain, 'bin/rattle', 'different');
+  assert.equal((await run(view.expected, saved.result)).status, 'stale');
+  write(toolchain, 'bin/rattle', 'original');
+  assert.equal(verify.mock.callCount(), 2);
+  const diff = await compareReview(base, head);
+  assert('rows' in diff && diff.rows?.length === 0);
+  write(base, 'src/lib.rt', code.replace('x < 8', 'x < 7'));
+  const contracts = await compareReview(base, head);
+  assert(contracts.rows?.some(row => row.sign === '-' && row.text.includes('x < 7')));
+  assert(contracts.rows?.some(row => row.sign === '+' && row.text.includes('x < 8')));
+  assert.equal(contracts.coverage?.generatedObligations, 'unknown');
+  verify.mock.mockImplementation(async () => {
+    write(head, file, text + '\n');
+    return { passed: true, detached: false, status: 'old' };
+  });
+  assert.equal((await run(view.expected)).status, 'stale');
+  write(head, file, text);
+  cancel.abort();
+  assert.equal((await run(view.expected)).status, 'stale');
+  assert.equal(verify.mock.callCount(), 3);
+});
+
+test('a late contract change survives the review panel limit and repeated identical clauses', async t => {
+  const { base, head } = fixture(t);
+  const prefix = Array.from({ length: 45 }, (_, i) => 'fn sample' + i + '() ensures { true } {}\n').join('');
+  write(base, 'src/lib.rt', prefix + code);
+  write(head, 'src/lib.rt', prefix + code.replace('x < 8', 'x < 9'));
+  const diff = await compareReview(base, head);
+  assert.equal(diff.truncated, false);
+  assert.deepEqual(diff.rows?.map(row => [row.sign, row.text]), [
+    ['-', 'requires limit { x < 8 }'], ['+', 'requires limit { x < 9 }'],
+  ]);
 });

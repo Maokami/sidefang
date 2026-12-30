@@ -164,19 +164,36 @@ function M.run(buf, opts)
     if active[buf] then return vim.notify('Sidefang · a candidate is already being checked') end
     local request = { client_id = client.id }
     active[buf] = request
+    local sources = inputs(client)
+    local function unchanged() return current() and vim.deep_equal(sources, inputs(client)) end
     local sent = client:request('proofline/suggestions', params, function(err, reply)
       if active[buf] ~= request then return end
       active[buf] = nil
-      if not current() then return end
+      if not unchanged() then return end
+      if not err and reply and reply.items and opts.inspect then
+        local declarations = vim.tbl_filter(function(item) return item.uri and item.range end, reply.items)
+        vim.list_extend(declarations, reply.inspect or {})
+        if #declarations == 0 then return vim.notify('Sidefang · no source declarations') end
+        return vim.ui.select(declarations, {
+          prompt = 'AnTT · inspect declaration · unchecked',
+          format_item = function(item) return item.label .. '  ·  ' .. item.detail end,
+        }, function(item)
+          if item and unchanged() then vim.lsp.util.show_document(item, client.offset_encoding, { focus = true }) end
+        end)
+      end
       if err or not reply or not reply.items or #reply.items == 0 then
         return vim.notify('Sidefang · ' .. (err and err.message or reply and reply.status or 'No local candidates'))
       end
       params.revision = reply.revision
       vim.ui.select(reply.items, {
         prompt = 'AnTT · source candidates · unchecked',
-        format_item = function(item) return item.application .. '  ·  ' .. item.detail end,
+        format_item = function(item)
+          local missing = item.missing or 0
+          local hint = missing > 0 and ('  ·  fill %d'):format(missing) or ''
+          return item.application .. hint .. '  ·  ' .. item.detail
+        end,
       }, function(item)
-        if not item or not current() then return end
+        if not item or not unchanged() then return end
         vim.ui.input({ prompt = 'Edit and preview AnTT term: ', default = item.application }, check)
       end)
     end)

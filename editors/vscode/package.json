@@ -40,12 +40,14 @@
     "commands": [
       { "command": "sidefang.goals", "title": "Show Proof Goals", "category": "Sidefang" },
       { "command": "sidefang.remaining", "title": "Check Remaining Goals", "category": "Sidefang" },
+      { "command": "sidefang.review", "title": "Review a Proof Candidate", "category": "Sidefang" },
       { "command": "sidefang.jump", "title": "Go to Proof or Source", "category": "Sidefang" }
     ],
     "menus": {
       "editor/context": [
         { "command": "sidefang.goals", "when": "editorLangId == rattle || editorLangId == antt", "group": "sidefang@1" },
         { "command": "sidefang.remaining", "when": "editorLangId == rattle || editorLangId == antt", "group": "sidefang@2" },
+        { "command": "sidefang.review", "when": "editorLangId == antt", "group": "sidefang@4" },
         { "command": "sidefang.jump", "when": "editorLangId == rattle || editorLangId == antt", "group": "sidefang@3" }
       ]
     }

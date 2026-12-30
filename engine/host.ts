@@ -99,6 +99,19 @@ export function admitTrial(
   return decision === 'allow';
 }
 
+export function reviewMatches(sameRevision: boolean, sameScope: boolean, sameTool: boolean) {
+  const flags = [sameRevision, sameScope, sameTool].map(value => value === true ? '1' : '0');
+  return batch([['@review', ...flags]])[0] === 'allow';
+}
+
+export function lemmaRanks(rows: { shape: boolean; head: boolean; argument: boolean }[]) {
+  return batch(rows.map(({ shape, head, argument }) =>
+    ['@rank', ...[shape, head, argument].map(value => value === true ? '1' : '0')])).map(raw => {
+    if (!/^[0-5]$/.test(raw)) throw Error('Invalid lemma rank');
+    return Number(raw);
+  });
+}
+
 const outcomes = ['inconclusive', 'passed', 'rejected'] as const;
 
 export function candidateOutcome(attached: boolean, passed: boolean, atCandidate: boolean) {

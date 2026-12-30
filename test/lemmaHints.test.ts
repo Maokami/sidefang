@@ -1,0 +1,140 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { TextDocument } from 'vscode-languageserver-textdocument';
+import { scan } from '../language';
+import { index } from '../navigation';
+import { answerScope, visibleLemmas } from '../answerScope';
+import { rankLemmas } from '../proofSearch';
+
+function source(name: string, text: string) {
+  const lang = name.endsWith('.rt') ? 'rattle' : 'antt';
+  return scan(TextDocument.create('file:///crate/' + name, lang, 1, text));
+}
+
+function probe(prior: string[], target: string, body = 'λ h. ?answer', modules: Record<string, string> = {}) {
+  const file = source('proofs/Lib.antt', [
+    ...prior, 'pub task : task-needs', 'task = record { returns = ' + body + '; }',
+    'later : L', 'later = done',
+  ].join('\n'));
+  const graph = index([
+    source('src/lib.rt', 'fn task() {}'), file,
+    ...Object.entries(modules).map(([name, text]) => source('proofs/' + name + '.antt', text)),
+  ]);
+  const at = file.text.indexOf('?answer');
+  const scope = answerScope(graph, file, at);
+  assert(scope);
+  const { inspect, eligible } = visibleLemmas(graph, file, at, scope, 'demo');
+  const [claim, ...facts] = target.split('\n');
+  const items = rankLemmas(eligible, scope.locals, ['this hole needs `' + claim + '`', ...facts].join('\n'));
+  return { file, inspect, items };
+}
+
+test('rank the full local index before truncation and keep repeated metavariables consistent', () => {
+  const prior = [
+    'pair : (x : X) → Box x x', 'pair x = mk x',
+    ...Array.from({length: 30}, (_, i) => 'f' + i + ' : Box a b\nf' + i + ' = proof'),
+  ];
+  const { file, items } = probe(prior, 'Box h h\nh : X');
+  assert.equal(items.length, 24);
+  assert.equal(items[0].application, 'pair h');
+  assert.match(items[0].detail, /conclusion shape · argument type matches h/);
+  assert.equal(items[0].uri, file.doc.uri);
+  assert.equal(file.doc.getText(items[0].range), 'pair');
+  assert.equal(items[0].evidence, 'source');
+  assert.equal(items[0].rank, 5);
+  assert.equal(items[1].rank, 2);
+  const mixed = probe(prior, 'Box h j\nh : X');
+  assert(!mixed.items.some(item => item.rank > 3));
+});
+
+test('use only visible matching assumptions, preserving unknown and ambiguous arguments', () => {
+  const prior = [
+    'wrap : {x : ℕ} → P x → Q x → Done', 'wrap p q = build p q',
+    'other : R → Done', 'other r = build r',
+  ];
+  const { items } = probe(prior, 'Done\nh : P n\nr : R\nz : Q m', 'λ h z. ?answer');
+  assert.deepEqual(items.map(item => item.application), ['wrap h _', 'other _']);
+  assert.equal(probe(prior, 'Done\nh : P n\nz : P n', 'λ h z. ?answer').items[1].application, 'wrap _ _');
+  assert.equal(probe(prior, 'Done\nh : R\nh : R').items[0].application, 'other _');
+  assert.equal(probe(prior, 'Done', 'λ (h : R). ?answer').items[0].application, 'other h');
+});
+
+test('only visible public imports of this crate can provide a preview term', () => {
+  const prior = [
+    'from Rattle.demo.crate.proofs.A use build as make, hidden',
+    'from Rattle.foreign.crate.proofs.A use build as external',
+    'from Rattle.demo.crate.proofs.B use build as also',
+    'from Rattle.demo.crate.proofs.C use build as absent',
+  ];
+  const modules = {
+    A: 'hidden : Done\nhidden = secret\npub build : T → Done\nbuild x = go x',
+    B: 'pub build : Done\nbuild = term',
+  };
+  const { items } = probe(prior, 'Done\nh : T', 'λ h. ?answer', modules);
+  assert.deepEqual(items.map(item => item.application), ['make h', 'also']);
+  assert.match(items[0].uri, /A\.antt$/);
+  assert.match(items[0].detail, /^proofs\/A.antt:3/);
+  const shadow = probe(prior, 'Done', 'λ make. ?answer', modules);
+  assert.deepEqual(shadow.items.map(item => item.label), ['also']);
+  const collision = probe(prior.map(s => s.replace('as also', 'as make')), 'Done', 'λ h. ?answer', modules);
+  assert.deepEqual(collision.items, []);
+  assert.deepEqual(collision.inspect.map(row => row.uri.split('/').at(-1)), ['A.antt', 'B.antt']);
+});
+
+test('homonyms stay distinct for inspection and never yield an unqualified template', () => {
+  const { items, inspect } = probe(['same : T', 'same = x', 'same : U', 'same = y'], 'T');
+  assert.deepEqual(items, []);
+  assert.deepEqual(inspect.map(row => row.range.start.line), [2, 0]);
+  assert(inspect.every(item => !('application' in item)));
+});
+
+test('unfamiliar notation and incomplete imports never invent an applicable declaration', () => {
+  const prior = ['mystery : @', 'mystery = done'];
+  const { items } = probe(prior, '@');
+  assert.equal(items[0].rank, 0);
+  assert.equal(items[0].evidence, 'source');
+  const wildcard = probe(['from Unavailable use ..', ...prior], 'T');
+  assert.equal(wildcard.items.length, 0);
+  assert.equal(wildcard.inspect[0].label, 'mystery');
+});
+
+test('clause patterns and implicit binders never become extra trial arguments', () => {
+  const prior = [
+    'lemma : {A : Type 0} (xs : List A) → length xs ≤ 0 → xs ≡ []',
+    'lemma [] _ = refl', 'lemma (x ∷ xs) h = absurd omega',
+    'direct :', '    x ≡ []', 'unfolding x', 'direct = refl',
+  ];
+  const { items } = probe(prior, 'h ≡ []  (unfolded: x ≡ [])\nh : List ℕ');
+  assert.deepEqual(items.map(item => item.application), ['lemma h _', 'direct']);
+  assert.equal(items[0].rank, 5);
+});
+
+test('nested imports cannot escape into a later top-level answer', () => {
+  const prior = [
+    'mod Private where',
+    '  from Rattle.demo.crate.proofs.A use build as hidden',
+    '',
+    'from Rattle.demo.crate.proofs.A use other,',
+    '  build as visible',
+  ];
+  const { items } = probe(prior, 'Done', 'λ h. ?answer', { A: 'pub build : Done\nbuild = proof' });
+  assert.deepEqual(items.map(item => item.label), ['visible']);
+});
+
+test('an import following a helper does not become part of its equations', () => {
+  const prior = ['pub local : Done', 'local = proof', 'from Rattle.demo.crate.proofs.A use build'];
+  const { items } = probe(prior, 'Done', 'λ h. ?answer', { A: 'pub build : Done\nbuild = proof' });
+  assert.deepEqual(items.map(item => item.label), ['local', 'build']);
+});
+
+test('duplicate exports stay inspection-only across many aliases, even with one usable equation', () => {
+  const aliases = Array.from({ length: 300 }, (_, i) => 'build as m' + i);
+  const prior = ['from Rattle.demo.crate.proofs.A use ' + aliases.join(', ')];
+  const declaration = 'pub build : Done\nbuild = proof\n';
+  for (const A of [declaration.repeat(300), declaration + 'pub build : Done\nbuild = ?']) {
+    const { items, inspect } = probe(prior, 'Done', 'λ h. ?answer', { A });
+    assert.deepEqual(items, []);
+    assert.equal(inspect.length, 24);
+    assert(inspect.every(item => !('application' in item)));
+  }
+});

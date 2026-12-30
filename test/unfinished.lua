@@ -95,10 +95,26 @@ local function check()
   assert(vim.fn.maparg(leader .. 'L', 'n'):find('RattleSuggest'))
   api.nvim_feedkeys(vim.keycode(leader .. 'L'), 'x', false)
   assert(vim.wait(6000, function() return suggested ~= nil end), contents())
-  assert(suggested == 'with_this_child _' and offered:find('Source line') and offered:find('impl%-Node%-sum'))
+  assert(suggested == 'with_this_child _' and offered:find('fill 1') and offered:find('Source line') and offered:find('impl%-Node%-sum'))
   assert(vim.wait(310000, function() return preview ~= nil end), contents())
   assert(preview:find('Diagnostic at candidate · proofs/Nodes.antt:70', 1, true), preview)
   assert(vim.deep_equal(edits, api.nvim_buf_get_lines(buf, 69, 71, true)))
+  vim.ui.input = function() error('inspection should not start a trial') end
+  vim.ui.select = function(items, opts, choose)
+    assert(opts.prompt:find('inspect declaration'))
+    for _, item in ipairs(items) do
+      if item.label == 'with_this_child' then
+        assert(item.evidence == 'source' and item.uri == vim.uri_from_bufnr(buf))
+        choose(item)
+        return
+      end
+    end
+    error(vim.inspect(items))
+  end
+  vim.cmd('RattleSuggest!')
+  assert(vim.wait(6000, function() return api.nvim_win_get_cursor(source)[1] == 44 end), contents())
+  assert(vim.deep_equal(edits, api.nvim_buf_get_lines(buf, 69, 71, true)))
+  api.nvim_win_set_cursor(source, position(70))
   vim.ui.select, vim.ui.input = select, input
   candidate('known.requires', 'Diagnostic at candidate · proofs/Nodes.antt:70', 'this term is refused')
   candidate(term, 'Only other holes reported · proofs/Nodes.antt:71', 'this term fits its hole')

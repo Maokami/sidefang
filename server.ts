@@ -22,14 +22,15 @@ import * as navigation from './navigation';
 import { revisit } from './revisit';
 import { scan, complete, docs } from './language';
 
+import { compareReview, reviewTarget, verifyReview } from './reviewState';
 import { savedTerm } from './savedTerm';
 import { authorizeCandidate, candidateOutcome, compareTerms, evidence } from './engine/host';
 import type { Observation } from './observations';
 import { Workbench } from './workbench';
-import { answerScope, answerCompletions, answerLemmas } from './answerScope';
+import { answerScope, answerCompletions, visibleLemmas } from './answerScope';
 import { proofChildren, proofSummary, proofTrace, proofTree } from './proofTree';
 import { fieldAt, proofField, proofRefs } from './proofRefs';
-import { proofSearch, termDefinitions } from './proofSearch';
+import { proofSearch, rankLemmas, termDefinitions } from './proofSearch';
 import { ProofGoals } from './goals';
 import { dependencyRoots } from './installation';
 import { describeApplication, observerBuild, type ApplicationEvidence } from './application';
@@ -48,6 +49,7 @@ const documents = new TextDocuments(TextDocument);
 let revision = 0, edit = 0;
 let crateId = 0, candidateAttempt = 0;
 let activeCandidate: AbortController | undefined;
+let activeReview: AbortController | undefined;
 const index = crateIndex((next) => {
   revision = next;
   if (proofRevision !== undefined || checked.size || crate) clearChecks();
@@ -148,7 +150,10 @@ function publishTrial(owner: number, issues: Reported[]) {
 documents.onDidChangeContent(({ document }) => {
   edit++;
   const changed = opened.has(document.uri);
-  if (changed) trials.invalidate(true, 'edit');
+  if (changed) {
+    activeReview?.abort();
+    trials.invalidate(true, 'edit');
+  }
   clearChecks(changed);
   const file = scan(document);
   opened.set(document.uri, file);
@@ -197,6 +202,7 @@ const compiler = executable && path.isAbsolute(executable) ? new Compiler(execut
 const bench = new Workbench(trials, compiler);
 connection.onShutdown(async () => {
   activeCandidate?.abort();
+  activeReview?.abort();
   const running = trials.stop();
   compiler?.stop();
   if (running) await Promise.race([running, delay(3000, undefined, { ref: false })]);
@@ -204,6 +210,7 @@ connection.onShutdown(async () => {
 // Let the exit handler retire private checkers on supervisor termination too.
 process.once('SIGTERM', () => process.exit(143));
 process.on('exit', () => {
+  activeReview?.abort();
   trials.stop();
   compiler?.stop();
 });
@@ -471,10 +478,11 @@ connection.onRequest<ProofReply, never>('proofline/suggestions', (p: TextDocumen
   const locals = scope.locals.map(({ name, kind, type }) => ({
     application: name, detail: 'Local ' + kind + (type ? ' · ' + type : ''),
   }));
-  const helpers = answerLemmas(current, file, at).map(({ application, type, range }) => ({
-    application, detail: 'Source line ' + (range.start.line + 1) + ' · ' + type,
-  }));
-  return { revision, items: [...locals, ...helpers] };
+  const diagnostic = proofDiagnostics.get(file.doc.uri)?.find(d => isDeepStrictEqual(d.range, hole));
+  const crate = index.target?.detached ? undefined : index.target?.crate;
+  const { eligible, inspect } = visibleLemmas(current, file, at, scope, crate);
+  const helpers = rankLemmas(eligible, scope.locals, typeof diagnostic?.message === 'string' ? diagnostic.message : '');
+  return { revision, inspect, items: [...locals, ...helpers] };
 });
 
 // Ask the private checker about this one term when the theorem run answered
@@ -495,9 +503,31 @@ async function applicationAt(
   }
 }
 
+connection.onRequest<ProofReply, never>('sidefang/review', async (p: {
+  textDocument: TextDocumentIdentifier; action: 'compare' | 'verify' | 'replay';
+  base?: string; expected?: unknown; previous?: unknown;
+}, token) => {
+  const file = active(p);
+  if (!root || companion || file.rt || token.isCancellationRequested)
+    return { status: 'Open a proof in a Rattle crate' };
+  if (p.action === 'compare' && typeof p.base === 'string') return compareReview(p.base, root);
+  if (p.action !== 'verify' && p.action !== 'replay') return { status: 'Unknown review action' };
+  const before = graph(file, true);
+  const current = () => opened.get(file.doc.uri) === file && graph(file, true) === before;
+  activeReview?.abort();
+  const check = activeReview = new AbortController();
+  const cancel = token.onCancellationRequested(() => check.abort());
+  try {
+    return await verifyReview(root, before.files, p.action, p.expected, p.previous, current, check.signal);
+  } finally {
+    cancel.dispose();
+    if (activeReview === check) activeReview = undefined;
+  }
+});
+
 connection.onRequest<ProofReply, never>(
   'proofline/try',
-  async (p: TextDocumentPositionParams & { term: string; revision?: number; apply?: boolean; review?: boolean }, token) => {
+  async (p: TextDocumentPositionParams & { term: string; revision?: number; apply?: boolean; review?: boolean; proposal?: string }, token) => {
     const file = active(p);
     const { doc } = file;
     if (!root || companion || file.rt) return { status: 'Open an AnTT proof in a Rattle crate' };
@@ -516,6 +546,10 @@ connection.onRequest<ProofReply, never>(
     const original = doc.getText(range);
     const hole = proofDiagnostics.get(doc.uri)?.find(d => d.code === 'hole' && d.range === range);
     const claim = typeof hole?.message === 'string' ? hole.message.match(/^this hole needs `(.+)`(?:\n|$)/)?.[1] : undefined;
+    const describe = () => p.review && typeof hole?.message === 'string' ? reviewTarget(root!, before, file, range, revision,
+      hole.message, p.proposal ?? 'local', term, input) : undefined;
+    const review = describe();
+    const started = performance.now();
     // The proof file ordinal is local to this strict graph. One attempt binds
     // its specific hole and replacement across both asynchronous checks.
     if (token.isCancellationRequested) return { stale: true, status: 'Candidate cancelled' };
@@ -533,6 +567,7 @@ connection.onRequest<ProofReply, never>(
       if (!current()) return { stale: true, status: 'Candidate superseded or inputs changed, retry' };
       const seen = await applicationAt(before, file, p.position, proof, range, term, result, attempt.signal);
       if (!current()) return { stale: true, status: 'Candidate superseded or inputs changed, retry' };
+      if (review && !isDeepStrictEqual(review, describe())) return { stale: true, status: 'Review changed' };
       const live = { crate: crateId, revision, owner: before.files.indexOf(file) + 1, attempt: candidateAttempt };
       const attached = result.detached === false;
       const outcome = candidateOutcome(attached, result.passed, result.evidence?.kind === 'atCandidate');
@@ -541,6 +576,7 @@ connection.onRequest<ProofReply, never>(
       return {
         status: ['Temporary proof candidate · ' + result.status, ...seen.lines].join('\n'),
         revision, range, original, claim, detached: result.detached, outcome, passed,
+        review: review && { ...review, claim, elapsedMs: Math.round(performance.now() - started), outcome },
         application: seen.application,
         proofState: evidence({ revision, owner: 0 }, { revision: issued.revision, owner: 0 }, 'preview', attached, Number(passed)),
         evidence: result.evidence,

@@ -14,12 +14,17 @@ local function check()
   vim.cmd('noautocmd setlocal filetype=antt')
   local source, buf = api.nvim_get_current_win(), api.nvim_get_current_buf()
   local peer = api.nvim_create_buf(true, false)
+  api.nvim_buf_set_name(peer, dir .. '/proofs/Peer.antt')
   local client = { id = 90, offset_encoding = 'utf-16', attached_buffers = { [buf] = true, [peer] = true } }
   local start = first:find('?', 1, true) - 1
   local pos = vim.str_utfindex(first, 'utf-16', start)
   local range = { start = { line = 0, character = pos }, ['end'] = { line = 0, character = pos + 5 } }
   local requests, cancelled, notice, confirm = {}, {}, nil, nil
   function client:request(method, params, done, target)
+    if method == 'sidefang/review' or method == 'proofline/goals' then
+      table.insert(requests, { method = method, params = params, done = done })
+      return true, #requests
+    end
     assert(method == 'proofline/try' and target == nil and params.review == true)
     assert(params.position.character == pos and params.textDocument.uri == vim.uri_from_bufnr(buf))
     table.insert(requests, { params = params, done = done })
@@ -56,6 +61,10 @@ local function check()
   local function response(outcome, apply)
     local pass = outcome == 'passed'
     return {
+      review = { schema = 'sidefang.review.v1', selected = { id = requests[#requests].params.proposal, term = 'digest' },
+        scope = { revision = 7, hole = '?goal', range = range, owner = 'run', field = 'returns' },
+        elapsedMs = 23, binding = { 'known : Facts' }, outcome = outcome,
+        expected = { sources = 'source-revision', toolchain = 'checker-digest', crate = 'example' } },
       status = 'Temporary proof candidate', claim = 'x < 256', range = range,
       original = '?goal', revision = 7, detached = false, proofState = 'preview',
       passed = pass, outcome = outcome,
@@ -116,6 +125,17 @@ local function check()
     return requests[#requests].done
   end
 
+  second()(nil, response('passed'))
+  contains('run · returns')
+  contains('known : Facts')
+  keys('g')
+  assert(requests[#requests].params.revision == 7)
+  requests[#requests].done(nil, { revision = 7, proofState = 'generated', detached = false,
+    goals = { { name = 'returns', claim = 'x = y', proof = { uri = vim.uri_from_bufnr(buf) },
+      given = {}, facts = { 'h : x = y' } } } })
+  contains('Fact · h : x = y')
+  keys('q')
+  unchanged()
   local edited = begin()
   vim.fn.writefile({ '[]' }, path)
   edited(nil, response('passed'))
@@ -150,6 +170,13 @@ local function check()
   moved(nil, response('passed', true))
   unchanged()
   vim.fn.writefile({ vim.json.encode(proposals) }, path)
+  local external = apply()
+  vim.fn.writefile({ 'external answer' }, proof)
+  external(nil, response('passed', true))
+  unchanged()
+  assert(vim.fn.readfile(proof)[1] == 'external answer')
+  vim.fn.writefile({ first }, proof)
+  vim.cmd('noautocmd edit!')
   local peerReply = apply()
   api.nvim_buf_set_lines(peer, 0, -1, true, { 'new input' })
   peerReply(nil, response('passed', true))
@@ -179,6 +206,9 @@ local function check()
     function(r) r.outcome = 'inconclusive' end,
     function(r) r.revision = 1 end,
     function(r) r.edit = nil end,
+    function(r) r.review.expected.crate = 'other' end,
+    function(r) r.review.selected.id = 'other' end,
+    function(r) r.review.scope.owner = 'other' end,
     function(r) r.edit.newText = 'different' end,
     function(r) r.edit.range = { start = range.start, ['end'] = range.start } end,
     function(r) r.original = '?bad' end,
@@ -190,11 +220,53 @@ local function check()
     vim.bo[buf].readonly = false
     unchanged()
   end
-  apply()(nil, response('passed', true))
+  local applied = apply()
+  local panel = api.nvim_get_current_win()
+  applied(nil, response('passed', true))
   assert(api.nvim_get_current_win() == source)
   assert(notice:find('save and verify'))
   assert(table.concat(api.nvim_buf_get_lines(buf, 0, -1, true), '\n') == first:gsub('%?goal', term))
   assert(vim.bo[buf].modified and vim.fn.readfile(proof)[1] == first)
+  api.nvim_set_current_win(panel)
+  contains('Unsaved')
+  local count = #requests
+  keys('v')
+  assert(#requests == count)
+  api.nvim_set_current_win(source)
+  vim.cmd.write()
+  api.nvim_set_current_win(panel)
+  contains('Unsaved')
+  keys('r')
+  assert(#requests == count)
+  keys('v')
+  assert(#requests == count and notice:find('save'))
+  api.nvim_buf_call(peer, function() vim.cmd.write() end)
+  contains('Saved · press v')
+  keys('v')
+  local req = requests[#requests]
+  assert(req.params.action == 'verify')
+  local result = { status = 'verified', verified = true, proofState = 'crate', scope = 'crate',
+    dependencies = 'contracts', receipt = req.params.expected, replayed = false }
+  req.done(nil, { schema = 'sidefang.review.v1', verified = true, result = result })
+  contains('Verified · saved crate')
+  for _, head in ipairs({ 'other', vim.NIL }) do
+    local input = vim.ui.input
+    vim.ui.input = function(_, cb) cb(dir .. '/base') end
+    keys('b')
+    vim.ui.input = input
+    requests[#requests].done(nil, { schema = 'sidefang.review.v1', head = head, toolchain = 'checker-digest' })
+    contains('no current verdict')
+    keys('v')
+    requests[#requests].done(nil, { schema = 'sidefang.review.v1', verified = true, result = result })
+    contains('Verified · saved crate')
+  end
+  keys('r')
+  req = requests[#requests]
+  assert(req.params.action == 'replay' and req.params.previous == result)
+  local wrong = vim.deepcopy(result)
+  wrong.replayed, wrong.receipt.crate = true, 'other'
+  req.done(nil, { schema = 'sidefang.review.v1', verified = true, result = wrong })
+  assert(api.nvim_get_current_win() == source and notice:find('refresh'))
   print('Sidefang proposal review, cancellation, stale refusal and fresh check-and-apply passed')
 end
 

@@ -45,9 +45,10 @@ function definitions(graph: Graph) {
   return table;
 }
 
-function imports(file: Source, activeCrate?: string, before?: number) {
+export function proofImports(file: Source, activeCrate?: string, before?: number) {
   const text = file.text.slice(0, before);
   const names = new Map<string, { name: string; path?: string; module?: string }>();
+  const bindings: { alias: string; name: string; path: string }[] = [];
   const modules = new Map<string, string | undefined>();
   const origins = new Map<string, string | undefined>();
   function localPath(module: string) {
@@ -73,17 +74,19 @@ function imports(file: Source, activeCrate?: string, before?: number) {
     } else if (original === '*' || original === '..') {
       incomplete = true;
     } else {
+      // Without a module scope stack, an indented import can block a hint but never supply one.
+      if (path && 'topLevel' in entry && entry.topLevel) bindings.push({ alias: name, name: original, path });
       names.set(name, names.has(name) ? { name: original } : { name: original, path, module });
     }
   }
   if (before === undefined && !modules.has('specs')) modules.set('specs', '/specs/Lib.antt');
-  return { names, modules, origins, incomplete };
+  return { names, modules, origins, incomplete, bindings };
 }
 
 // An imported generated type can have the same spelling as a local one.
 export function localContext(file: Source, at: number, name: string, crate?: string) {
   if (!/^[\w-]+$/.test(name)) return false;
-  const { names, origins, incomplete } = imports(file, crate, at);
+  const { names, origins, incomplete } = proofImports(file, crate, at);
   if (incomplete) return false;
   const expected = 'Rattle.' + crate + '.crate.' + (name.endsWith('-given') ? 'given' : 'needs');
   const signature = file.text.slice(at).split('\n', 1)[0];
@@ -180,7 +183,7 @@ export function dependencyIndex(
     binder: string | undefined,
     bound: string,
   ): Generator<Edge> {
-    const imported = imports(file, activeCrate, strict ? offset : undefined);
+    const imported = proofImports(file, activeCrate, strict ? offset : undefined);
     const parameters = new Set(bound.split(/[\s(){}⦃⦄,]+/));
     const isLocal = localBinding(body);
     const seen = new Set<string>();

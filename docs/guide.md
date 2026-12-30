@@ -83,7 +83,7 @@ Open [vec/app/src/main.rt](https://github.com/anthropics/rattle/blob/3237c1496bb
 | `:RattleOrigins {report-file} {producer-sha256} [function goal]` | Inspect [draft Foundation origins](foundation.md#inspecting-a-draft-in-neovim) at the cursor or jump to a unique pair in the current Rattle file. Requires a separately supplied digest. |
 | `:RattleGoals` / `:RattleGoals!` | Inspect [compiler goals](#compiler-goals) and assumptions on the current line, before or after loading proof answers. |
 | `:RattleNextHole` / `:RattlePrevHole` | Visit holes from the current remaining-goals report. |
-| `:RattleSuggest` | Preview a source candidate at a reported hole. The menu shows its origin. |
+| `:RattleSuggest` / `:RattleSuggest!` | [Rank helper declarations](research/lemma-search.md) at a reported hole. Fill in missing arguments for a temporary trial, or jump to a declaration with `!`. |
 | `:RattlePin` | Freeze the current view or resume live updates. Standalone AnTT buffers show native checker diagnostics. |
 | `:RattleRelated` | Browse the function, contracts, referenced specs, loops and associated proofs. |
 | `:RattleProof` | Choose a proof field such as `overflow_add-total` in [Nodes.antt](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/tests/programs/vec/app/proofs/Nodes.antt#L70). |

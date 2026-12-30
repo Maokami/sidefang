@@ -201,13 +201,31 @@ fn flag(text: &str) -> Option<bool> {
     if text == "0" { Some(false) } else if text == "1" { Some(true) } else { None }
 }
 
-fn outcome(text: &str) -> Option<u8> {
+#[total]
+pub fn review_matches(revision: bool, scope: bool, tool: bool) -> bool
+    ensures { result ≡ true ↔ specs.CurrentReview revision scope tool }
+{
+    revision && scope && tool
+}
+
+// Only orders source hints. No rank confers evidence of a successful check.
+#[total]
+pub fn lemma_rank(shape: bool, head: bool, argument: bool) -> u8
+    ensures { result ≡ specs.lemma_rank shape head argument }
+    ensures best { result ≡ 5 → (shape ≡ true) × (argument ≡ true) }
+{
+    if shape { if argument { 5 } else { 4 } }
+    else if head { if argument { 3 } else { 2 } }
+    else if argument { 1 } else { 0 }
+}
+
+fn signals(text: &str) -> Option<(bool, bool, bool)> {
     let mut fields = text.split('\t');
-    let attached = flag(fields.next()?)?;
-    let passed = flag(fields.next()?)?;
-    let diagnostic = flag(fields.next()?)?;
+    let a = flag(fields.next()?)?;
+    let b = flag(fields.next()?)?;
+    let c = flag(fields.next()?)?;
     if fields.next().is_some() { return None; }
-    Some(candidate_outcome(attached, passed, diagnostic))
+    Some((a, b, c))
 }
 
 #[derive(Clone, Copy)]
@@ -568,8 +586,17 @@ fn answer(line: &str) {
         if let Some(true) = trial(candidates) { println!("allow"); } else { println!("deny"); }
         return;
     }
-    if query == "@outcome" {
-        if let Some(state) = outcome(candidates) { println!("{state}"); } else { println!("invalid"); }
+    if query == "@outcome" || query == "@rank" || query == "@review" {
+        let Some((a, b, c)) = signals(candidates) else {
+            println!("invalid");
+            return;
+        };
+        if query == "@review" {
+            if review_matches(a, b, c) { println!("allow"); } else { println!("deny"); }
+        } else {
+            let state = if query == "@rank" { lemma_rank(a, b, c) } else { candidate_outcome(a, b, c) };
+            println!("{state}");
+        }
         return;
     }
     if query == "@candidate" {

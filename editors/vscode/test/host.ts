@@ -25,6 +25,7 @@ export async function run() {
   editor.selection = new vscode.Selection(shifted, shifted);
   const moved = await vscode.commands.executeCommand<vscode.Location[]>('vscode.executeDefinitionProvider', source.uri, shifted);
   assert.ok(moved.some(def => def.uri.fsPath.endsWith('.antt')));
+  assert.ok((await vscode.commands.getCommands()).includes('sidefang.review'));
   await vscode.commands.executeCommand('sidefang.goals');
   const doc = vscode.workspace.textDocuments.find(document => document.uri.scheme === 'sidefang');
   assert.ok(doc, 'Expected a read-only goals document');

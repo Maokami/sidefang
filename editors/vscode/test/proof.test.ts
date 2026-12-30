@@ -1,10 +1,11 @@
+import { createHash } from 'node:crypto';
 import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
-import { jumpTargets, render, serverPath } from '../src/proof';
+import { jumpTargets, render, renderPreview, serverPath } from '../src/proof';
 
 const start = { line: 10, character: 3 };
 const anchor = { line: 10, character: 7 };
@@ -57,4 +58,24 @@ test('show only genuine focus first and keep assumptions separate from givens', 
   assert.match(view, /Given\n    f : Type\n\n  Assumptions\n    n : ℕ/);
   assert.match(view, /Lib.antt:11\nhole/);
   assert.doesNotMatch(render({ ...reply, proofState: 'invalidated' }, 'source', true), /overflow/);
+});
+
+test('shared review preview reports the current trial only, with no edit capability', () => {
+  const term = 'known.fact', file = 'proofs/One.antt';
+  const review = {
+    schema: 'sidefang.review.v1', elapsedMs: 26, outcome: 'passed' as const,
+    selected: { id: 'editor', term: createHash('sha256').update(term).digest('hex') },
+    scope: { owner: 'f', field: 'returns', file, revision: 3, hole: '?g' },
+    claim: 'x = x', binding: ['known : Facts'],
+  };
+  const reply = { status: 'local', original: '?g', passed: true, detached: false, proofState: 'preview', review, revision: 3 };
+  const text = renderPreview(reply, file, term);
+  assert.match(text, /Temporary pass/);
+  assert.match(text, /- \?g\n\+ known.fact/);
+  assert.match(text, /known : Facts/);
+  assert.match(text, /Saved verification · not checked/);
+  for (const other of [{ edit: {} }, { stale: true }, { revision: 1 }, { detached: true }, { original: '?other' }])
+    assert.doesNotMatch(renderPreview({ ...reply, ...other }, file, term), /Temporary pass/);
+  assert.doesNotMatch(renderPreview(reply, file, 'another'), /Temporary pass/);
+  assert.doesNotMatch(renderPreview(reply, 'other', term), /Temporary pass/);
 });
