@@ -11,7 +11,10 @@ toolchain=$(realpath -e "$1")
 snapshot=$(realpath -e "$2")
 crate=$3 prefix=$4 mode=$5
 shift 5
-if [[ $mode == trace ]]; then
+if [[ $mode == prepare ]]; then
+  [[ ! -e $snapshot/artifacts && ${PROOFLINE_EXPORT:-0} == 1 && $# -gt 0 ]] ||
+    fail "preparation requires fresh local dependencies"
+elif [[ $mode == trace ]]; then
   proof=${1:?expected a proof file}
   shift
   [[ $proof =~ ^proofs/([A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.antt$ && -f $snapshot/app/$proof ]] ||
@@ -150,6 +153,7 @@ else
   fi
 fi
 direct_inputs "$crate"
+if [[ $mode == prepare ]]; then exit 0; fi
 
 app=$snapshot/app
 roots=("$app"/src/{lib,main}.rt)

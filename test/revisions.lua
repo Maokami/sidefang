@@ -31,6 +31,14 @@ local function check()
     return reply.result.revision
   end
   local before = query(main)
+  local notify, response = vim.notify
+  vim.notify = function(message)
+    if message:find('No local dependencies to prepare', 1, true) then response = message end
+  end
+  vim.cmd('RattlePrepare')
+  local prepared = vim.wait(5000, function() return response ~= nil end)
+  vim.notify = notify
+  assert(prepared and query(main) == before, 'preparation changed the revision or started a trial')
   local proof = vim.fn.bufadd(path)
   vim.fn.bufload(proof)
   assert(vim.wait(5000, function() return client.attached_buffers[proof] end))

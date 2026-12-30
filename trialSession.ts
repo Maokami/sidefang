@@ -44,9 +44,18 @@ export function toolchainIdentity(toolchain: string) {
 export class TrialSession {
   private bundle?: { key: BundleKey; files: Map<string, Buffer> };
 
+  preload(toolchain: string, data: Map<string, string>, crate: string, deps: string[]) {
+    return this.plan(toolchain, data, crate, 'remaining', deps);
+  }
+
   prepare(toolchain: string, data: Map<string, string>, args: string[], dir: string) {
     const [crate, , mode, ...deps] = args;
     if (!deps.length || (mode !== 'generated' && mode !== 'remaining')) return;
+    return this.plan(toolchain, data, crate, mode, deps, dir);
+  }
+
+  private plan(toolchain: string, data: Map<string, string>, crate: string,
+    mode: 'generated' | 'remaining', deps: string[], dir?: string) {
     const hash = createHash('sha256');
     for (const [name, source] of data) {
       if (name.startsWith('deps/') || name.startsWith('graph/'))
@@ -58,6 +67,7 @@ export class TrialSession {
       hash.digest('hex'),
     ];
     if (this.bundle && reuseBundle(mode, this.bundle.key, key)) {
+      if (!dir) return;
       fs.mkdirSync(path.join(dir, 'artifacts'));
       for (const [name, bytes] of this.bundle.files)
         fs.writeFileSync(path.join(dir, 'artifacts', name), bytes);
@@ -82,6 +92,7 @@ export class TrialSession {
           offset = end + 1;
         }
       }
+      if (!dir && offset !== stdout.length) return stdout;
       this.bundle = { key, files };
       return stdout.slice(offset);
     };

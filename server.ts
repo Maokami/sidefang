@@ -443,6 +443,19 @@ function dependencyUris() {
   } catch { return; }
 }
 
+connection.onRequest<ProofReply, never>('proofline/prepare', async (
+  p: { textDocument: TextDocumentIdentifier }, token,
+) => {
+  if (!root || companion || token.isCancellationRequested)
+    return { prepared: false, status: 'Open a Rattle crate' };
+  const before = graph(active(p), true);
+  const request = new AbortController();
+  const cancel = token.onCancellationRequested(() => request.abort());
+  try {
+    return await trials.prepare(root, before.files, request.signal);
+  } finally { cancel.dispose(); }
+});
+
 connection.onRequest<ProofReply, never>('proofline/verify', async (p: { textDocument: TextDocumentIdentifier; revision?: number }) => {
   const file = active(p);
   if (!root || companion || !file.rt) return { verified: false, status: 'Open a Rattle crate' };

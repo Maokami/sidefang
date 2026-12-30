@@ -99,13 +99,18 @@ export function readGoals(text: string, prefix: string, file: string) {
   return goals;
 }
 
-function inputs(root: string, files: Source[]) {
+function dependencyInputs(root: string, files: Source[]) {
   const src = snapshot(root, files);
   const meta = project(root, src);
   const data = meta.deps;
   const deps = [...new Set([...data.keys()].map((k) => k.split('/')[1]))];
   for (const [name, direct] of meta.graph)
     data.set('graph/' + name, direct.map((dep) => dep + '\n').join(''));
+  return { data, args: [meta.crate, ...deps], detached: meta.detached, src };
+}
+
+function inputs(root: string, files: Source[]) {
+  const { data, args, detached, src } = dependencyInputs(root, files);
   for (const [name, text] of src) data.set('app/' + name, text);
   for (const file of files) {
     const uri = URI.parse(file.doc.uri);
@@ -113,7 +118,7 @@ function inputs(root: string, files: Source[]) {
     if (uri.scheme === 'file' && /^(proofs|specs|lemmas)\/.+\.antt$/.test(name))
       data.set('app/' + name, file.doc.getText().replaceAll('\r\n', '\n'));
   }
-  return { data, args: [meta.crate, ...deps], detached: meta.detached };
+  return { data, args, detached };
 }
 
 // Mirror collect_specs and generated --antt selection in tools/proof-trial.sh.
@@ -188,6 +193,7 @@ function identity(root: string, toolchain: string, args: string[], detached: boo
 
 export class ProofGoals {
   private readonly queue = new TrialQueue();
+  private preparing?: AbortController;
   private snapshot?: { id: string; data: Map<string, string>; controller: AbortController };
   private generated?: { id: string; data: Map<string, string> };
   private completedGenerated = new WeakSet<Promise<Report>>();
@@ -203,6 +209,7 @@ export class ProofGoals {
   }
 
   stop() {
+    this.preparing?.abort();
     this.invalidate();
     this.held?.stop();
     return this.queue.running;
@@ -218,6 +225,47 @@ export class ProofGoals {
     this.waiting.clear();
   }
 
+  // A user can prepare saved dependencies before editing a proof. App edits
+  // leave that work useful. Only trial requests can consume the resulting bundle.
+  async prepare(root: string, files: Source[], attempt?: AbortSignal) {
+    const failed = (status: string) => ({ prepared: false, reused: false, status });
+    if (this.queue.running || this.held?.booting) return failed('Checker busy');
+    const controller = new AbortController();
+    this.preparing = controller;
+    try {
+      return await this.queue.run(controller.signal, attempt, async signal => {
+        const { args, data, detached } = dependencyInputs(root, files);
+        const [crate, ...deps] = args;
+        if (detached) return failed('Open a configured Rattle workspace');
+        if (!deps.length) return failed('No local dependencies to prepare');
+        const toolchain = process.env.PROOFLINE_TOOLCHAIN;
+        if (!toolchain || !path.isAbsolute(toolchain) || !fs.existsSync(path.join(toolchain, 'goal-reader')))
+          return failed('Run tools/install-goals.sh and set SIDEFANG_TOOLCHAIN');
+        const id = identity(root, toolchain, args, detached);
+        const collect = session.preload(toolchain, data, crate, deps);
+        if (collect) {
+          const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sidefang-prepare-'));
+          try {
+            writeSnapshot(dir, data);
+            const { error, stdout, stderr } = await runChecker(
+              path.join(__dirname, '../tools/run-proof-trial.sh'),
+              [toolchain, dir, crate, 'dependencies', 'prepare', ...deps], dir, signal,
+              { timeout: 120000, maxBuffer: 17 * 1024 * 1024, env: { PROOFLINE_EXPORT: '1' } });
+            if (error) return failed('Preparation failed · ' + (stderr.trim() || error.message).slice(0, 800));
+            const latest = dependencyInputs(root, files);
+            if (signal.aborted || id !== identity(root, toolchain, latest.args, latest.detached)
+              || !sameSnapshot(data, latest.data)) return failed('Dependency inputs changed, retry');
+            if (!stdout || collect(stdout)) return failed('Incomplete or oversized dependency export');
+          } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+        }
+        return { prepared: true, reused: !collect, dependencies: deps.length,
+          status: 'Dependencies ready for trials · no proof verdict' };
+      });
+    } catch (error) {
+      return failed(String(error));
+    } finally { this.preparing = undefined; }
+  }
+
   private async execute(
     root: string,
     files: Source[],
@@ -228,6 +276,7 @@ export class ProofGoals {
     const { mode } = request;
     const candidate = request.mode === 'verify' ? request.candidate : undefined;
     if (candidate?.signal?.aborted) throw Error('Trial superseded');
+    if (mode === 'verify') this.preparing?.abort();
     const { selection, panel, cachedOnly, live } = request.mode === 'verify' ? {} : request;
     const toolchain = process.env.PROOFLINE_TOOLCHAIN;
     if (

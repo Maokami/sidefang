@@ -48,6 +48,16 @@ local function commands(buf, id)
       end, buf)
     end, { force = true, bang = name == 'RattleImpact' })
   end
+  vim.api.nvim_buf_create_user_command(buf, 'RattlePrepare', function()
+    local client = vim.lsp.get_client_by_id(id)
+    if not client then return end
+    local params = { textDocument = { uri = vim.uri_from_bufnr(buf) } }
+    vim.notify('Sidefang · preparing saved dependencies…')
+    client:request('proofline/prepare', params, function(err, reply)
+      if err then return vim.notify(err.message, vim.log.levels.ERROR) end
+      if vim.api.nvim_get_current_buf() == buf then vim.notify('Sidefang · ' .. reply.status) end
+    end)
+  end, { force = true, desc = 'Prepare saved dependencies for local proof trials' })
   vim.api.nvim_buf_create_user_command(buf, 'RattleDashboard', function()
     local client = vim.lsp.get_client_by_id(id)
     if client then require('sidefang.dashboard').show(buf, client) end
