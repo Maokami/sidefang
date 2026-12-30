@@ -166,3 +166,14 @@ The second run was slower overall. These are individual samples on a heavily
 loaded host with other builds running. They establish the order of dispatch
 only. A repeat with isolated resources is needed to estimate the effect on
 end-to-end latency. This path does not shorten the worker's own startup.
+
+### First feedback on a written answer
+
+On December 30 we ran [the correction test](../../test/live_correction.lua) twice per fixture on the same Mac with Docker, typed driver configured, optional worker disabled. A remaining-answer request can skip starting the typed driver when the trial has no outstanding operation to link. In an answer with pending operations the driver can start later and add latency. Generated-goal requests still start their typed work in parallel.
+
+| Fixture | First diagnostic before (s) | After (s) | Correction before (s) | After (s) |
+| --- | --- | --- | --- | --- |
+| vec/app | 18.52, 14.78 | 12.98, 9.97 | 9.65, 11.46 | 7.06, 7.16 |
+| separate/c | 17.56, 22.72 | 12.70, 12.02 | 10.91, 8.51 | 5.78, 6.75 |
+
+The diagnostic digests matched within each fixture. Both corrected buffers cleared the error in every pair. These are editor observations with variable load, including overlapping Docker work during the first baseline. Two samples cannot establish a percentile. Three of the four new runs missed [the 10-second target](https://github.com/Maokami/sidefang/issues/125).

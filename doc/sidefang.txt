@@ -168,6 +168,10 @@ named public imports by conclusion shape and argument types. Fill in the
 _ arguments and preview your expression. :RattleSuggest! jumps to a source
 declaration, including ambiguous matches for inspection. Source suggestions
 are unchecked. A diagnostic at the candidate refers to the temporary text.
+For an equality inside an answer, run :RattleGoals, then :RattleGoals!
+without editing. At the hole, press \L to see argument choices. An ap
+composition may use a unique equality from the generated facts. Read
+Selected hole for the required type and Enclosing answer for context.
 A separate omega suggestion can preview a missing arithmetic premise.
 Select it explicitly to try the term. The original template keeps its _.
 "Only other holes reported" does not establish that the term was accepted.

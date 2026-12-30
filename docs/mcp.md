@@ -25,6 +25,8 @@ This command waits for protocol messages. Append `--checks` to opt into temporar
 
 `context` shows focused obligations and compiler facts. `goals` includes other obligations on the line. With a `goal` filter, inspect `filter.before` and `filter.matched`. No match tells you nothing about the rest of the crate. `locate` needs both a written answer and a typed operation. `remaining: true` includes written answers in a trial and can return hole diagnostics even with `status: "unresolved"`. No query verifies the crate.
 
+At a saved AnTT hole, pass `{"command":"suggest","file":"proofs/Lib.antt:105:27","revision":"<revision>"}` to `sidefang_query`. Substitute the location and current token from your session. Omit `remaining` and `goal`. Read [the unchecked choices](cli.md#inspect-a-saved-hole) under `structuredContent.result`. With checks enabled, you can explicitly try a term at that file position with the same revision. After an edit request a fresh inventory.
+
 Input files are crate-relative. Lines and UTF-16 columns start at one. Returned ranges are zero-based UTF-16 with an exclusive end. See the [result contract](cli.md) for evidence scopes.
 
 ## Try, review and verify
