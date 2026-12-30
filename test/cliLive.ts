@@ -62,6 +62,8 @@ try {
   assert.equal(preflight.target.crate, live.receipt.crate);
   assert.equal(preflight.target.sources, live.receipt.sources);
   assert.equal(preflight.toolchain.observed, live.receipt.toolchain);
+  for (const key of ['engine', 'checker', 'sidefang'])
+    assert.equal(preflight.adapter[key], live.receipt[key]);
   const record = path.join(tmp, 'record.json');
   fs.writeFileSync(record, JSON.stringify(live));
   const replay = check(0, 'replay', record);

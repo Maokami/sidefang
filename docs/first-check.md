@@ -32,6 +32,8 @@ Expect exit 2 and `incomplete` on a fresh machine. Read `blockers[].action`. Wit
 | `crate`, `build` | Select the directory containing the target's BUILD file. |
 | `workspace`, `detached` | Set the absolute trusted workspace containing the crate and its dependencies. |
 | `inputs` | Read the reported cause and check [supported source paths and BUILD rules](trial-dependencies.md#supported-build-inputs). |
+| `reserved` | Rename the local target or dependency that conflicts with a pinned standard library. You can still import `@rattle//library/std`. |
+| `adapter` | Restore the bundled engine and both checker scripts from the same checkout. Check execute permission on `tools/run-proof-trial.sh`. |
 | `toolchain`, `reader`, `theorem-inputs`, `mismatch` | Keep your current installation intact. Try the separate installation below and select only one complete build. |
 | `docker` | Check that a trusted Docker executable is on PATH. |
 

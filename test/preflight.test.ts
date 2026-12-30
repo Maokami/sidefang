@@ -5,13 +5,19 @@ import os from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 
-function fixture(t: TestContext) {
+function fixture(t: TestContext, copyBuild = false) {
   const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sidefang-doctor-')));
   t.after(() => fs.rmSync(base, { force: true, recursive: true }));
   function write(name: string, contents = 'test') {
     const file = path.join(base, name);
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, contents, { mode: 0o755 });
+  }
+  const dist = copyBuild ? path.join(base, 'dist') : path.resolve(__dirname, '..');
+  if (copyBuild) {
+    fs.cpSync(path.resolve(__dirname, '..'), dist, { recursive: true });
+    fs.symlinkSync(path.resolve(__dirname, '../../node_modules'), path.join(base, 'node_modules'), 'dir');
+    write('package.json', JSON.stringify({ version: 'test' }));
   }
   const root = path.join(base, 'crate');
   write('crate/BUILD', 'rattle_library(name = "example", deps = ["//dep"])');
@@ -20,7 +26,7 @@ function fixture(t: TestContext) {
   write('dep/src/lib.rt', 'pub fn g() {}');
   const env: NodeJS.ProcessEnv = { PATH: base };
   function doctor(exit: number, ...args: string[]) {
-    const child = spawnSync(process.execPath, [path.resolve(__dirname, '../cli.js'), 'doctor', ...args],
+    const child = spawnSync(process.execPath, [path.join(dist, 'cli.js'), 'doctor', ...args],
       { cwd: base, encoding: 'utf8', timeout: 10000, env });
     assert.equal(child.status, exit, child.stdout + child.stderr);
     const json = JSON.parse(child.stdout);
@@ -98,4 +104,45 @@ test('preflight rejects a detached, unsupported or ambiguous target and tracks d
   assert(check().issues.includes('build'));
   fs.rmSync(root, { recursive: true });
   assert(check().issues.includes('crate'));
+});
+
+test('preflight inspects the bundled checker and resolver without launching them', t => {
+  const { base, check, write, env } = fixture(t, true);
+  env.SIDEFANG_WORKSPACE = base;
+  const runner = 'tools/run-proof-trial.sh';
+  const scripts = [runner, 'tools/proof-trial.sh', 'engine/sidefang.wasm'];
+  const sentinel = '#!/bin/sh\necho ran > executed\n';
+  for (const file of scripts) write(file, sentinel);
+  const initial = check();
+  assert(!initial.issues.includes('adapter'));
+  for (const file of scripts) {
+    fs.unlinkSync(path.join(base, file));
+    assert(check().issues.includes('adapter'), file);
+    write(file, sentinel + '# changed\n');
+  }
+  const updated = check();
+  assert.notEqual(initial.adapter.checker, updated.adapter.checker);
+  assert.notEqual(initial.adapter.engine, updated.adapter.engine);
+  fs.chmodSync(path.join(base, runner), 0o644);
+  assert(check().issues.includes('adapter'));
+  assert(!fs.existsSync(path.join(base, 'executed')));
+});
+
+test('preflight catches reserved target and dependency names but accepts pinned library imports', t => {
+  const { base, env, write, check } = fixture(t);
+  env.SIDEFANG_WORKSPACE = base;
+  for (const name of ['core', 'os', 'access', 'global', 'alloc', 'heap', 'std']) {
+    write('crate/BUILD', 'rattle_library(name = "' + name + '")');
+    assert(check().issues.includes('reserved'), name);
+  }
+  write('crate/BUILD', 'rattle_library(name = "example", deps = ["//dep"])');
+  write('dep/BUILD', 'rattle_library(name = "dep", deps = ["//nested:core"])');
+  write('nested/BUILD', 'rattle_library(name = "core")');
+  write('nested/src/lib.rt', 'pub fn g() {}');
+  assert(check().issues.includes('reserved'));
+  write('crate/BUILD', 'load("@rattle//bazel:rules.bzl", "rattle_library")\n' +
+    'rattle_library(name = "example", deps = ["@rattle//library/std"])');
+  const normal = check();
+  assert.equal(normal.target.crate, 'example');
+  assert.deepEqual(normal.issues, ['toolchain', 'docker']);
 });

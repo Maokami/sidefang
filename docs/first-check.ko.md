@@ -32,6 +32,8 @@ bin/sidefang doctor --crate engine
 | `crate`, `build` | 검사할 크레이트의 BUILD 파일이 있는 디렉터리를 선택하세요. |
 | `workspace`, `detached` | 크레이트와 그 의존성이 모두 포함된 작업 디렉터리의 절대 경로를 지정하세요. |
 | `inputs` | 오류 원인과 [지원하는 소스 경로 및 BUILD 규칙](trial-dependencies.md#supported-build-inputs)을 확인하세요. |
+| `reserved` | 표준 라이브러리와 이름이 겹치는 로컬 크레이트의 이름을 변경하세요. `@rattle//library/std`를 의존성으로 지정하는 것은 허용됩니다. |
+| `adapter` | 같은 버전의 엔진 파일과 검증 스크립트 두 개를 복구하고 `tools/run-proof-trial.sh`의 실행 권한을 확인하세요. |
 | `toolchain`, `reader`, `theorem-inputs`, `mismatch` | 기존 설치를 보존한 채 아래 절차로 별도 디렉터리에 설치하세요. 버전이 다른 파일을 섞지 마세요. |
 | `docker` | 신뢰할 수 있는 Docker 실행 파일이 PATH에 있는지 확인하세요. |
 

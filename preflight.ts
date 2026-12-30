@@ -4,6 +4,8 @@ import { crateIndex } from './analysis';
 import { checkSnapshotPath } from './goals';
 import { localTools } from './localTools';
 import { crateInputs, toolchainDigest } from './proofIdentity';
+import { localCheckerIdentity } from './receipt';
+import { pinnedLibrary } from './workspace';
 
 // Receipt input digest for the distribution pinned by tools/fetch-toolchain.sh.
 // This includes the theorem step and logic, not the locally built readers.
@@ -33,7 +35,15 @@ function savedTarget(crate: string, block: (code: string, action: string) => voi
   try {
     const files = [...crateIndex().files(root, undefined, true)];
     const inputs = crateInputs(root, base, files);
-    for (const name of inputs.files.keys()) checkSnapshotPath(name);
+    const names = new Set([inputs.crate]);
+    for (const name of inputs.files.keys()) {
+      checkSnapshotPath(name);
+      if (name.startsWith('deps/')) names.add(name.split('/')[1]);
+    }
+    for (const name of names) {
+      if (pinnedLibrary(name))
+        return block('reserved', 'Rename local crate "' + name + '". This name is reserved by a pinned library.');
+    }
     return { crate: inputs.crate, sources: inputs.revision };
   } catch (error) {
     const reason = String(error).slice(0, 240);
@@ -46,6 +56,13 @@ export function preflight(crate: string) {
   const blockers: { code: string; action: string }[] = [];
   const block = (code: string, action: string) => { blockers.push({ code, action }); };
   const target = savedTarget(crate, block);
+  let adapter: ReturnType<typeof localCheckerIdentity> | undefined;
+  try {
+    fs.accessSync(path.join(__dirname, '../tools/run-proof-trial.sh'), fs.constants.X_OK);
+    adapter = localCheckerIdentity();
+  } catch {
+    block('adapter', 'Restore engine/sidefang.wasm and both proof trial scripts from the same checkout. Check that tools/run-proof-trial.sh is executable.');
+  }
   const dir = process.env.PROOFLINE_TOOLCHAIN;
   let observed: string | undefined;
   if (!dir || !path.isAbsolute(dir) || !checks.compiler || !checks.theoremInputs) {
@@ -64,7 +81,7 @@ export function preflight(crate: string) {
   if (!checks.dockerCli)
     block('docker', 'Install a trusted Docker CLI on PATH and check the daemon and linux/amd64 image separately.');
   return {
-    scope: 'saved-inputs', checks, optional, target, toolchain: { ...pin, observed }, blockers,
+    scope: 'saved-inputs', checks, optional, target, adapter, toolchain: { ...pin, observed }, blockers,
     message: blockers.length
       ? 'Run doctor again after addressing the blockers. See docs/first-check.md.'
       : 'Static inputs match. Check Docker and the local image, then run verify --receipt on this crate.',
