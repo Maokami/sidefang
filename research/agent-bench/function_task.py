@@ -21,16 +21,15 @@ def git(work, *args, patch=None):
                                    cwd=work, input=patch, env=env)
 
 
-def fixture(tmp):
+def fixture(tmp, path, change, message):
     author, reviewer = tmp / 'author', tmp / 'reviewer'
     git(tmp, 'clone', '-q', '--local', '--no-hardlinks', '--no-checkout', repo, author)
     git(author, 'checkout', '-q', '--detach', pin)
-    source = author / entry
+    source = author / path
     original = source.read_bytes()
-    assert original.count(repair) == 1
-    source.write_bytes(original.replace(repair, repair.replace(b'return 0;', b'return 1;')))
+    source.write_bytes(change(original))
     git(author, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
-        'commit', '-qm', 'test: seed an incorrect candidate verdict', '--', entry)
+        'commit', '-qm', message, '--', path)
     git(tmp, '-c', 'advice.detachedHead=false', 'clone', '-q', '--local', '--no-hardlinks', author, reviewer)
     assert git(author, 'rev-parse', 'HEAD') == git(reviewer, 'rev-parse', 'HEAD')
     assert not git(author, 'status', '--porcelain') and not git(reviewer, 'status', '--porcelain')
@@ -42,18 +41,21 @@ def cli(work, *args, code=0):
     if args[0] != 'submit':
         env['SIDEFANG_WORKSPACE'] = str(work)
         args = (*args, '--crate', 'engine')
-    if args[0] == 'grade':
+    if args[0] == 'grade' and os.environ.get('SIDEFANG_TOOLCHAIN'):
         env['SIDEFANG_TOOLCHAIN'] = os.environ['SIDEFANG_TOOLCHAIN']
     result = subprocess.run(['node', repo / 'bin/sidefang', *args], cwd=work, env=env,
                             stdout=subprocess.PIPE, timeout=600)
     if result.returncode != code:
-        raise RuntimeError(f'{args[0]} exited {result.returncode}, expected {code}')
+        raise RuntimeError(f'{args[0]} exited {result.returncode}, expected {code}: {result.stdout[:400]!r}')
     return result.stdout
 
 
 def run(tmp, checks):
     start = time.monotonic()
-    author, reviewer, original = fixture(tmp)
+    def change(original):
+        assert original.count(repair) == 1
+        return original.replace(repair, repair.replace(b'return 0;', b'return 1;'))
+    author, reviewer, original = fixture(tmp, entry, change, 'test: seed an incorrect candidate verdict')
     task, body, reply = tmp / 'task.json', tmp / 'body.rt', tmp / 'reply.json'
     task.write_bytes(cli(author, 'task', 'candidate_outcome', '--kind', 'function', '--agent', 'alpha'))
     source = reviewer / entry
