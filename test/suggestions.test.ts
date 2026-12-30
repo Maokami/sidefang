@@ -55,6 +55,7 @@ test('decline unbound, duplicate, malformed, competing and out-of-field projecti
     [facts[0], facts[1].replace('source.now', 'different.now')], [facts[0], facts[1].slice(0, -1)],
     [facts[0], facts[1].replace('empty', '_')], [facts[0], facts[1].replace('branch', 'end--comment')],
     [facts[0], facts[1].replace('size', 'value')], [facts[0].replace('number : ℕ', 'number : Bool'), facts[1]],
+    [...facts, other.replace('empty', 'f '.repeat(260) + 'empty')],
     [...facts, ...Array.from({ length: 64 }, (_, i) => 'row' + i + ' : Entry')],
   ]) assert.equal(suggest(diagnostic, { ...goal, facts: entries })?.compositionTrial, undefined);
   assert.equal(suggest(diagnostic, { ...goal, name: 'other' })?.compositionTrial, undefined);
@@ -74,6 +75,7 @@ test('do not infer equality transport under shadowing, ambiguous imports or reve
     [header, undefined, relation.replace('x ≡ y', 'y ≡ x')],
     [header, undefined, relation.replace('y.find i', 'y.find j')],
     [header, undefined, relation.replace('y.find', 'y.test')],
+    [header, undefined, relation.replace('x ≡ y', '?x ≡ ?y')],
   ]) {
     const { suggest, goal } = fixture(imports, body, type);
     assert.equal(suggest(diagnostic, goal)?.compositionTrial, undefined);

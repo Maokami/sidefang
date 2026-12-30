@@ -195,7 +195,8 @@ function mappedEquality(target: Term | undefined, facts: ReturnType<typeof local
   const paths: string[] = [];
   for (const { path, type } of equalities) {
     const eq = parse(type);
-    if (eq?.head !== '≡' || eq.args[0].args.length || eq.args[0].head !== relative) continue;
+    if (!eq || eq.head !== '≡') return;
+    if (eq.args[0].args.length || eq.args[0].head !== relative) continue;
     if (path.includes('--') || path.length > 256 || /[?;=]|\b(?:where|_)\b/u.test(type)) return;
     paths.push(scope.binder + '.' + path);
     if (paths.length === 2) break;
@@ -207,7 +208,7 @@ function mappedEquality(target: Term | undefined, facts: ReturnType<typeof local
 // of the two endpoints. Keep both slots empty in the ordinary source template.
 function compositions(lemma: Lemma, goal: ReturnType<typeof mappedEquality>): Trial[] {
   const { args, conclusion } = lemma.shape;
-  if (!goal?.paths.length || args.length !== 2 || !args[0].name || args[0].name === '_' || args[1].name ||
+  if (!goal?.paths.length || lemma.type.includes('?') || args.length !== 2 || !args[0].name || args[0].name === '_' || args[1].name ||
       args[1].type.head !== '≡' || conclusion.head !== '≡') return [];
   const [parameter, equality] = args;
   if (parameter.type.head !== '_' && !isDeepStrictEqual(parameter.type, parse(goal.keyType))) return [];
