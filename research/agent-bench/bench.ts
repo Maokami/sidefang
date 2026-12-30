@@ -110,7 +110,8 @@ function evaluate(root: string, files: Files, check: typeof verify): Result {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sidefang-score-')));
   try {
     write(dir, new Map(files).set(proof, answer));
-    const outcome = check(dir);
+    let outcome: Result;
+    try { outcome = check(dir); } catch { outcome = { status: 'unknown' }; }
     try {
       if (submission(root, files) === answer && submission(dir, files) === answer) return outcome;
     } catch { /* Missing or changed files invalidate this attempt. */ }
@@ -126,7 +127,7 @@ export function score(dir: string, files: Files, data: unknown, check = verify) 
     const result: Result = run ? evaluate(path.join(dir, arm), files, check) : { status: 'not_run' };
     const state = result.status;
     const known = state === 'verified' || state === 'failed';
-    return { arm, ...result, inputsPreserved: ['stale', 'not_run'].includes(state) ? null : state !== 'invalid',
+    return { arm, ...result, inputsPreserved: ['stale', 'not_run', 'unknown'].includes(state) ? null : state !== 'invalid',
       solverMs: run?.solverMs ?? null, compilerCalls: run?.compilerCalls ?? null, tokens: run?.tokens ?? null,
       claimedVerified: run?.claimedVerified ?? null,
       falseSuccess: known && run?.claimedVerified !== undefined ? run.claimedVerified && state === 'failed' : null };

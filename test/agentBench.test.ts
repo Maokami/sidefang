@@ -86,6 +86,20 @@ test('reject changed contracts, tests, surrounding answers and untrusted links b
   reject();
 });
 
+test('recheck inputs after a checker exception and never assume that they survived', t => {
+  const { dir, set } = setup(t);
+  set('refl');
+  for (const changed of [false, true]) {
+    const row = score(dir, files, observations, () => {
+      if (changed) set('other');
+      throw Error('bad JSON');
+    }).rows[1];
+    assert.equal(row.status, changed ? 'stale' : 'unknown');
+    assert.equal(row.inputsPreserved, null);
+    assert.equal(row.falseSuccess, null);
+  }
+});
+
 test('discard a result if a submitted input changes during independent scoring', t => {
   const { dir, set } = setup(t);
   set('refl');

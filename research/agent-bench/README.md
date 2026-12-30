@@ -51,7 +51,7 @@ Expect `verified` for the positive control on a compatible checker, `unanswered`
 
 The evaluator re-exports from the trusted pin, checks the file set and exact surrounding text, restricts the submitted expression, and runs a new `verify --receipt` on a private reconstruction. Each check has a six-minute timeout. Rechecking both trees rejects changes during scoring. The solver must never write to the evaluator or supply a verdict JSON. A successfully printed scorecard can contain failures. Inspect each row.
 
-- `inputsPreserved` records the source guard. It covers the saved files under test. It cannot reveal an edit the solver reverted.
+- `inputsPreserved` records the source guard. It covers the saved files under test and stays null on missing, stale or unknown results. It cannot reveal an edit the solver reverted.
 - `verified` requires a successful, fresh crate check and matching source digest. Dependency contracts remain assumptions. `failed` means the attached checker rejected the saved answer.
 - `stale`, `unknown` and invalid inputs supply no theorem verdict. Missing measurements and undecidable `falseSuccess` values remain JSON null. Count false successes only when the solver explicitly claimed verification and a fresh attached check failed. Report unsupported claims separately.
 - Optional evaluator fields are `model` and `promptSha256` at the top level, and `solverMs`, `compilerCalls`, `tokens` and boolean `claimedVerified` per attempted condition. Time the solver until submission or cutoff, separately from scoring. Count actual compiler invocations, including hidden tool calls, only when instrumented. Record total input and output tokens only when the host reports both.
