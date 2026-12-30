@@ -2,7 +2,8 @@ local api, uv = vim.api, vim.uv
 local inputs = require('sidefang.inputs')
 local trial = require('sidefang.try')
 local clip = require('sidefang.focus').clip
-local marks = api.nvim_create_namespace('sidefang.review')
+local draw = require('sidefang.review_text')
+local schema = 'sidefang.review.v1'
 local M = {}
 
 -- Treat the proposal file as data. Only the active server can supply evidence.
@@ -38,44 +39,6 @@ local function proposals(data)
 end
 
 local labels = { passed = 'Temporary pass', rejected = 'Rejected here', inconclusive = 'Inconclusive' }
-local colors = { passed = 'DiagnosticOk', rejected = 'DiagnosticError', inconclusive = 'DiagnosticWarn' }
-
-local function draw(view)
-  local lines, highlights = {}, {}
-  local function add(text, hl)
-    lines[#lines + 1] = text
-    if hl then highlights[#lines] = hl end
-  end
-  add('Sidefang · Proof Review', 'Title')
-  add(view.where .. (view.revision and ' · revision ' .. view.revision or ''), 'Comment')
-  add('⊢ ' .. (view.claim or (view.revision and 'Claim unavailable' or 'Waiting for the reported goal')), 'Special')
-  add('')
-  local selected = view.rows[view.selected]
-  for i, row in ipairs(view.rows) do
-    local label = labels[row.outcome] or (view.checking == i and 'Checking…' or 'Waiting')
-    if view.applying == i then label = 'Rechecking…' end
-    add(('%s %-14s  %s'):format(i == view.selected and '▸' or ' ', row.id, label), colors[row.outcome])
-  end
-  add('')
-  add('Saved verification · not checked by review', 'Comment')
-  add('j/k select   a check and apply   q close', 'Title')
-  add('')
-  add('Replacement · ' .. selected.id, 'Title')
-  if view.original then add('- ' .. view.original, 'Removed') end
-  for _, line in ipairs(vim.split(selected.term, '\n', { plain = true })) do add('+ ' .. line, 'Added') end
-  if selected.detail then
-    add('')
-    add(selected.detail, 'Comment')
-  end
-  vim.bo[view.buf].modifiable = true
-  api.nvim_buf_set_lines(view.buf, 0, -1, true, lines)
-  vim.bo[view.buf].modifiable = false
-  api.nvim_buf_clear_namespace(view.buf, marks, 0, -1)
-  for line, hl in pairs(highlights) do
-    api.nvim_buf_set_extmark(view.buf, marks, line - 1, 0, { line_hl_group = hl })
-  end
-  api.nvim_win_set_cursor(view.win, { 4 + view.selected, 0 })
-end
 
 local function open(buf, client, path)
   path = vim.fn.fnamemodify(path, ':p')
@@ -109,6 +72,18 @@ local function open(buf, client, path)
   local function owns()
     return api.nvim_win_is_valid(view.win) and api.nvim_win_get_buf(view.win) == view.buf
   end
+  local function track(operation)
+    local start = uv.hrtime()
+    pending = operation
+    local function update()
+      if not owns() or closed then return end
+      if pending == operation then
+        vim.wo[view.win].winbar = (' Sidefang · waiting %.0f s   q cancel'):format((uv.hrtime() - start) / 1e9)
+        vim.defer_fn(update, 1000)
+      elseif not pending then vim.wo[view.win].winbar = '' end
+    end
+    vim.defer_fn(update, 1000)
+  end
   local function close(reason)
     stop()
     if owns() and not pcall(api.nvim_win_close, view.win, true) then api.nvim_buf_delete(view.buf, { force = true }) end
@@ -116,7 +91,7 @@ local function open(buf, client, path)
   end
   local function current()
     return not closed and owns() and api.nvim_win_is_valid(source) and api.nvim_win_get_buf(source) == buf
-      and api.nvim_buf_get_changedtick(buf) == tick and vim.deep_equal(cursor, api.nvim_win_get_cursor(source))
+      and api.nvim_buf_get_changedtick(buf) == tick and (view.applied or vim.deep_equal(cursor, api.nvim_win_get_cursor(source)))
       and origin.textDocument.uri == vim.uri_from_bufnr(buf)
       and vim.lsp.get_clients({ bufnr = buf, id = client.id })[1] == client
       and vim.deep_equal(stamps, inputs(client))
@@ -139,7 +114,7 @@ local function open(buf, client, path)
 
   local function ready()
     if not current() then close(stale); return false end
-    if data ~= read(path) then close('Proposals changed · reopen :RattleReview'); return false end
+    if not view.applied and data ~= read(path) then close('Proposals changed · reopen :RattleReview'); return false end
     return true
   end
 
@@ -147,9 +122,9 @@ local function open(buf, client, path)
     if not ready() then return end
     local row = rows[i]
     local params = { textDocument = origin.textDocument, position = origin.position,
-      term = row.term, review = true, apply = apply, revision = view.revision }
+      term = row.term, review = true, proposal = row.id, apply = apply, revision = view.revision }
     local request = {}
-    pending = request
+    track(request)
     view.checking, view.applying = i, apply and i or nil
     draw(view)
     local sent, id = client:request('proofline/try', params, function(err, reply)
@@ -162,18 +137,33 @@ local function open(buf, client, path)
       if not trial.matches(buf, client.offset_encoding, params, reply, view.range)
         or not labels[reply.outcome] or (reply.outcome == 'passed' and (reply.detached ~= false or reply.passed ~= true))
         or (view.revision and reply.claim ~= view.claim) then return close(stale) end
+      local state = reply.review
+      if not state or state.schema ~= schema or state.selected.id ~= row.id
+        or state.scope.revision ~= reply.revision or state.scope.hole ~= reply.original
+        or not vim.deep_equal(state.scope.range, reply.range) or state.outcome ~= reply.outcome
+        or (view.context and not vim.deep_equal(state.scope, view.context.scope)) then return close(stale) end
       if apply then
         if reply.outcome ~= 'passed' or not reply.edit or not vim.bo[buf].modifiable or vim.bo[buf].readonly
-          or api.nvim_get_current_win() ~= view.win or view.selected ~= i then
+          or api.nvim_get_current_win() ~= view.win or view.selected ~= i
+          or not vim.deep_equal(row.review.selected, state.selected)
+          or not vim.deep_equal(row.review.expected, state.expected) then
           return close('Edit not authorized · buffer unchanged')
         end
-        stop()
         vim.lsp.util.apply_text_edits({ reply.edit }, buf, client.offset_encoding)
-        return close('Applied ' .. row.id .. ' in this buffer · save and verify separately')
+        if not state.expected then return close('Applied in this buffer · save and verify separately') end
+        tick, stamps = api.nvim_buf_get_changedtick(buf), inputs(client)
+        view.appliedText = api.nvim_buf_get_lines(buf, 0, -1, true)
+        view.applied = { selected = state.selected, scope = state.scope, expected = state.expected }
+        view.context, view.rows, view.goal, view.diff, view.applying = nil, nil, nil, nil, nil
+        rows, data = nil, nil
+        view.status = 'Unsaved · :write in the source, then v here'
+        draw(view)
+        api.nvim_set_current_win(source)
+        return vim.notify('Sidefang · applied ' .. row.id .. ' in this buffer · save and verify in Proof Review')
       end
       view.range, view.revision = reply.range, reply.revision
       view.original, view.claim = reply.original, reply.claim
-      row.outcome = reply.outcome
+      row.outcome, row.review, view.context = reply.outcome, state, state
       local evidence = reply.evidence or {}
       local issue = evidence.kind == 'atCandidate' and evidence.issues and evidence.issues[1]
       local reason = issue and issue.diagnostic and issue.diagnostic.message or reply.status
@@ -191,13 +181,14 @@ local function open(buf, client, path)
   for key, delta in pairs({ j = 1, k = -1, [']c'] = 1, ['[c'] = -1 }) do
     map(key, function()
       if not ready() then return end
-      if confirming or view.applying then return end
+      if confirming or view.applying or view.applied then return end
       view.selected = (view.selected - 1 + delta) % #rows + 1
       draw(view)
     end, 'Select proposal')
   end
   map('q', function() close() end, 'Cancel review')
   map('a', function()
+    if view.applied then return end
     if not ready() then return end
     if pending or confirming then return vim.notify('Sidefang · wait for the comparison') end
     local i = view.selected
@@ -211,6 +202,92 @@ local function open(buf, client, path)
       check(i, true)
     end)
   end, 'Check and apply selected proposal')
+  local function request(method, params, message, done)
+    if pending or confirming or not ready() then return end
+    local operation = {}
+    track(operation)
+    view.message = message
+    draw(view)
+    local sent, id = client:request(method, params, function(err, reply)
+      if closed or pending ~= operation then return end
+      pending, view.message = nil, nil
+      if not ready() then return end
+      if err or not reply or reply.stale or reply.status == 'stale' then
+        return close(err and err.message or 'Saved inputs changed or unavailable · refresh review')
+      end
+      done(reply)
+      if not closed then draw(view) end
+    end)
+    operation.id = id
+    if not sent and pending == operation then close('Review request unavailable') end
+  end
+  map('g', function()
+    if view.applied or not view.context then return end
+    local scope = view.context.scope
+    request('proofline/goals', { textDocument = origin.textDocument, position = origin.position,
+      revision = view.revision }, 'Loading generated context…', function(result)
+      if result.revision ~= view.revision then return close(stale) end
+      view.goal = nil
+      if result.proofState == 'generated' and result.detached == false then
+        for _, goal in ipairs(result.goals or {}) do
+          if goal.name == scope.field and goal.proof and goal.proof.uri == origin.textDocument.uri then
+            if view.goal then view.goal = nil; break end
+            view.goal = goal
+          end
+        end
+      end
+      if view.goal then view.focus = 'goal' end
+      if not view.goal then view.message = 'No unique generated context for this answer' end
+    end)
+  end, 'Load generated context')
+  map('b', function()
+    if pending or confirming or not ready() then return end
+    vim.ui.input({ prompt = 'Compare saved files with base crate: ', completion = 'dir' }, function(base)
+      if not base or base == '' or closed then return end
+      request('sidefang/review', { textDocument = origin.textDocument, action = 'compare',
+        base = vim.fn.fnamemodify(base, ':p') }, 'Comparing saved sources…', function(result)
+        if result.schema ~= schema then return close(stale) end
+        view.diff, view.focus = result, 'base'
+      end)
+    end)
+  end, 'Compare saved contracts')
+  local function verify(replay)
+    if pending or not view.applied or not ready() then return end
+    for other in pairs(stamps) do
+      if vim.bo[other].modified then return vim.notify('Sidefang · save the open proof inputs first') end
+    end
+    if replay and not view.receipt then return vim.notify('Sidefang · verify the saved crate first') end
+    local previous = replay and view.receipt or nil
+    view.status, view.receipt = 'No current verdict', nil
+    request('sidefang/review', { textDocument = origin.textDocument,
+      action = replay and 'replay' or 'verify', expected = view.applied.expected, previous = previous },
+      replay and 'Replaying saved proof…' or 'Checking saved crate…', function(reply)
+      if reply.schema ~= schema then return close(stale) end
+      if not reply.verified then
+        view.status = 'No saved verification · ' .. (reply.message or reply.status)
+        return
+      end
+      local result = reply.result
+      if not result or result.verified ~= true or result.proofState ~= 'crate' or result.scope ~= 'crate'
+        or result.dependencies ~= 'contracts' or result.status ~= 'verified' or result.replayed ~= replay
+        or not vim.deep_equal(result.receipt, view.applied.expected) then return close(stale) end
+      view.receipt = result
+      view.status = replay and 'Replayed · fresh verification passed' or 'Verified · saved crate'
+    end)
+  end
+  map('v', function() verify(false) end, 'Verify saved review')
+  map('r', function() verify(true) end, 'Replay saved verification')
+  api.nvim_create_autocmd('BufWritePost', { group = group, buffer = buf, callback = function()
+    if not view.applied then return end
+    -- A successful :write advances changedtick even without a text edit.
+    if not vim.deep_equal(view.appliedText, api.nvim_buf_get_lines(buf, 0, -1, true)) then return invalidate() end
+    tick = api.nvim_buf_get_changedtick(buf)
+    if stamps[buf] then stamps[buf][2] = tick end
+    if current() then
+      view.status, view.receipt, view.diff = 'Saved · press v to verify', nil, nil
+      draw(view)
+    end
+  end })
   check(1, false)
 end
 

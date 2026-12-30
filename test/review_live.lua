@@ -43,7 +43,9 @@ local function review()
   end
   vim.cmd('normal a')
   vim.ui.select = original
-  assert(vim.wait(240000, function() return not api.nvim_buf_is_valid(scratch) end), contents())
+  assert(vim.wait(240000, function() return contents():find('Unsaved') or not api.nvim_buf_is_valid(scratch) end), contents())
+  assert(contents():find('Unsaved') and not contents():find('Temporary pass'), contents())
+  assert(api.nvim_get_current_win() == source)
   local expected = hole:gsub('%?target', function() return term end)
   assert(table.concat(api.nvim_buf_get_lines(buf, 69, 71, true), '\n') == expected, 'wrong edit')
   assert(vim.bo[buf].modified and vim.deep_equal(disk, vim.fn.readfile(file)))
