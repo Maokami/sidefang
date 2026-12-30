@@ -38,6 +38,7 @@ to keep the commands without installing source mappings.
   \L         :RattleSuggest          Edit and preview a local or helper
   \n         :RattleNextHole         Next reported proof hole
   \N         :RattlePrevHole         Previous reported proof hole
+             :RattlePrepare        Prepare saved local dependencies
   \g         :RattleGoals            Generate goals
   \G         :RattleGoals!           Check remaining goals with answers
   \[         :RattlePrevGoal         Previous goal line in function
@@ -167,6 +168,8 @@ named public imports by conclusion shape and argument types. Fill in the
 _ arguments and preview your expression. :RattleSuggest! jumps to a source
 declaration, including ambiguous matches for inspection. Source suggestions
 are unchecked. A diagnostic at the candidate refers to the temporary text.
+A separate omega suggestion can preview a missing arithmetic premise.
+Select it explicitly to try the term. The original template keeps its _.
 "Only other holes reported" does not establish that the term was accepted.
 "Inconclusive" means the report cannot settle the question.
 
@@ -176,6 +179,11 @@ Pass a separate digest for legacy reports only. Without a pair this shows
 matches at the cursor. With both names it jumps within the open file only.
 A changed digest cancels the lookup. An answer in a report does not certify
 the proof. See docs/foundation.md for the experimental format.
+
+In a trusted workspace, run :RattlePrepare to build interfaces and contracts
+for saved local dependencies before your first query. Preparation skips the
+active crate and optional worker. It gives no verdict. :RattleVerify always
+builds fresh inputs.
 
 Keep :RattleGoals! open in a proof to recheck after a pause in typing.
 The header shows editing, checking and current reports. Moving to another

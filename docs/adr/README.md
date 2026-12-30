@@ -26,6 +26,7 @@ A decision record explains a choice future maintainers will need to understand. 
 | [0020](0020-proof-review.md) | Accepted | Share proposal text and recheck before editing a live proof |
 | [0021](0021-review-evidence.md) | Accepted | Bind a proof review to the intended saved inputs across clients |
 | [0022](0022-function-tasks.md) | Accepted | Review one engine function against a fixed base |
+| [0023](0023-declaration-tasks.md) | Accepted | Keep the AnTT statement fixed when assigning its proof |
 
 ## When a record helps
 

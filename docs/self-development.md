@@ -90,7 +90,7 @@ In [#107](https://github.com/Maokami/sidefang/issues/107) we added `candidate_ou
 
 ## From a fixed contract to a verified change
 
-In the [interactive pilot](../research/agent-bench/engine-pilot.md), two builders could run their own checks. Each had permission to change one function body in `engine/src/main.rt`. This required isolated checkouts and an external evaluator. You can now [assign a bounded implementation change](agent-tasks.md#hand-off-a-rattle-function) with `task --kind function`. The default task still selects a proof expression. [Whole AnTT declarations](https://github.com/Maokami/sidefang/issues/129) remain future work.
+In the [interactive pilot](../research/agent-bench/engine-pilot.md), two builders could run their own checks. Each had permission to change one function body in `engine/src/main.rt`. This required isolated checkouts and an external evaluator. You can now [assign a bounded implementation change](agent-tasks.md#hand-off-a-rattle-function) with `task --kind function`. The default task still selects a proof expression. For a public engine lemma, [assign the proof of a fixed statement](agent-tasks.md#hand-off-one-antt-declaration) with `task --kind declaration`.
 
 Both builders repaired the rule and the two submitted sources were identical. The builder with Sidefang also ran a second check. Time to independent replay was 111 seconds with compiler access and 132 seconds with both tools available. These two overlapping observations do not establish a speed advantage.
 

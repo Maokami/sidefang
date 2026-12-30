@@ -40,9 +40,10 @@ Except for successful raw exports, each analysis invocation prints one [versione
 | `locate` | Searches in either direction. A successful link requires a written field and a typed anchor. A missing anchor produces `unresolved`. Never promote a line or spelling hint to an operation. |
 | `try` | Recheck one reported proof hole in an attached crate with a temporary replacement. See below. |
 | `review` | Compare two saved roots. Exit 0 means the report is available. Inspect `comparison`, `unknowns` and any requested `verification` separately. |
-| `repair` | Request a temporary checked change for one named precondition. Exit 0 supplies suggested edits. |
+| `repair` | Request a temporary checked change for one renamed precondition. Exit 0 supplies edits. Exit 2 may include unverified examples for a changed postcondition. |
 | `candidates` | Check up to eight expressions for one reported hole. Only temporary passes count toward the exit code. |
 | `task`, `submit`, `proposals` | [Exchange one saved hole](agent-tasks.md) with another client. Add `--checks` to `submit` for temporary checks. Successful `proposals --raw` exports only terms and IDs for Proof Review. |
+| `task --kind declaration`, `submit`, `proposals`, `grade` | [Review an AnTT term](agent-tasks.md#hand-off-one-antt-declaration) under a fixed engine statement. `declaration-review` shows the statement and patch. `--raw` emits only the patch. |
 | `task --kind function`, `submit`, `proposals`, `grade` | [Review an engine function](agent-tasks.md#hand-off-a-rattle-function). A successful `proposals --raw` emits a unified diff. Apply only after review. Grade verifies the saved crate and replays in a clean reconstruction. |
 | `replay` | Validate a saved verification record, compare inputs, then run `verify` again. |
 | `verify` | Run a fresh theorem step for the unique crate entry. Only exit 0 with `status: "verified"`, `verified: true` and `proofState: "crate"` is a current success. It covers compiler-selected obligations under dependency contracts. It gives no verdict on the executable or the quality of the specification. |
@@ -94,6 +95,8 @@ By default one checker lane tries the proposals in sequence. `--jobs 2` allows u
 ```
 
 For instance, rename `halves` to `halves_input` in the pinned [steps example](https://github.com/rattle-foundation/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/tests/programs/steps). Sidefang looks for direct uses like `known.requires.halves` and the generated field name `twice-requires-clause-halves` at a direct call site. All edits must fit one unchanged proof file. It declines ambiguous owners, complex bindings and edits across multiple files. Only a successful attached check of a temporary copy returns `edits` in descending order with the original and proposed file digests. `unresolved` gives no usable proposal. Review the ranges against the original file, save your own changes, and verify the resulting crate.
+
+For one changed, unlabelled `ensures` clause, `unresolved` (exit 2) can include `guidance` with both saved digests, the old and new clauses and up to three `returns` examples. The search compares simple single-parameter functions in the same source file, abstracts the input name and numeric literals, and requires the same simple types, proof file and binder. These are source matches. Type-check a candidate in a temporary snapshot before considering an edit. The [contract exercise](../research/agent-bench/contract_change.py) demonstrates this path.
 
 ## Record and replay a saved check
 

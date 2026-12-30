@@ -60,6 +60,8 @@ Run from the built checkout with the [pinned compiler](../../docs/guide.md#compi
 
 ```sh
 export SIDEFANG_LIVE_CRATE=vec/app SIDEFANG_LIVE_SAMPLES=30
+# Optional. Run :RattlePrepare first and record its time in a separate row.
+# export SIDEFANG_LIVE_PREPARE=1
 nvim --headless -n -i NONE -u nvim.lua -c 'luafile test/live_correction.lua'
 SIDEFANG_WORKER_BUILD="$CHECKER_BUILD" nvim --headless -n -i NONE -u nvim.lua -c 'luafile test/live_correction.lua'
 SIDEFANG_LIVE_CONTROL=1 nvim --headless -n -i NONE -u nvim.lua -c 'luafile test/live_edits.lua'
