@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { agentConfig } from './agentConfig';
 import { createTask, extractProposals, submitTask } from './agentTask';
+import { createFunctionTask, gradeFunction, reviewFunction, submitBody } from './functionTask';
 import { repairContract } from './contractRepair';
 import { reviewProofs } from './proofReview';
 import { compareCandidates } from './proofCandidates';
@@ -20,6 +21,9 @@ const usage = [
   'sidefang try FILE:LINE:COLUMN (--term EXPRESSION | --term-file FILE)',
   'sidefang candidates FILE:LINE:COLUMN --from PROPOSALS.json [--jobs 1|2]',
   'sidefang task FILE:LINE:COLUMN --crate DIR --agent ID [--attempts N] [--jobs 1|2] [--timeout-ms N]',
+  'sidefang task NAME --kind function --crate engine --agent ID',
+  'sidefang submit FUNCTION_TASK.json --from BODY.rt',
+  'sidefang grade FUNCTION_TASK.json --from RESULT.json --crate engine',
   'sidefang submit TASK.json --crate DIR --from PROPOSALS.json [--checks]',
   'sidefang proposals TASK.json --crate DIR --from RESULT.json [--raw]',
   'sidefang review --base BASE --crate HEAD [--verify]',
@@ -36,7 +40,7 @@ const usage = [
 function options(args: string[]) {
   const { values, positionals, tokens } = parseArgs({ args, tokens: true, allowPositionals: true, options: {
     crate: { type: 'string' }, goal: { type: 'string' }, term: { type: 'string' }, 'term-file': { type: 'string' },
-    base: { type: 'string' }, verify: { type: 'boolean' },
+    kind: { type: 'string' }, base: { type: 'string' }, verify: { type: 'boolean' },
     from: { type: 'string' }, jobs: { type: 'string' },
     raw: { type: 'boolean' }, agent: { type: 'string' }, attempts: { type: 'string' }, 'timeout-ms': { type: 'string' },
     receipt: { type: 'boolean' }, client: { type: 'string' }, checks: { type: 'boolean' },
@@ -49,7 +53,7 @@ function options(args: string[]) {
     ['repair', ['base', 'crate']],
     ['review', ['base', 'crate', 'verify']],
     ['candidates', ['crate', 'from', 'jobs']],
-    ['task', ['crate', 'agent', 'attempts', 'jobs', 'timeout-ms']],
+    ['grade', ['crate', 'from']], ['task', ['crate', 'kind', 'agent', 'attempts', 'jobs', 'timeout-ms']],
     ['submit', ['crate', 'from', 'checks']], ['proposals', ['crate', 'from', 'raw']],
     ['doctor', ['crate']], ['dashboard', ['crate']], ['verify', ['crate', 'receipt']], ['replay', ['crate']], ['try', ['crate', 'term', 'term-file']],
     ['goals', ['crate', 'remaining', 'goal']], ['context', ['crate', 'remaining', 'goal']],
@@ -128,13 +132,27 @@ async function run(input: ReturnType<typeof options>) {
   if (command === 'task') {
     if (!input.crate || !input.agent || [input.attempts, input.jobs, input['timeout-ms']].some(
       n => n !== undefined && !/^[1-9]\d*$/.test(n))) throw Error(usage);
+    if (input.kind !== undefined) {
+      if (input.kind !== 'function' || input.attempts || input.jobs || input['timeout-ms']) throw Error(usage);
+      return createFunctionTask(root, input.file, input.agent);
+    }
     return createTask(root, input.file, input.agent, {
       attempts: Number(input.attempts ?? 2), jobs: Number(input.jobs ?? 1), timeoutMs: Number(input['timeout-ms'] ?? 180_000),
     });
   }
-  if (command === 'submit' || command === 'proposals') {
-    if (!input.crate || !input.from) throw Error(usage);
+  if (command === 'submit' || command === 'proposals' || command === 'grade') {
+    if (!input.from) throw Error(usage);
     const task = readJson(input.file, 64 * 1024);
+    if (task?.task?.kind === 'function') {
+      if (command === 'submit') {
+        if (input.crate || input.checks) throw Error(usage);
+        return submitBody(task, new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(read(input.from, 8192)));
+      }
+      if (!input.crate) throw Error(usage);
+      const reply = readJson(input.from, 64 * 1024);
+      return command === 'grade' ? gradeFunction(root, task, reply) : reviewFunction(root, task, reply);
+    }
+    if (!input.crate || command === 'grade') throw Error(usage);
     if (command === 'proposals') return extractProposals(root, task, readJson(input.from, 512 * 1024));
     const stop = new AbortController();
     const abort = () => stop.abort();
@@ -184,6 +202,10 @@ export async function main(args = process.argv.slice(2)) {
     }
     const { body, code } = await run(input);
     process.exitCode = code;
+    if (input.raw && body.status === 'function-review') {
+      process.stdout.write(String(body.patch));
+      return;
+    }
     console.log(JSON.stringify(input.raw && body.status === 'proposals' ? body.proposals : body));
   } catch (error) {
     process.exitCode = 2;

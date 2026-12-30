@@ -3,16 +3,9 @@ import path from 'node:path';
 import { crateIndex } from './analysis';
 import { checkSnapshotPath } from './goals';
 import { localTools } from './localTools';
-import { crateInputs, toolchainDigest } from './proofIdentity';
+import { crateInputs, pinnedTheoremInputs as pin, toolchainDigest } from './proofIdentity';
 import { localCheckerIdentity } from './receipt';
 import { pinnedLibrary } from './workspace';
-
-// Receipt input digest for the distribution pinned by tools/fetch-toolchain.sh.
-// This includes the theorem step and logic, not the locally built readers.
-const pin = {
-  upstream: '3237c1496bb7566637d2bacf51c67d8c984d4e56',
-  expected: 'e851f7ca3af9e83e69aa691bb9bfe503764a7104e6f8560c9bd4fee0de8385de',
-};
 
 function directory(name: string | undefined) {
   if (!name) return;
