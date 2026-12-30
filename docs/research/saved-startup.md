@@ -51,7 +51,32 @@ Startup overlaps the first result and can extend into the first edit. Do not add
 
 A startup fallback counts toward `fallbackEdits` even if it matches the control. The first edit never enters the warm distribution. A missing ready signal, fallback after readiness, skipped check number or changed diagnostic fails the run. Partial summaries can accompany failures. Check the exit code and keep failed runs in the denominator when reporting availability.
 
-## Observations on 2026-12-30
+## During startup, check the current edit
+
+A persistent saved session, including MCP, may start a compatible worker in parallel with an ordinary diagnostic. If the next edit arrives during startup, run an ordinary trial on that edit's snapshot immediately. The same worker can still handle a later edit. Both responses must pass revision checks. A stale reply grants no verification or edit authority.
+
+A single CLI request cannot use a later warm session, so the CLI and fixed candidate batches now skip worker startup. Live Neovim typing already used the ordinary path while starting. Explicit LSP checks can still wait for a worker. Neither the worker deadline nor the opt-in default changed.
+
+The [two-crate test](../../test/savedQueries.test.ts) interleaves cancellation, edits and worker disposal using real child streams with controlled diagnostics. The [worker tests](../../test/heldTrial.test.ts) exercise changed dependencies, timeout and fallback. These are lifecycle checks. The following measurements run real checkers one project at a time.
+
+## Saved session replay on 2026-12-30
+
+Apple M4, Node 26.0.0, Linux amd64 Docker, Rattle `3237c1496`. One fresh session per crate in this run. There were three ordinary controls and 22 changed-input responses per crate, including the first result. Every diagnostic matched. Each first edit used ordinary fallback while its worker was starting. All 40 subsequent edits used the retained checker, without reusing an old response. The next 40 unchanged lookups all hit the cache.
+
+| Crate | First source link | First diagnostic | First edit | Worker ready | Worker peak |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| vec/app | 12.24 ms | 34.24 s | 12.05 s | 59.38 s | 1,006,088 KiB |
+| separate/c | 11.60 ms | 26.67 s | 10.81 s | 60.89 s | 1,004,424 KiB |
+
+| Phase, 20 observations each | vec/app median / p95 | separate/c median / p95 | Target |
+| --- | ---: | ---: | ---: |
+| Find source from a saved proof | 2.24 / 3.33 ms | 2.50 / 3.75 ms | 50 ms |
+| Reopen the unchanged result | 10.48 / 14.46 ms | 8.81 / 13.39 ms | 100 ms |
+| Check a warm edit | 51.73 / 79.84 ms | 43.28 / 50.42 ms | 300 ms |
+
+Both first diagnostics missed the 10 s target. Each included the compiler's hole claim. At this host load the next edit returned before worker readiness in both projects. The [earlier measurement](https://github.com/Maokami/sidefang/issues/111) observed 35.77 s and 50.30 s for that edit. Startup costs varied too, so this comparison cannot isolate a speedup factor. The measurements exclude rendering. Each peak covers the retained worker, not both processes or the whole Docker VM. Keep the worker optional pending [#37](https://github.com/Maokami/sidefang/issues/37).
+
+## Earlier measurements with blocking startup
 
 On an Apple M4 Mac running Linux amd64 Docker under translation, the private v2 worker and the release checker both used Rattle `3237c1496`. Each project had three matching ordinary diagnostics. The worker returned checks 2 and 3 after the first result. The table records one replay per project. Host load varied during the runs.
 

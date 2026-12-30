@@ -43,6 +43,10 @@ In a checks-enabled session, pass `receipt: true` alongside the current `revisio
 
 To compare several proposed terms, inspect a contract diff or request a narrow repair, use the [CLI](cli.md#compare-proposals-for-one-hole). The MCP server exposes single-candidate checks.
 
+## While the optional checker starts
+
+For saved edits on main, a remaining-goal query can return an ordinary diagnostic while the private checker starts. A later edit may reuse the ready process. Wait for the result and match its revision before using it. [Timings and limits](research/saved-startup.md) distinguish a cached lookup from a fresh check.
+
 ## Recover safely
 
 The token is local to the current process and saved inputs. It is neither a portable content digest nor a reference to unsaved buffers. An edit, cancellation, shutdown, 60 idle seconds or 64 requests can invalidate it. The final response has no continuation token. After `stale`, a missing revision or a lost connection, request a new inventory without a token, read the code again and reselect the target. Do not retry the old edit automatically.
