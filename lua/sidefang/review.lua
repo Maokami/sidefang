@@ -137,8 +137,14 @@ local function open(buf, client, path)
     end,
   })
 
+  local function ready()
+    if not current() then close(stale); return false end
+    if data ~= read(path) then close('Proposals changed · reopen :RattleReview'); return false end
+    return true
+  end
+
   local function check(i, apply)
-    if not current() or (apply and data ~= read(path)) then return close(stale) end
+    if not ready() then return end
     local row = rows[i]
     local params = { textDocument = origin.textDocument, position = origin.position,
       term = row.term, review = true, apply = apply, revision = view.revision }
@@ -149,7 +155,7 @@ local function open(buf, client, path)
     local sent, id = client:request('proofline/try', params, function(err, reply)
       if closed or pending ~= request then return end
       pending = nil
-      if not current() or (apply and data ~= read(path)) then return close(stale) end
+      if not ready() then return end
       if err or not reply or not reply.range then
         return close(err and err.message or reply and reply.status or 'Candidate check cancelled')
       end
@@ -168,8 +174,9 @@ local function open(buf, client, path)
       view.range, view.revision = reply.range, reply.revision
       view.original, view.claim = reply.original, reply.claim
       row.outcome = reply.outcome
-      local issue = (reply.evidence or {}).issues
-      local reason = issue and issue[1] and issue[1].diagnostic.message or reply.status
+      local evidence = reply.evidence or {}
+      local issue = evidence.kind == 'atCandidate' and evidence.issues and evidence.issues[1]
+      local reason = issue and issue.diagnostic and issue.diagnostic.message or reply.status
       if reason then row.detail = clip(reason:gsub('%c', ' '), 350) end
       if i < #rows then return check(i + 1, false) end
       draw(view)
@@ -183,7 +190,7 @@ local function open(buf, client, path)
   end
   for key, delta in pairs({ j = 1, k = -1, [']c'] = 1, ['[c'] = -1 }) do
     map(key, function()
-      if not current() then return close(stale) end
+      if not ready() then return end
       if confirming or view.applying then return end
       view.selected = (view.selected - 1 + delta) % #rows + 1
       draw(view)
@@ -191,7 +198,7 @@ local function open(buf, client, path)
   end
   map('q', function() close() end, 'Cancel review')
   map('a', function()
-    if not current() then return close(stale) end
+    if not ready() then return end
     if pending or confirming then return vim.notify('Sidefang · wait for the comparison') end
     local i = view.selected
     if rows[i].outcome ~= 'passed' then return vim.notify('Sidefang · select a temporary pass') end

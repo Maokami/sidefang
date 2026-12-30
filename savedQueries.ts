@@ -8,7 +8,7 @@ import { dashboard } from './dashboard';
 import { beginReceipt, receiptInputs, type Receipt } from './receipt';
 import { savedTerm } from './savedTerm';
 import { Compiler } from './compiler';
-import { evidence } from './engine/host';
+import { candidateOutcome, evidence } from './engine/host';
 import { ProofGoals } from './goals';
 import type { Graph } from './navigation';
 import { Workbench } from './workbench';
@@ -184,13 +184,13 @@ async function check(session: Session, input: Check) {
   const text = substitute(file.doc, range, term);
   const checked = await trials.verify(root, before.files, name, { file: name, text, range });
   if (!live()) return stale();
-  const passed = checked.detached === false && checked.passed;
-  const rejected = checked.detached === false && checked.evidence?.kind === 'atCandidate';
+  const outcome = candidateOutcome(checked.detached === false, checked.passed, checked.evidence?.kind === 'atCandidate');
+  const passed = outcome === 'passed';
   const scope = { revision, owner: reply.ownerOrdinal };
   const proofState = evidence({ revision: index.revision(), owner: reply.ownerOrdinal }, scope, 'preview',
     checked.detached === false, Number(passed));
   if (proofState === 'invalidated') return stale();
-  return result(passed ? 0 : rejected ? 1 : 2, passed ? 'passed' : rejected ? 'rejected' : 'inconclusive',
+  return result(passed ? 0 : outcome === 'rejected' ? 1 : 2, outcome,
     { proofState, scope: 'temporary', file: name, range, original: file.doc.getText(range),
       message: checked.status, evidence: checked.evidence });
 }

@@ -116,6 +116,24 @@ local function check()
     return requests[#requests].done
   end
 
+  local edited = begin()
+  vim.fn.writefile({ '[]' }, path)
+  edited(nil, response('passed'))
+  unchanged()
+  assert(notice:find('RattleReview'))
+  vim.fn.writefile({ vim.json.encode(proposals) }, path)
+  local other = response('inconclusive')
+  other.status = 'Only other holes reported'
+  other.evidence = { kind = 'otherHoles', issues = { { diagnostic = { message = 'unrelated' } } } }
+  begin()(nil, other)
+  contains(other.status)
+  requests[#requests].done(nil, response('passed'))
+  keys('j')
+  vim.fn.writefile({ '[]' }, path)
+  keys('a')
+  unchanged()
+  assert(not confirm and notice:find('RattleReview'))
+  vim.fn.writefile({ vim.json.encode(proposals) }, path)
   local late = begin()
   keys('q')
   assert(cancelled[#requests])
