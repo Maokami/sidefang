@@ -153,6 +153,14 @@ cases.set('@receipt\t1\t2\t1', 'invalid');
 cases.set('@receipt\t1\t2\t1\t5\t1', 'invalid');
 cases.set('@receipt\t1\t2\tx\t5', 'invalid');
 
+for (const missing of [0, 1, 2, 3, 99]) for (const supplied of [0, 1, 2, 3, 99]) {
+  for (const choices of [0, 1, 2, 3]) {
+    const allowed = choices === 1 && ((missing === 1 && supplied === 1) || (missing === 2 && supplied === 2));
+    cases.set(['@preview', missing, supplied, choices].join('\t'), allowed ? 'allow' : 'deny');
+  }
+}
+for (const bad of ['1\t1', '1\t1\t1\t1', 'x\t1\t1', '1\t1\t-1']) cases.set('@preview\t' + bad, 'deny');
+
 // Rows index the count (0, 1, 2+) and columns say whether any evidence is uncertain.
 for (const [count, row] of [[0, '03'], [1, '13'], [2, '22'], [7, '22'], [65536, '22']] as const)
   for (const flag of [0, 1]) cases.set(['@argument', count, flag].join('\t'), row[flag]);

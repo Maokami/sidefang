@@ -108,6 +108,15 @@ uncertain-argument count available = grind_qf available.1
 pub ambiguous-argument : (count : ℕ) (u : Bool) → 1 < count → ¬ (UniqueArgument count u)
 ambiguous-argument count u many available = omega available.0
 
+-- A source hint may replace one or two blanks in a separate, unchecked preview.
+abbrev pub CompletePreview : ℕ → ℕ → ℕ → Type 0
+CompletePreview missing supplied choices =
+  (0 < missing) × (missing ≤ 2) × (supplied ≡ missing) × (choices ≡ 1)
+
+pub competing-previews : (missing supplied choices : ℕ) → 1 < choices →
+  ¬ (CompletePreview missing supplied choices)
+competing-previews missing supplied choices several admitted = omega admitted.3
+
 abbrev pub lemma_rank : Bool → Bool → Bool → ℕ
 lemma_rank shape head argument =
   cond shape (cond argument 5 4) (cond head (cond argument 3 2) (cond argument 1 0))

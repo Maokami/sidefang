@@ -3,7 +3,7 @@ import { SymbolKind, type Location } from 'vscode-languageserver/node';
 import type { Graph } from './navigation';
 import type { Binding, Lemma } from './answerScope';
 import { equalityFields, projectionDetail } from './proofContext';
-import { argumentChoice, lemmaRanks } from './engine/host';
+import { admitPreview, argumentChoice, lemmaRanks } from './engine/host';
 
 type Candidate = Location & { label: string; detail: string };
 type Term = { head: string; args: Term[] };
@@ -289,7 +289,7 @@ export function rankLemmas(lemmas: Lemma[], locals: Binding[], diagnostic: strin
       kind: 'arithmeticTrial', values: [...filled.slice(0, -1), 'omega'], reason: 'trial for final natural bound',
     });
     const supplied = trials[0]?.values.filter((value, i) => filled[i] === '_' && value !== '_').length ?? 0;
-    const preview = supplied === missing && missing > 0 && trials.length === 1 ? trials[0] : undefined;
+    const preview = trials.length && admitPreview(missing, supplied, trials.length) ? trials[0] : undefined;
     if (preview) reasons.push(preview.reason);
     if (support.size) reasons.push('argument type matches ' + [...support].join(', '));
     return {
