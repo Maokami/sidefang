@@ -55,7 +55,10 @@ export class TrialSession {
   }
 
   preload(toolchain: string, data: Map<string, string>, crate: string, deps: string[]) {
-    return this.plan(toolchain, data, crate, 'remaining', deps).collect;
+    const { collect } = this.plan(toolchain, data, crate, 'remaining', deps);
+    // A panel waiting in the queue must capture the same identity as the completed bundle.
+    this.preparedToolchain = toolchain;
+    return collect;
   }
 
   prepare(toolchain: string, data: Map<string, string>, args: string[], dir: string): Plan {
@@ -110,7 +113,6 @@ export class TrialSession {
       }
       if (!dir && offset !== stdout.length) return stdout;
       validate?.();
-      if (!dir) this.preparedToolchain = toolchain;
       this.bundle = { key, files, stamp };
       return stdout.slice(offset);
     };

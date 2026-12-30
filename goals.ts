@@ -234,16 +234,16 @@ export class ProofGoals {
     const controller = new AbortController();
     this.preparing = controller;
     try {
+      const { args, data, detached } = dependencyInputs(root, files);
+      const [crate, ...deps] = args;
+      if (detached) return failed('Open a configured Rattle workspace');
+      if (!deps.length) return failed('No local dependencies to prepare');
+      const toolchain = process.env.PROOFLINE_TOOLCHAIN;
+      if (!toolchain || !path.isAbsolute(toolchain) || !fs.existsSync(path.join(toolchain, 'goal-reader')))
+        return failed('Run tools/install-goals.sh and set SIDEFANG_TOOLCHAIN');
+      const id = identity(root, toolchainIdentity(toolchain), args, detached);
+      const collect = session.preload(toolchain, data, crate, deps);
       return await this.queue.run(controller.signal, attempt, async signal => {
-        const { args, data, detached } = dependencyInputs(root, files);
-        const [crate, ...deps] = args;
-        if (detached) return failed('Open a configured Rattle workspace');
-        if (!deps.length) return failed('No local dependencies to prepare');
-        const toolchain = process.env.PROOFLINE_TOOLCHAIN;
-        if (!toolchain || !path.isAbsolute(toolchain) || !fs.existsSync(path.join(toolchain, 'goal-reader')))
-          return failed('Run tools/install-goals.sh and set SIDEFANG_TOOLCHAIN');
-        const id = identity(root, toolchainIdentity(toolchain), args, detached);
-        const collect = session.preload(toolchain, data, crate, deps);
         if (collect) {
           const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sidefang-prepare-'));
           try {

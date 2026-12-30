@@ -184,3 +184,23 @@ test('prepared trial reports track nested logic without an application edit', as
   assert.equal((await query()).reused, false);
   assert.deepEqual(calls, ['prepare', 'remaining', 'prepare', 'remaining', 'remaining']);
 });
+
+test('a panel queued during first preparation consumes the completed bundle', async t => {
+  const { root, files, service, prepare } = fixture(t);
+  let finish!: () => void;
+  const gate = new Promise<void>(resolve => { finish = resolve; });
+  t.mock.method(checker, 'runChecker', async (...args: Parameters<typeof checker.runChecker>) => {
+    if (args[1][4] === 'prepare') {
+      await gate;
+      return { error: null, stderr: '', stdout: rows };
+    }
+    assert(fs.existsSync(path.join(args[2], 'artifacts/dep.contracts')));
+    return { error: null, stderr: '', stdout: '' };
+  });
+  const loading = prepare();
+  const panel = service.query(root, files(), 'src/lib.rt', 'repeat', true, 5, 7);
+  finish();
+  assert((await loading).prepared);
+  const reply = await panel;
+  assert(reply.timeline, reply.status);
+});
