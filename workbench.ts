@@ -5,7 +5,7 @@ import { Compiler, driverProject, sameProject, snapshot } from './compiler';
 import { sameSnapshot } from './workspace';
 import { focus, operationAt, type Graph } from './navigation';
 import { containsCursor, operations, operationAtCursor, stepAnchor, stepIndex, stepsFor, type Operation } from './operations';
-import { Observations } from './observations';
+import { Observations, uniqueRows } from './observations';
 import { scaffold } from './scaffold';
 import { answerFields, fieldAt } from './proofRefs';
 import { projectionCompletions } from './proofContext';
@@ -200,13 +200,17 @@ export class Workbench {
 
   // Only explicit goal requests start trials. Ordinary LSP completion and
   // hover can consume a completed, still matching generation.
-  async cachedAnswer(root: string, graph: Graph, file: Source, position: Position) {
+  async cachedAnswer(root: string, graph: Graph, file: Source, position: Position, crate: string) {
     const selected = target(root, graph, file, position);
     if (!selected?.field?.binder || selected.at < selected.field.expression) return;
-    const { name, prefix, field } = selected;
+    const { name, prefix, field, owner } = selected;
     const reply = await this.trials.query(root, graph.files, name, prefix, false, field.name, undefined, true);
-    if (reply.detached === false && reply.goals.length === 1 && reply.goals[0].name === field.name)
-      return { name: field.name, proof: field.loc, facts: reply.goals[0].facts };
+    if (reply.detached !== false || reply.crate !== crate || reply.goals.length !== 1 || !reply.timeline) return;
+    const doc = owner.file.doc;
+    const scope = { start: doc.positionAt(owner.fn.at), end: doc.positionAt(owner.fn.until + 1) };
+    const [goal] = reply.goals;
+    if (goal.name === field.name && !goal.missingSource && uniqueRows(scope, reply.timeline).get(field.name)?.line === goal.line)
+      return { name: field.name, proof: field.loc, facts: goal.facts };
   }
 
   async projections(root: string, graph: Graph, file: Source, position: Position) {

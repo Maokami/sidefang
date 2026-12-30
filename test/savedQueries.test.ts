@@ -459,7 +459,12 @@ test('suggest reads one attached hole and a matching answer without checking any
   duplicates = true;
   assert.equal((await api.query(input)).body.status, 'unavailable');
   duplicates = false;
+  const refreshed = await api.query(input);
+  assert(refreshed.revision && refreshed.revision !== revision);
+  const beforeEdit = query.mock.callCount();
   edit = true;
-  assert.equal((await api.query({ ...input, revision })).body.status, 'stale');
+  assert.equal((await api.query({ ...input, revision: refreshed.revision })).body.status, 'stale');
+  assert.equal(query.mock.callCount(), beforeEdit + 2);
+  assert.equal(fs.readFileSync(proof, 'utf8'), original + '\n');
   assert.equal(verify.mock.callCount(), 0);
 });

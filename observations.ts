@@ -17,6 +17,21 @@ export type Observation = Context & {
   line: number;
 };
 
+export function uniqueRows(scope: Range, rows: Row[]) {
+  const unique = new Map<string, { line: number; occurrence: number }>();
+  const seen = new Set<string>();
+  rows.forEach(({ name, line, missingSource }, i) => {
+    if (seen.has(name)) {
+      unique.delete(name);
+      return;
+    }
+    seen.add(name);
+    if (!name || missingSource || line <= scope.start.line || line > scope.end.line + 1) return;
+    unique.set(name, { line, occurrence: i + 1 });
+  });
+  return unique;
+}
+
 // The ordinal is local to this complete, source-ordered trial. It identifies
 // a displayed occurrence, never a compiler point or an identity across edits.
 export class Observations {
@@ -30,16 +45,10 @@ export class Observations {
       this.issued.clear();
       this.revision = context.revision;
     }
-    const seen = new Set<string>();
-    rows.forEach(({ name, line, missingSource }, i) => {
-      if (seen.has(name)) {
-        unique.delete(name);
-        return;
-      }
-      seen.add(name);
-      if (!context.crate || !name || missingSource || line <= scope.start.line || line > scope.end.line + 1) return;
-      unique.set(name, { schema: 'proofline.goal-link.v1', ...context, occurrence: i + 1, name, line });
-    });
+    if (context.crate) {
+      for (const [name, row] of uniqueRows(scope, rows))
+        unique.set(name, { schema: 'proofline.goal-link.v1', ...context, name, ...row });
+    }
     this.issued.set(JSON.stringify([context.owner, context.mode]), unique);
     return unique;
   }

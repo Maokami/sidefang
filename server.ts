@@ -489,7 +489,7 @@ connection.onRequest<ProofReply, never>('proofline/suggestions', async (p: TextD
   const diagnostic = proofDiagnostics.get(file.doc.uri)?.find(d => isDeepStrictEqual(d.range, hole));
   const crate = index.target?.detached ? undefined : index.target?.crate;
   const issued = revision;
-  const goal = crate ? await bench.cachedAnswer(root, current, file, hole.start) : undefined;
+  const goal = crate ? await bench.cachedAnswer(root, current, file, hole.start, crate) : undefined;
   if (opened.get(file.doc.uri) !== file || graph(file, true) !== current || issued !== revision ||
       !proofDiagnostics.get(file.doc.uri)?.some(d => isDeepStrictEqual(d, diagnostic)))
     return { status: 'Sources changed, refresh goals' };

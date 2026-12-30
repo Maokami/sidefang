@@ -85,11 +85,22 @@ test('do not infer equality transport under shadowing, ambiguous imports or reve
 test('the editor can only read previously generated facts for this owner and field', async t => {
   const { graph, file, at, goal } = fixture();
   const service = new ProofGoals();
+  let row = { name: 'returns', line: 1 };
+  let timeline: (typeof row & { missingSource?: boolean })[] = [row];
   const query = t.mock.method(service, 'query', async (...args: Parameters<ProofGoals['query']>) => {
     assert.deepEqual(args.slice(2), ['src/lib.rt', 'task', false, 'returns', undefined, true]);
-    return { status: 'cached', detached: false, goals: [{ name: 'returns', facts }] };
+    return { status: 'cached', crate: 'demo', detached: false, timeline, goals: [{ ...row, facts }] };
   });
-  const answer = await new Workbench(service).cachedAnswer('/demo', graph, file, file.doc.positionAt(at));
-  assert.deepEqual(answer, goal);
+  const bench = new Workbench(service);
+  const answer = (crate = 'demo') => bench.cachedAnswer('/demo', graph, file, file.doc.positionAt(at), crate);
+  assert.deepEqual(await answer(), goal);
   assert.equal(query.mock.callCount(), 1);
+  assert.equal(await answer('other'), undefined);
+  timeline = [row, { ...row, line: 0, missingSource: true }];
+  assert.equal(await answer(), undefined);
+  for (const line of [0, 2]) {
+    row = { ...row, line };
+    timeline = [row];
+    assert.equal(await answer(), undefined);
+  }
 });
