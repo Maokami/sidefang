@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { agentConfig } from './agentConfig';
+import { createTask, extractProposals, submitTask } from './agentTask';
 import { repairContract } from './contractRepair';
 import { reviewProofs } from './proofReview';
 import { compareCandidates } from './proofCandidates';
@@ -17,6 +18,9 @@ const usage = [
   'sidefang goals|context|locate FILE:LINE:COLUMN [--remaining] [--goal NAME]',
   'sidefang try FILE:LINE:COLUMN (--term EXPRESSION | --term-file FILE)',
   'sidefang candidates FILE:LINE:COLUMN --from PROPOSALS.json [--jobs 1|2]',
+  'sidefang task FILE:LINE:COLUMN --crate DIR --agent ID [--attempts N] [--jobs 1|2] [--timeout-ms N]',
+  'sidefang submit TASK.json --crate DIR --from PROPOSALS.json [--checks]',
+  'sidefang proposals TASK.json --crate DIR --from RESULT.json [--raw]',
   'sidefang review --base BASE --crate HEAD [--verify]',
   'sidefang repair --base BASE --crate HEAD',
   'sidefang dashboard | doctor',
@@ -33,6 +37,7 @@ function options(args: string[]) {
     crate: { type: 'string' }, goal: { type: 'string' }, term: { type: 'string' }, 'term-file': { type: 'string' },
     base: { type: 'string' }, verify: { type: 'boolean' },
     from: { type: 'string' }, jobs: { type: 'string' },
+    raw: { type: 'boolean' }, agent: { type: 'string' }, attempts: { type: 'string' }, 'timeout-ms': { type: 'string' },
     receipt: { type: 'boolean' }, client: { type: 'string' }, checks: { type: 'boolean' },
     remaining: { type: 'boolean' }, json: { type: 'boolean' }, source: { type: 'string' },
     byte: { type: 'string' }, sha256: { type: 'string' },
@@ -43,6 +48,8 @@ function options(args: string[]) {
     ['repair', ['base', 'crate']],
     ['review', ['base', 'crate', 'verify']],
     ['candidates', ['crate', 'from', 'jobs']],
+    ['task', ['crate', 'agent', 'attempts', 'jobs', 'timeout-ms']],
+    ['submit', ['crate', 'from', 'checks']], ['proposals', ['crate', 'from', 'raw']],
     ['doctor', []], ['dashboard', ['crate']], ['verify', ['crate', 'receipt']], ['replay', ['crate']], ['try', ['crate', 'term', 'term-file']],
     ['goals', ['crate', 'remaining', 'goal']], ['context', ['crate', 'remaining', 'goal']],
     ['locate', ['crate', 'remaining', 'goal']], ['prove-report', []], ['origins', ['crate', 'byte', 'source', 'sha256']],
@@ -79,6 +86,10 @@ function read(file: string, limit: number) {
   } finally { fs.closeSync(fd); }
 }
 
+function readJson(file: string, limit: number) {
+  return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(read(file, limit)));
+}
+
 function imported(input: ReturnType<typeof options>) {
   const json = new TextDecoder('utf-8', { fatal: true }).decode(read(input.file, 16 * 1024 * 1024));
   if (input.command === 'prove-report') return result(0, 'imported', parseFoundationProve(json));
@@ -109,18 +120,38 @@ async function run(input: ReturnType<typeof options>) {
     const review = await reviewProofs(input.base, root, input.verify);
     return result(review.status === 'stale' ? 2 : 0, review.status, review);
   }
+  if (command === 'task') {
+    if (!input.crate || !input.agent || [input.attempts, input.jobs, input['timeout-ms']].some(
+      n => n !== undefined && !/^[1-9]\d*$/.test(n))) throw Error(usage);
+    return createTask(root, input.file, input.agent, {
+      attempts: Number(input.attempts ?? 2), jobs: Number(input.jobs ?? 1), timeoutMs: Number(input['timeout-ms'] ?? 180_000),
+    });
+  }
+  if (command === 'submit' || command === 'proposals') {
+    if (!input.crate || !input.from) throw Error(usage);
+    const task = readJson(input.file, 64 * 1024);
+    if (command === 'proposals') return extractProposals(root, task, readJson(input.from, 512 * 1024));
+    const stop = new AbortController();
+    const abort = () => stop.abort();
+    process.on('SIGINT', abort);
+    process.on('SIGTERM', abort);
+    try {
+      return await submitTask(root, task, readJson(input.from, 256 * 1024), input.checks, stop.signal);
+    } finally {
+      process.off('SIGINT', abort);
+      process.off('SIGTERM', abort);
+    }
+  }
   if (command === 'candidates') {
     if (!input.from || !['1', '2'].includes(input.jobs ?? '1')) throw Error(usage);
-    const json = new TextDecoder('utf-8', { fatal: true }).decode(read(input.from, 256 * 1024));
-    return compareCandidates(root, input.file, JSON.parse(json), Number(input.jobs ?? 1));
+    return compareCandidates(root, input.file, readJson(input.from, 256 * 1024), Number(input.jobs ?? 1));
   }
   const queries = new SavedQueries(root, { retainWorker: false });
   try {
     if (command === 'dashboard') return await queries.inventory();
     if (command === 'verify') return await queries.check({ command, receipt: input.receipt });
     if (command === 'replay') {
-      const json = new TextDecoder('utf-8', { fatal: true }).decode(read(input.file, 65536));
-      return await queries.check({ command: 'verify', replay: readReceipt(JSON.parse(json)) });
+      return await queries.check({ command: 'verify', replay: readReceipt(readJson(input.file, 65536)) });
     }
     if (command === 'try') {
       const raw = term ?? new TextDecoder('utf-8', { fatal: true }).decode(read(input['term-file']!, 3 * 8192));
@@ -148,7 +179,7 @@ export async function main(args = process.argv.slice(2)) {
     }
     const { body, code } = await run(input);
     process.exitCode = code;
-    console.log(JSON.stringify(body));
+    console.log(JSON.stringify(input.raw && body.status === 'proposals' ? body.proposals : body));
   } catch (error) {
     process.exitCode = 2;
     console.log(JSON.stringify(result(2, 'error', { message: String(error).slice(0, 800) }).body));
