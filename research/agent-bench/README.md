@@ -62,13 +62,17 @@ The mask at the pinned revision produced fixture `d626e840f7e64d45050d00f030c564
 
 This pilot used instructions to limit access on a shared machine. There was no enforced isolation or blinding. We did not collect a matched compiler-only or MCP attempt, model configuration, elapsed solver time or token counts. Exclude all of these observations from the comparison.
 
+## Matched restoration trials
+
+[Study design and observations](study.md) uses three different pinned projects. The `stage` and `grade` commands are local evaluator tools. They never call a model. The reference answers and checker receipts stay with the evaluator.
+
 ## Held-out trial plan
 
 Before collecting measurements, freeze the prompt digest, model and settings, tool revisions and hashes, checker inputs, hardware, cold or warm setup and order seed. Use three independent attempts per condition per task, counterbalance their order and clear cross-run context. Start with 10 minutes, 20 compiler invocations and 32,000 tokens per attempt, enforced by the external runner. Mark unobservable limits and exclude unmatched trials from comparisons. Preserve timeouts and failures in the denominator. Publish counts, paired differences and missing measurements before discussing speed. Do not pool smoke controls with held-out tasks.
 
 | Family | Intended challenge | Status |
 | --- | --- | --- |
-| Restoration | Recover a removed answer under fixed premises | Public smoke task available |
+| Restoration | Recover a removed answer under fixed premises | Public smoke task and three [matched cases](study.md) |
 | Arithmetic | Establish a bounded operation from current facts | Planned |
 | Calls | Discharge a named caller obligation | Planned |
 | Loops | Supply a preserved invariant | Planned |
@@ -76,4 +80,4 @@ Before collecting measurements, freeze the prompt digest, model and settings, to
 | Contract repair | Repair references after an evaluator-supplied contract change | Planned |
 | Sidefang engine | Prove a new rule against a frozen AnTT specification | Worked example in [#107](https://github.com/Maokami/sidefang/issues/107), excluded from held-out scoring |
 
-Any new family needs its own frozen allowed span and negative controls before admission. The current evaluator supports only the public single-expression task.
+Any new family needs its own frozen allowed span and negative controls before admission. The evaluator currently accepts a single expression under a fixed contract. Independent interactive trials and the other families remain outside this experiment.
