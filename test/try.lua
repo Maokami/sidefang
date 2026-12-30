@@ -244,10 +244,50 @@ local function compare()
   print('Sidefang candidate diff, bounded same-hole comparisons and fresh application passed')
 end
 
+local function suggestions()
+  local buf = api.nvim_create_buf(true, false)
+  api.nvim_set_current_buf(buf)
+  api.nvim_buf_set_name(buf, vim.fn.tempname() .. '.antt')
+  api.nvim_buf_set_lines(buf, 0, -1, false, { '?goal' })
+  local client = { id = 24, offset_encoding = 'utf-16', attached_buffers = { [buf] = true } }
+  vim.lsp.get_clients = function() return { client } end
+  local select, input = vim.ui.select, vim.ui.input
+  local issued, send
+  function client:request(method, params, reply)
+    if method == 'proofline/suggestions' then
+      reply(nil, { revision = 7, items = { {
+        label = 'empty', application = 'empty h.items _', detail = 'Source', missing = 1,
+        arithmeticTrial = 'empty h.items omega',
+      } } })
+    else
+      assert(method == 'proofline/try')
+      issued = params
+      reply(nil, nil)
+    end
+    return true
+  end
+  vim.ui.select = function(items, options, choose)
+    assert(#items == 2 and options.format_item(items[1]):find('fill 1', 1, true))
+    assert(options.format_item(items[2]):find('arithmetic trial', 1, true))
+    choose(items[2])
+  end
+  vim.ui.input = function(options, done)
+    assert(options.default == 'empty h.items omega')
+    send = done
+  end
+  require('sidefang.try').run(buf, { args = '', suggest = true })
+  assert(not issued and send)
+  send('empty h.items omega')
+  assert(issued.term == 'empty h.items omega' and issued.revision == 7 and issued.apply == false)
+  assert(api.nvim_get_current_line() == '?goal')
+  vim.ui.select, vim.ui.input = select, input
+end
+
 local ok, err = xpcall(function()
   check()
   vim.lsp.util.open_floating_preview = floating_preview
   compare()
+  suggestions()
 end, debug.traceback)
 vim.lsp.get_clients = get_clients
 if not ok then print(err); vim.cmd('cquit!') end
