@@ -10,6 +10,7 @@ import { readReceipt } from '../receipt';
 import { proposals, compareCandidates } from '../proofCandidates';
 import { SavedQueries, result } from '../savedQueries';
 import { reviewProofs } from '../proofReview';
+import { projectReview } from '../tools/pr-review';
 
 const code = [
   '#[total]',
@@ -109,6 +110,12 @@ test('answer-only repair keeps a reproducible source report separate from fresh 
     const checked = await report(base, head, true);
     assert.equal(checked.verification?.status, 'verified');
     assert.equal(checked.verification?.scope, 'crate');
+    const inputs = { base: 'a'.repeat(40), head: 'b'.repeat(40), crate: 'app' };
+    const pr = projectReview(inputs, checked, true);
+    assert.deepEqual(pr.verification, { status: 'verified', commit: inputs.head,
+      revision: checked.head.revision, scope: 'crate', dependencies: 'contracts' });
+    assert.equal(projectReview(inputs, checked, false).verification.status, 'not-run');
+    assert(!('verified' in pr));
     assert.equal(verify.mock.callCount(), n);
   }
 });
