@@ -40,6 +40,15 @@ test('missing lines, out-of-scope and duplicate names cannot acquire an identity
   }
 });
 
+test('identical numeric occurrence queries still use the current names and source flags', () => {
+  const call = { name: 'call', line: goal.line };
+  assert.deepEqual([...uniqueRows(scope, [goal]).keys()], ['returns']);
+  assert.deepEqual([...uniqueRows(scope, [call]).keys()], ['call']);
+  assert.equal(uniqueRows(scope, [{ ...call, missingSource: true }]).size, 0);
+  assert.equal(uniqueRows({ ...scope, start: { line: goal.line, character: 0 } }, [call]).size, 0);
+  assert.deepEqual([...uniqueRows(scope, [call]).keys()], ['call']);
+});
+
 test('owner boundaries are inclusive and unknown rows still compete in the complete timeline', () => {
   const rows = [
     { name: 'first', line: 2 }, { name: 'before', line: 1 }, { name: 'last', line: 6 },
