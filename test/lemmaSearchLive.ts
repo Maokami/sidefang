@@ -20,6 +20,8 @@ const cases = [
   ['projection', 'inputs/variable', 'at_zero known.in-Some.field-0.now _ known.element-value.is'],
   ['file-io', 'reopen', 'starts'],
   ['record', 'steps', 'halves _'],
+  ['session', 'head', 'may_begin'],
+  ['write', 'cp/named', 'at_most it.0 it.3 known.in_ok-written.is it.1.at_most'],
 ];
 
 function exportFixtures(dir: string) {
