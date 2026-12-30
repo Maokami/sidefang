@@ -1,6 +1,6 @@
 # Sidefang으로 사람과 AI가 함께 증명 검토하기
 
-[브라우저에서 체험하기](https://maokami.github.io/sidefang/) · [Neovim 사용법](neovim.ko.md) · [VS Code 설치](vscode.md) · [영문 소개](../README.md)
+[브라우저에서 체험하기](https://maokami.github.io/sidefang/) · [처음으로 검증하기](first-check.ko.md) · [Neovim 사용법](neovim.ko.md) · [VS Code 설치](vscode.md) · [영문 소개](../README.md)
 
 AI가 빠진 증명을 채우고 검사에 통과했다고 알려 왔습니다. 그런데 파일을 다시 열어 보니 빈칸이 그대로 남아 있습니다. 어떻게 된 일일까요?
 
