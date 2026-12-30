@@ -12,8 +12,17 @@ local function run()
       term = 'at_zero known.in-Some.field-0.now known.element-value.value known.element-value.is',
       hint = 'arg 3 generated equality',
     },
+    head = {
+      line = 86, original = 'may_begin', answer = 'stdout_session-requires',
+      hint = 'MayStart',
+    },
+    ['cp/named'] = {
+      line = 108, original = 'at_most it.0 it.3 known.in_ok-written.is it.1.at_most',
+      answer = 'split_at-bytes-2-requires', hint = 'composition trial · unchecked',
+    },
   }
   local case = assert(cases[crate], 'unknown suggestion example')
+  local answer = case.answer or 'returns'
   local file = assert(vim.env.RATTLE_ROOT) .. '/rattle/tests/programs/' .. crate .. '/proofs/Lib.antt'
   local term = case.term or case.original
   local disk = vim.fn.readfile(file, 'b')
@@ -34,11 +43,11 @@ local function run()
       result = panel and panel.result
       return result and result.origin and not panel.stale
     end), 'timed out waiting for ' .. command)
-    assert(result.answer == 'returns' and result.detached == false, result.status)
+    assert(result.answer == answer and result.detached == false, result.status)
     return result
   end
   local generated = goals('RattleGoals')
-  assert(generated.proofState == 'generated' and vim.tbl_contains(generated.focus, 'returns'), generated.status)
+  assert(generated.proofState == 'generated' and vim.tbl_contains(generated.focus, answer), generated.status)
   local remaining = goals('RattleGoals!')
   assert(remaining.remaining and remaining.revision == generated.revision, remaining.status)
   local function reported()
