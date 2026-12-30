@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { SymbolKind, type Location } from 'vscode-languageserver/node';
 import type { Graph } from './navigation';
 import type { Binding, Lemma } from './answerScope';
@@ -59,12 +60,11 @@ function parse(text: string): Term | undefined {
   return i === parts.length ? term : undefined;
 }
 
-function matches(pattern: Term, term: Term, captures = new Map<string, string>()): boolean {
+function matches(pattern: Term, term: Term, captures = new Map<string, Term>()): boolean {
   if (!pattern.args.length && pattern.head === '_') return true;
   if (!pattern.args.length && /^\?[\p{L}_][\p{L}\p{N}_'-]*$/u.test(pattern.head)) {
-    const shape = JSON.stringify(term);
-    if (!captures.has(pattern.head)) captures.set(pattern.head, shape);
-    return captures.get(pattern.head) === shape;
+    if (!captures.has(pattern.head)) captures.set(pattern.head, term);
+    return isDeepStrictEqual(captures.get(pattern.head), term);
   }
   return (
     pattern.head === term.head &&
@@ -100,6 +100,7 @@ function signature(type: string) {
       const [names, body] = binder(item).args;
       const type = pattern(body);
       for (const { head: name } of names.head === '@' ? names.args : [names]) {
+        if (variables.has(name)) return;
         if (item.head === ':') args.push({ name, type });
         if (name !== '_') variables.add(name);
       }
@@ -132,8 +133,17 @@ function localTypes(diagnostic: string, locals: Binding[]) {
   return locals.map(({ name, type }) => {
     const value = types.has(name) ? types.get(name) : type;
     const term = value ? parse(value) : undefined;
-    return { name, term: term && !unresolved(term) ? term : undefined };
+    return { name, reported: types.has(name), term: term && !unresolved(term) ? term : undefined };
   });
+}
+
+function goalProjection(term: Term | undefined, facts: ReturnType<typeof localTypes>) {
+  if (!term || term.args.length || term.head.length > 256) return;
+  const [root, ...fields] = term.head.split('.');
+  if (!fields.length || fields.length > 8 || term.head.includes('--') ||
+      !fields.every(f => f !== '_' && /^(?:[\p{L}_][\p{L}\p{M}\p{N}_'-]*|[0-9]+)$/u.test(f))) return;
+  const roots = facts.filter(f => f.name === root);
+  if (roots.length === 1 && roots[0].reported && roots[0].term) return term.head;
 }
 
 export function rankLemmas(lemmas: Lemma[], locals: Binding[], diagnostic: string) {
@@ -143,10 +153,13 @@ export function rankLemmas(lemmas: Lemma[], locals: Binding[], diagnostic: strin
   const facts = localTypes(diagnostic, locals);
   const rows = lemmas.map(lemma => {
     const { args, conclusion } = lemma.shape;
-    let captures = new Map<string, string>();
+    let captures = new Map<string, Term>();
     const head = key(conclusion) !== undefined && key(conclusion) === key(target);
     const shape = head && !!target && matches(conclusion, target, captures);
     if (!shape) captures.clear();
+    // Later argument matches can extend captures, but only the goal may supply a projection.
+    const goal = shape && claim && !/[λ→↦=]|\b(?:let|elim|where)\b/u.test(claim) ? captures : undefined;
+    const support = new Set<string>();
     const reasons: string[] = [];
     if (shape) reasons.push('conclusion shape');
     else if (head) reasons.push('same head ' + key(conclusion));
@@ -154,7 +167,7 @@ export function rankLemmas(lemmas: Lemma[], locals: Binding[], diagnostic: strin
       const known = !!key(type) || captures.has(type.head);
       let uncertain = !known;
       let count = 0;
-      let choice: { name: string; captures: Map<string, string> } | undefined;
+      let choice: { name: string; captures: Map<string, Term> } | undefined;
       if (known) {
         for (const fact of facts) {
           const next = new Map(captures);
@@ -172,16 +185,23 @@ export function rankLemmas(lemmas: Lemma[], locals: Binding[], diagnostic: strin
       const decision = argumentChoice(count, uncertain);
       if (decision === 'unique' && choice) {
         captures = choice.captures;
+        support.add(choice.name);
         return choice.name;
       }
       const label = name && name !== '_' ? ' (' + name + ')' : '';
+      if (decision === 'missing' && name && goal) {
+        const projection = goalProjection(goal.get('?' + name), facts);
+        if (projection) {
+          reasons.push('arg ' + (i + 1) + label + ': goal projection ' + projection);
+          return projection;
+        }
+      }
       reasons.push('arg ' + (i + 1) + label + ': ' + (decision === 'missing' ? 'no match' : decision));
       return '_';
     });
-    const support = [...new Set(filled.filter(arg => arg !== '_'))];
-    if (support.length) reasons.push('argument type matches ' + support.join(', '));
+    if (support.size) reasons.push('argument type matches ' + [...support].join(', '));
     return {
-      shape, head, argument: !!support.length,
+      shape, head, argument: !!support.size,
       hint: {
         uri: lemma.uri, range: lemma.range, label: lemma.label, evidence: 'source' as const,
         application: [lemma.label, ...filled].join(' '), missing: filled.filter(arg => arg === '_').length,
