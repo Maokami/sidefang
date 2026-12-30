@@ -1,7 +1,9 @@
 -- A real, unsaved proof edit. Measure from TextChangedI to current text and diagnostics.
 local api, now = vim.api, vim.uv.hrtime
 local function run()
-  assert(vim.env.SIDEFANG_WORKER_BUILD, 'Set SIDEFANG_WORKER_BUILD to the pinned worker')
+  local control = vim.env.SIDEFANG_LIVE_CONTROL == '1'
+  assert(control == (vim.env.SIDEFANG_WORKER_BUILD == nil),
+    'Set the pinned worker or run without it using SIDEFANG_LIVE_CONTROL=1')
   local crate = vim.env.SIDEFANG_LIVE_CRATE or 'vec/app'
   local separate = crate == 'separate/c'
   assert(separate or crate == 'vec/app')
@@ -41,6 +43,7 @@ local function run()
     assert(ok, vim.inspect(result and { result.status, result.worker, result.revision }))
     last = result.revision
     assert(not result.reused, vim.inspect(result))
+    if control then assert(not result.held and result.worker == 'disabled') end
     local check = result.held and result.held.check
     assert(#api.nvim_buf_get_extmarks(buf, api.nvim_create_namespace('sidefang.theorem'), 0, -1, {}) == 0)
     print(vim.json.encode({ name = binder, revision = last, worker = check or 'cold',
@@ -49,14 +52,14 @@ local function run()
   end
   assert(not inspect('known').held)
   local second = inspect('prior')
-  if not second.held then
+  if not control and not second.held then
     dofile('test/worker_ready.lua')(second)
     second = inspect('primed')
   end
-  assert(second.held and second.held.check == 2, vim.inspect(second.held))
+  if not control then assert(second.held and second.held.check == 2, vim.inspect(second.held)) end
   for i = 1, tonumber(vim.env.SIDEFANG_LIVE_SAMPLES or '3') do
     local edited = inspect('π' .. i, true)
-    assert(edited.held and edited.held.check == i + 2, vim.inspect(edited.held))
+    if not control then assert(edited.held and edited.held.check == i + 2, vim.inspect(edited.held)) end
   end
   assert(vim.deep_equal(disk, vim.fn.readfile(path)))
 end

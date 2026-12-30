@@ -54,6 +54,20 @@ To test two holes, run `node dist/tools/bench-held.js --multi`. This compares ea
 
 For the longer single-hole comparison run `node dist/tools/bench-held.js 30` separately. That benchmark intentionally waits for startup on its first edit.
 
+### Reproduce the editor measurements
+
+Run from the built checkout with the [pinned compiler](../../docs/guide.md#compiler-goals), matching driver, `RATTLE_ROOT` and `SIDEFANG_WORKSPACE="$RATTLE_ROOT/rattle"`. Use a clean Neovim profile. For each of `vec/app` and `separate/c`, start a fresh editor for each command.
+
+```sh
+export SIDEFANG_LIVE_CRATE=vec/app SIDEFANG_LIVE_SAMPLES=30
+nvim --headless -n -i NONE -u nvim.lua -c 'luafile test/live_correction.lua'
+SIDEFANG_WORKER_BUILD="$CHECKER_BUILD" nvim --headless -n -i NONE -u nvim.lua -c 'luafile test/live_correction.lua'
+SIDEFANG_LIVE_CONTROL=1 nvim --headless -n -i NONE -u nvim.lua -c 'luafile test/live_edits.lua'
+SIDEFANG_WORKER_BUILD="$CHECKER_BUILD" nvim --headless -n -i NONE -u nvim.lua -c 'luafile test/live_edits.lua'
+```
+
+Start with the worker variables unset. The first pair introduces an invalid field, types another invalid name and immediately restores the original. The second pair changes a binder at one hole. Match the full diagnostic digests by binder name across runs. Exclude the optional `primed` request and the explicit wait for readiness from the 30 automatic edits. A reported worker peak is process memory in KiB. Timings end when the current panel text and diagnostics agree in headless Neovim. They exclude physical display rendering. See [#125](https://github.com/Maokami/sidefang/issues/125) for results and misses.
+
 ### Editor protocol
 
 For `proofline/goals` with `remaining: true`, a numeric `panel` ID gives manual and automatic checks priority over worker startup. Without a panel, set `live: true` to use an ordinary check during startup. Omit both to wait for a starting worker on the next compatible edit. A cursor-only request with `cachedOnly: true` may join the selected owner's pending check or read its completed result. A cache miss has `cachedMiss: true` and cannot start a checker or driver. The `worker` field describes availability (`disabled`, `starting`, `ready`, `unavailable`, `unsupported`). Only `held` identifies results produced by the worker. Explicit verification and candidate checks use a separate, fresh snapshot.
