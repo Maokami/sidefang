@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { URI } from 'vscode-uri';
 import { crateIndex, holeAt, substitute, theoremVerdict } from './analysis';
 import { dashboard } from './dashboard';
+import { beginReceipt, receiptInputs, type Receipt } from './receipt';
 import { savedTerm } from './savedTerm';
 import { Compiler } from './compiler';
 import { evidence } from './engine/host';
@@ -147,7 +148,7 @@ async function read(session: ReturnType<typeof open>, input: SavedQuery) {
 }
 
 type Session = ReturnType<typeof open>;
-type Check = { command: 'verify' } | { command: 'try'; file: string; term: string };
+type Check = { command: 'verify'; receipt?: boolean; replay?: Receipt } | { command: 'try'; file: string; term: string };
 
 async function check(session: Session, input: Check) {
   const { root, graph: before, index, revision, trials, bench, live } = session;
@@ -155,12 +156,18 @@ async function check(session: Session, input: Check) {
     const entries = ['src/main.rt', 'src/lib.rt'].filter(name =>
       before.files.some(f => f.doc.uri === URI.file(path.join(root, name)).toString()));
     if (entries.length !== 1) throw Error('Expected a unique src/main.rt or src/lib.rt');
+    const recording = input.receipt || input.replay;
+    const finish = recording ? beginReceipt(receiptInputs(root, before.files), input.replay) : undefined;
+    if (recording && (!finish || !live())) return stale();
     const checked = await trials.verify(root, before.files, entries[0]);
     if (!live()) return stale();
     const { proofState, verified } = theoremVerdict(index.revision(), revision, true, checked);
     if (proofState === 'invalidated') return stale();
+    const receipt = finish?.(proofState, receiptInputs(root, before.files));
+    if (verified && recording && !receipt) return stale();
     return result(verified ? 0 : proofState === 'failed' ? 1 : 2, verified ? 'verified' : proofState,
-      { verified, proofState, message: checked.status, scope: 'crate', dependencies: 'contracts' });
+      { verified, proofState, message: checked.status, scope: 'crate', dependencies: 'contracts',
+        ...(verified && receipt ? { receipt, replayed: !!input.replay } : {}) });
   }
 
   const term = savedTerm(input.term);

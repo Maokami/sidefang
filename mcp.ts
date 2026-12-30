@@ -77,8 +77,9 @@ function server(queries: SavedQueries, checks: boolean) {
       description: 'Run a fresh theorem check on the saved crate under dependency contracts. ' +
         'May take minutes. Only status verified at this revision confirms the crate.' + data,
       annotations,
-      inputSchema: z.strictObject({ revision }),
-    }, async ({ revision }, ctx) => respond(queries.check({ command: 'verify' }, revision, ctx.mcpReq.signal)));
+      inputSchema: z.strictObject({ revision, receipt: z.boolean().optional()
+        .describe('Include a portable input record for an independent fresh CLI check.') }),
+    }, async ({ revision, receipt }, ctx) => respond(queries.check({ command: 'verify', receipt }, revision, ctx.mcpReq.signal)));
   }
   return mcp;
 }

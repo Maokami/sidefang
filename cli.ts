@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { agentConfig } from './agentConfig';
+import { readReceipt } from './receipt';
 import { localTools } from './localTools';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -12,7 +13,8 @@ import { checkReportCrate } from './workspace';
 const usage = [
   'sidefang goals|context|locate FILE:LINE:COLUMN [--remaining] [--goal NAME]',
   'sidefang try FILE:LINE:COLUMN (--term EXPRESSION | --term-file FILE)',
-  'sidefang dashboard | verify | doctor',
+  'sidefang dashboard | doctor',
+  'sidefang verify [--receipt] | replay RESULT.json',
   'sidefang mcp-config --crate DIR --client copilot|claude|vscode [--checks]',
   'sidefang prove-report RUN.jsonl',
   'sidefang origins DRAFT.json --source FILE --byte OFFSET [--sha256 PRODUCER_DIGEST]',
@@ -23,14 +25,14 @@ const usage = [
 function options(args: string[]) {
   const { values, positionals, tokens } = parseArgs({ args, tokens: true, allowPositionals: true, options: {
     crate: { type: 'string' }, goal: { type: 'string' }, term: { type: 'string' }, 'term-file': { type: 'string' },
-    client: { type: 'string' }, checks: { type: 'boolean' },
+    receipt: { type: 'boolean' }, client: { type: 'string' }, checks: { type: 'boolean' },
     remaining: { type: 'boolean' }, json: { type: 'boolean' }, source: { type: 'string' },
     byte: { type: 'string' }, sha256: { type: 'string' },
   } });
   const [command, file] = positionals;
   const actions = new Map([
     ['mcp-config', ['crate', 'client', 'checks']],
-    ['doctor', []], ['dashboard', ['crate']], ['verify', ['crate']], ['try', ['crate', 'term', 'term-file']],
+    ['doctor', []], ['dashboard', ['crate']], ['verify', ['crate', 'receipt']], ['replay', ['crate']], ['try', ['crate', 'term', 'term-file']],
     ['goals', ['crate', 'remaining', 'goal']], ['context', ['crate', 'remaining', 'goal']],
     ['locate', ['crate', 'remaining', 'goal']], ['prove-report', []], ['origins', ['crate', 'byte', 'source', 'sha256']],
   ]);
@@ -93,7 +95,11 @@ async function run(input: ReturnType<typeof options>) {
   const queries = new SavedQueries(root);
   try {
     if (command === 'dashboard') return await queries.inventory();
-    if (command === 'verify') return await queries.check({ command });
+    if (command === 'verify') return await queries.check({ command, receipt: input.receipt });
+    if (command === 'replay') {
+      const json = new TextDecoder('utf-8', { fatal: true }).decode(read(input.file, 65536));
+      return await queries.check({ command: 'verify', replay: readReceipt(JSON.parse(json)) });
+    }
     if (command === 'try') {
       const raw = term ?? new TextDecoder('utf-8', { fatal: true }).decode(read(input['term-file']!, 3 * 8192));
       return await queries.check({ command, file: input.file, term: raw });

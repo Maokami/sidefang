@@ -45,7 +45,17 @@ try {
     assert.equal(fs.readFileSync(file, 'utf8'), edited);
   }
   fs.writeFileSync(file, original);
-  const live = check(0, 'verify');
+  const live = check(0, 'verify', '--receipt');
+  assert.equal(live.receipt.schema, 'sidefang.receipt.v1');
+  assert.equal(live.replayed, false);
+  const record = path.join(tmp, 'record.json');
+  fs.writeFileSync(record, JSON.stringify(live));
+  const replay = check(0, 'replay', record);
+  assert.equal(replay.replayed, true);
+  assert.deepEqual(replay.receipt, live.receipt);
+  fs.writeFileSync(file, original + '\n');
+  assert.equal(check(2, 'replay', record).status, 'stale');
+  fs.writeFileSync(file, original);
   assert.equal(live.verified, true);
   assert.equal(live.proofState, 'crate');
 } finally {
