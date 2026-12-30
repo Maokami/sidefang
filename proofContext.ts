@@ -72,20 +72,18 @@ function context(facts: string[], parents: string[]) {
 
 // Only inspect a small, complete set of printed fields. Do not admit a
 // unique match by dropping a duplicate or truncating the search.
-export function equalityFields(rows: string[]) {
-  if (rows.length > 64 || rows.some(row => row.length > 4096)) return [];
+export function equalityContext(rows: string[]) {
+  if (rows.length > 64 || rows.some(row => row.length > 4096)) return;
   const top = fields(rows);
-  if (top.size !== rows.length) return [];
-  const result: { path: string; type: string }[] = [];
+  if (top.size !== rows.length) return;
+  const entries = new Map(top);
   for (const [name, type] of top) {
     if (!type.startsWith('{')) continue;
     const nested = children(type, true);
-    if (!nested) return [];
-    for (const [field, value] of nested) {
-      if (value.includes('≡')) result.push({ path: name + '.' + field, type: value });
-    }
+    if (!nested) return;
+    for (const [field, value] of nested) entries.set(name + '.' + field, value);
   }
-  return result;
+  return entries;
 }
 
 export function projectionDetail(facts: string[], path: string): string | undefined {

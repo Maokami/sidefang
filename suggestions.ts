@@ -12,7 +12,7 @@ type Generated = { name: string; proof?: Location; facts?: string[] };
 
 // Facts belong to the outer answer. The goal to be solved always comes from the
 // reported hole, even inside a larger expression such as sym (?answer).
-function compositionScope(graph: Graph, file: Source, at: number, locals: Binding[], goal?: Generated) {
+function generatedScope(graph: Graph, file: Source, at: number, locals: Binding[], goal?: Generated) {
   if (!goal?.facts || locals.length !== 1 || locals[0].kind !== 'lambda') return;
   const owner = focus(graph, file, at);
   const field = owner && fieldAt(owner, file, at);
@@ -20,17 +20,18 @@ function compositionScope(graph: Graph, file: Source, at: number, locals: Bindin
       field.binder !== locals[0].name || field.bound !== field.binder || field.outer.length || field.expression > at ||
       shadowed(file.text.slice(field.expression, at), field.binder)) return;
 
-  const names = new Set<string>();
+  const names = new Map<string, string>();
   const blocked = new Set([field.binder, ...file.symbols.map(s => s.name)]);
   let ap = false;
   for (const entry of imports(file.text.slice(0, at))) {
     if (entry.name === '*' || entry.original === '..') return;
     if (names.has(entry.name) || !('topLevel' in entry && entry.topLevel)) blocked.add(entry.name);
-    names.add(entry.name);
+    names.set(entry.name, entry.original);
     if (entry.module === 'std.Path' && entry.original === 'ap' && entry.name === 'ap') ap = true;
   }
   for (const name of blocked) names.delete(name);
-  if (ap && names.has('ap')) return { binder: field.binder, imports: names, facts: goal.facts };
+  if (!ap) names.delete('ap');
+  return { binder: field.binder, imports: names, facts: goal.facts };
 }
 
 export function suggestionsAt(
@@ -42,7 +43,7 @@ export function suggestionsAt(
     application: name, detail: 'Local ' + kind + (type ? ' · ' + type : ''),
   }));
   const { eligible, inspect } = visibleLemmas(graph, file, at, scope, crate);
-  const context = crate ? compositionScope(graph, file, at, scope.locals, generatedGoal) : undefined;
+  const context = crate ? generatedScope(graph, file, at, scope.locals, generatedGoal) : undefined;
   const helpers = rankLemmas(eligible, scope.locals, diagnostic, context);
   return { items: [...locals, ...helpers], inspect, helpers };
 }
