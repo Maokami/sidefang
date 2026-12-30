@@ -44,3 +44,33 @@ On an Apple M4 Mac running Linux amd64 Docker under translation, the private v2 
 An external timer observed the resolution of the worker's ready promise from entry to the initial `HeldTrial.run`. This overlaps the ordinary check. The other columns time saved requests, including stale-token rejection after edits. The replay itself reports those request times and checks the expected sequence.
 
 The [earlier separate/c replay](https://github.com/Maokami/sidefang/issues/37#issuecomment-8196057709) sometimes exceeded 120 seconds. Both runs above stayed under the unchanged deadline. These observations do not establish a speedup factor or guarantee that every start will complete in time. Keep the fallback and repeat the controls on a second supported compiler before enabling reuse by default.
+
+## Independent ordinary controls on preview.4
+
+The [official Linux x86-64 archive](https://github.com/rattle-foundation/rattle/releases/tag/v0.1.0-preview.4)
+ships its own proof kit. Its compiler, checked logic and standard contracts can run ordinary
+trials against **the same 3237 fixture sources**. The research command checks the pinned
+version, compiler and kit manifest, verifies every kit file, and constructs a disposable
+read-only layout for the adapter. No entry is added to installed profiles.
+
+Use a fresh directory for `cases`. Set `RATTLE_ROOT` to a checkout containing commit
+`3237c1496` and `archive` to the downloaded `rattle-x86_64-linux.tar.xz`. Run from Sidefang
+with Docker's `debian:bookworm-slim` image already present.
+
+```sh
+cases=$(mktemp -d)
+mkdir "$cases/upstream"
+printf '%s  %s\n' 28c8ecdd1abdf68c17d87b962b176458b3c00cf6e19b6eb7bab692b1baa77ef8 "$archive" |
+  shasum -a 256 -c - && tar -xJf "$archive" -C "$cases"
+git -C "$RATTLE_ROOT" archive 3237c1496bb7566637d2bacf51c67d8c984d4e56 \
+  rattle/tests/programs/separate rattle/tests/programs/vec \
+  rattle/third_party/nomicon/tests/programs/vec/vec/src/lib.rt | tar -xf - -C "$cases/upstream"
+python3 -B research/worker/preview4.py "$cases/rattle-x86_64-linux" --replay "$cases"
+```
+
+Omit `--replay "$cases"` for an offline kit check. The four ordinary trials each produced
+one expected hole diagnostic. The Unicode edit changed the binder from `known` to `π`
+and the hole from `?target` to `?wide`. The location moved from 70:33 to 70:29 in
+`Nodes.antt` and from 63:34 to 63:30 in `Lib.antt`. The full diagnostic, including the
+updated binder in the claim and assumptions, is compared byte for byte. These are open
+goals. A retained comparison on this revision still needs a matched private worker.
