@@ -97,7 +97,7 @@ footer { padding: 24px 0 36px }
   .hero { display: block; position: relative; padding: 31px 0 23px }
   .hero img { position: absolute; width: 25%; top: 35px; right: 0 }
   .label { font-size: 11px; letter-spacing: 1.1px }
-  h1 { font-size: 9.2vw; margin: 13px 0 17px }
+  h1 { font-size: 7.5vw; margin: 13px 0 17px }
   h1 span { display: block }
   .demo-bar { flex-wrap: wrap; gap: 3px 12px }
   h2 { font-size: 16px }

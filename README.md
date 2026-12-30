@@ -1,8 +1,19 @@
-# ![Sidefang — Code and proof, side by side. Rattle, AnTT and Neovim.](docs/brand/banner.png)
+# ![Sidefang — A proof workbench for humans and AI agents.](docs/brand/banner.png)
 
-**Sidefang** is a Neovim workbench and language server for [Rattle and AnTT](https://github.com/anthropics/rattle). Open a Rattle function beside its AnTT proof. As you move between them, the Infoview shows the current goal and the assumptions you can use.
+**Sidefang — A proof workbench for humans and AI agents.**
 
-[**Try in your browser**](https://maokami.github.io/sidefang/) · [Try locally](#try-it-locally) · [Install](docs/guide.md#install) · [User guide](docs/guide.md) · [한국어](docs/neovim.ko.md) · [Upgrading from Proofline](docs/migration.md)
+Follow a [Rattle](https://github.com/rattle-foundation/rattle) operation to the condition it must satisfy and the AnTT proof that explains why it holds. Ask an agent to try another proof, inspect what changed, then check the saved program yourself.
+
+[**Try the browser demo**](https://maokami.github.io/sidefang/) · [Try locally](#try-it-locally) · [한국어 안내](docs/start.ko.md) · [Upgrade from Proofline](docs/migration.md)
+
+| Where you work | Start here |
+| --- | --- |
+| [Neovim](docs/guide.md) | [Install](docs/guide.md#install) and edit a proof alongside the source with live goals, a timeline and a diff. |
+| [VS Code](docs/vscode.md) | Install the preview VSIX and point it at the local server. Inspect goals on demand and jump to an answer. |
+| [Terminal or CI](docs/cli.md) | [Compare two saved revisions](docs/proof-review.md), check competing answers, or replay a verification. |
+| [AI agent](docs/mcp.md) | [Connect a local MCP client](docs/agent-hosts.md) to one crate. Let it read goals and optionally try a term without editing your files. |
+
+The editors can see unsaved text. CLI and MCP read saved files. **A candidate can pass while the saved program still contains a hole.** Review the edit, save it, then run `sidefang verify` or `:RattleVerify`. A successful check covers the selected crate under its dependencies’ contracts.
 
 ## One line, four proof obligations
 
@@ -36,6 +47,18 @@ npm run demo
 1. The cursor starts on `merge` in a Rattle contract. Press `gd` to open its AnTT definition.
 2. Press `Ctrl-O` to return. Use `\?` for shortcuts or `\` then Space for actions.
 3. Quit with `:qa`. To use Sidefang in your own setup, follow the [installation guide](docs/guide.md#install).
+
+## Review a proof with an agent
+
+Suppose an agent changes a proof and verification passes. Did the proof improve, or did the contract get weaker? [Configure the CLI](docs/cli.md), then compare two saved crate directories and inspect the changed assumptions and answer fields. The comparison can report gaps in coverage. Read the source diff as well.
+
+```sh
+sidefang review --base "$BASE" --crate "$HEAD" --verify
+sidefang verify --crate "$HEAD" --receipt > check.json
+sidefang replay check.json --crate "$HEAD"
+```
+
+The last command checks that the recorded inputs still match and runs the checker again. A JSON file alone cannot establish success. [How replay works](docs/cli.md#record-and-replay-a-saved-check)
 
 ## Choose what to install
 
