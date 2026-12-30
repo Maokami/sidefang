@@ -64,6 +64,23 @@ try {
   fs.writeFileSync(file, original);
   assert.equal(live.verified, true);
   assert.equal(live.proofState, 'crate');
+  const before = path.join(tmp, 'before/steps');
+  const after = path.join(tmp, 'after/steps');
+  for (const dir of [before, after]) fs.cpSync(path.join(vec, '../steps'), dir, { recursive: true });
+  const main = path.join(after, 'src/main.rt');
+  const proofFile = path.join(after, 'proofs/Lib.antt');
+  const unchanged = fs.readFileSync(proofFile, 'utf8');
+  fs.writeFileSync(main, fs.readFileSync(main, 'utf8').replace('requires halves {', 'requires halves_input {'));
+  const review = check(0, 'review', '--base', before, '--crate', after);
+  assert.equal(review.status, 'review');
+  assert.equal(review.verified, undefined);
+  assert.ok(review.contracts.length);
+  const repair = check(0, 'repair', '--base', before, '--crate', after);
+  assert.equal(repair.status, 'repair');
+  assert.equal(repair.proofState, 'preview');
+  assert.equal(repair.edits.length, 2);
+  assert.equal(repair.verified, undefined);
+  assert.equal(fs.readFileSync(proofFile, 'utf8'), unchanged);
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
 }

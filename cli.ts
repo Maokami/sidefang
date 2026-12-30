@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { agentConfig } from './agentConfig';
+import { repairContract } from './contractRepair';
 import { reviewProofs } from './proofReview';
 import { compareCandidates } from './proofCandidates';
 import { readReceipt } from './receipt';
@@ -17,6 +18,7 @@ const usage = [
   'sidefang try FILE:LINE:COLUMN (--term EXPRESSION | --term-file FILE)',
   'sidefang candidates FILE:LINE:COLUMN --from PROPOSALS.json [--jobs 1|2]',
   'sidefang review --base BASE --crate HEAD [--verify]',
+  'sidefang repair --base BASE --crate HEAD',
   'sidefang dashboard | doctor',
   'sidefang verify [--receipt] | replay RESULT.json',
   'sidefang mcp-config --crate DIR --client copilot|claude|vscode [--checks]',
@@ -38,13 +40,14 @@ function options(args: string[]) {
   const [command, file] = positionals;
   const actions = new Map([
     ['mcp-config', ['crate', 'client', 'checks']],
+    ['repair', ['base', 'crate']],
     ['review', ['base', 'crate', 'verify']],
     ['candidates', ['crate', 'from', 'jobs']],
     ['doctor', []], ['dashboard', ['crate']], ['verify', ['crate', 'receipt']], ['replay', ['crate']], ['try', ['crate', 'term', 'term-file']],
     ['goals', ['crate', 'remaining', 'goal']], ['context', ['crate', 'remaining', 'goal']],
     ['locate', ['crate', 'remaining', 'goal']], ['prove-report', []], ['origins', ['crate', 'byte', 'source', 'sha256']],
   ]);
-  if (!actions.has(command) || positionals.length !== (['doctor', 'verify', 'review', 'dashboard', 'mcp-config'].includes(command) ? 1 : 2))
+  if (!actions.has(command) || positionals.length !== (['doctor', 'verify', 'review', 'repair', 'dashboard', 'mcp-config'].includes(command) ? 1 : 2))
     throw Error(usage);
   const allowed = new Set([...actions.get(command)!, 'json']);
   for (const token of tokens) {
@@ -100,8 +103,9 @@ async function run(input: ReturnType<typeof options>) {
   }
   if (command === 'origins' || command === 'prove-report') return imported(input);
   const root = fs.realpathSync(input.crate ?? '.');
-  if (command === 'review') {
+  if (command === 'review' || command === 'repair') {
     if (!input.base || !input.crate) throw Error('Expected --base and --crate');
+    if (command === 'repair') return repairContract(input.base, root);
     const review = await reviewProofs(input.base, root, input.verify);
     return result(review.status === 'stale' ? 2 : 0, review.status, review);
   }

@@ -5,6 +5,7 @@ import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { ProofGoals } from '../goals';
 import { crateDigest, toolchainDigest } from '../proofIdentity';
+import { repairContract } from '../contractRepair';
 import { readReceipt } from '../receipt';
 import { proposals, compareCandidates } from '../proofCandidates';
 import { SavedQueries, result } from '../savedQueries';
@@ -269,4 +270,42 @@ test('receipt replay actually calls the checker, input drift refuses it before d
   write(head, '../common/src/lib.rt', 'fn replacement() {}');
   assert.equal((await session.check({ command: 'verify', replay: receipt })).body.status, 'stale');
   assert.equal(checked.mock.callCount(), 2);
+});
+
+test('repair replaces only direct uses of one renamed label and never writes or verifies head', async t => {
+  const { head, base } = fixture(t);
+  const answer = proof.replace('?answer', 'known.requires.limit');
+  for (const dir of [head, base]) write(dir, 'proofs/Lib.antt', answer);
+  write(head, 'src/lib.rt', code.replace('limit', 'below'));
+  const verify = t.mock.method(ProofGoals.prototype, 'verify', async (_a: unknown, _b: unknown, _c: unknown,
+    candidate: { text: string }) => {
+    assert.equal(candidate.text, answer.replace('.limit', '.below'));
+    return { passed: true, detached: false, status: 'temporary' };
+  });
+  const repair = await repairContract(base, head);
+  assert.equal(verify.mock.callCount(), 1);
+  assert.equal(repair.body.status, 'repair');
+  assert.equal(repair.body.verified, undefined);
+  assert.equal(repair.body.proofState, 'preview');
+  assert.equal(fs.readFileSync(path.join(head, 'proofs/Lib.antt'), 'utf8'), answer);
+  write(head, 'src/lib.rt', code.replace('limit', 'below').replace('8', '9'));
+  assert.equal((await repairContract(base, head)).body.status, 'unresolved');
+  write(head, 'src/lib.rt', code.replace('limit', 'below'));
+  for (const dir of [head, base]) write(dir, 'proofs/Lib.antt', answer.replace('λ known.', 'λ known. λ known.'));
+  assert.equal((await repairContract(base, head)).body.edits, undefined);
+  assert.equal(verify.mock.callCount(), 1);
+});
+
+test('refuse an unchecked rename and discard a proposal after any input change', async t => {
+  const { head, base } = fixture(t);
+  for (const dir of [head, base]) write(dir, 'proofs/Lib.antt', proof.replace('?answer', 'known.requires.limit'));
+  write(head, 'src/lib.rt', code.replace('limit', 'below'));
+  let count = 0;
+  t.mock.method(ProofGoals.prototype, 'verify', async () => {
+    count++;
+    if (count === 2) write(base, '../dep/src/lib.rt', 'fn changed() {}');
+    return { passed: count === 2, detached: false, status: 'test' };
+  });
+  assert.equal((await repairContract(base, head)).body.edits, undefined);
+  assert.equal((await repairContract(base, head)).body.status, 'stale');
 });
