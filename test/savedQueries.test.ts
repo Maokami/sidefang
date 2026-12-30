@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { Location } from 'vscode-languageserver/node';
 import * as checker from '../checkerProcess';
+import { crateIndex } from '../analysis';
 import { HeldTrial } from '../heldTrial';
 import { Compiler } from '../compiler';
 import { ProofGoals } from '../goals';
@@ -91,6 +92,23 @@ test('saved reads share a workbench and scope tokens to one object', async t => 
     await assert.rejects(api.query({ ...pinned, command } as SavedQuery), /read-only/);
 });
 
+test('explicit and automatic panel requests prioritize the first remaining diagnostic', async t => {
+  const { base, root, trials } = fixture(t);
+  trials.mock.restore();
+  fs.writeFileSync(path.join(base, 'goal-reader'), '');
+  const held = t.mock.method(HeldTrial.prototype, 'run');
+  const service = new ProofGoals(async () => ({ all: [] }));
+  t.after(() => service.stop());
+  const { files } = crateIndex().graph(root, undefined, true);
+  for (const [owner, panel, live] of [
+    ['explicit', 8, false], ['automatic', 8, true], ['benchmark', undefined, false],
+  ] as const) {
+    const reply = await service.query(root, files, 'src/lib.rt', owner, true, 5, panel, false, live);
+    assert.equal(reply.reused, false, reply.status);
+  }
+  assert.deepEqual(held.mock.calls.map(call => call.arguments[0].startup), ['foreground', 'foreground', 'wait']);
+});
+
 test('saved edits prefer fresh checks during startup and one-shot sessions skip the worker', async t => {
   const { base, root, api, trials, proof, query } = fixture(t);
   trials.mock.restore();
@@ -112,7 +130,7 @@ test('saved edits prefer fresh checks during startup and one-shot sessions skip 
   assert.equal(second.body.status, 'none');
   assert.notEqual(second.revision, first.revision);
   assert.equal(held.mock.callCount(), 2);
-  assert.ok(held.mock.calls.every(call => call.arguments[0].live));
+  assert.ok(held.mock.calls.every(call => call.arguments[0].startup === 'overlap'));
   assert.equal(ordinary.mock.callCount(), 3);
 });
 

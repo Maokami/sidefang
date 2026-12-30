@@ -13,7 +13,7 @@ A user replaces an AnTT answer with a hole and keeps typing. The panel must reti
 ## Decision
 
 - [Neovim](../../lua/sidefang/live.lua) follows a visible unpinned trial. It retires stale links, coalesces changes, flushes attached buffers and requests remaining goals. Cursor motion in remaining mode can join or read current work. It cannot initiate a cold trial.
-- The [server](../../server.ts) may serve a live edit through ordinary checking while an optional retained worker is starting. Explicit requests may wait for that worker. Eligibility remains narrow. A ready worker shortens the delay before dispatch, without promising that it can handle the next edit.
+- For [#125](https://github.com/Maokami/sidefang/issues/125), [panel requests](../../goals.ts) start the optional worker only after the ordinary check reports eligible holes. Explicit panel refreshes and edits both use ordinary checks while the worker starts. Non-panel requests can still overlap startup with the first check and choose whether to wait on the next edit. Eligibility remains narrow. A ready worker shortens the delay before dispatch, without promising that it can handle the next edit.
 - Keep up to eight function reports for one input revision. A conflict cannot authorize an edit. Local diagnostics, [candidate authorization](0015-candidate-authorization.md) and a fresh [crate theorem](0001-evidence.md) have separate meanings. Neither an empty trial nor an imported origin grants a verdict.
 
 ## Consequences

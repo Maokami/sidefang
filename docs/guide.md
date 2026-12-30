@@ -47,7 +47,7 @@ Open a crate proof under `proofs/` and run `:RattleGoals!` at a hole. Keep the p
 - Put the cursor on a hole to see its expected type and context first. In Insert mode the caret just after a hole also selects it if the match is unique. This display hint leaves jump and edit ranges unchanged.
 - The header counts reported holes and other diagnostics. A trial can miss an obligation. Even an empty result gives no theorem verdict.
 - Moving within the proof in remaining mode reads a current trial or joins a pending one. If the new function has no current trial, press `\G` there. `Check details` shows the revision and worker state when available.
-- The ordinary delay is 450 ms after typing stops. A [ready worker](../research/worker/README.md) shortens this to 130 ms. These delays exclude checking time. Worker startup and unsupported edits can take many seconds.
+- The ordinary delay is 450 ms after typing stops. A [ready worker](../research/worker/README.md) shortens this to 130 ms. These delays exclude checking time. The panel starts the optional worker only after an ordinary check confirms eligible holes. While it starts, both typing and `:RattleGoals!` use ordinary checks. These can still take seconds.
 - Pin the panel with `p` or close it with `q` to pause automatic checks. A source-only `:RattleInfo` panel never starts them. Set `vim.g.sidefang_live_feedback = false` before loading Sidefang for manual proof checks.
 
 ## Keyboard shortcuts

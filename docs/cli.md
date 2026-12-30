@@ -28,7 +28,7 @@ Run `"$sf" mcp-config --client copilot --crate "$PWD"` from the crate. Choose `c
 
 ## Reading a result
 
-Every analysis invocation prints one [versioned JSON object](../schema/cli-v1.json) to stdout. `--json` is optional. Check the schema, command-specific status and process exit code before using any evidence. The message is for display. Keep unknown fields for forward compatibility. Reject unknown schema versions and never interpret an absent field as success.
+Except for successful raw exports, each analysis invocation prints one [versioned JSON object](../schema/cli-v1.json) to stdout. `--json` is optional. Check the schema, command-specific status and process exit code before using any evidence. The message is for display. Keep unknown fields for forward compatibility. Reject unknown schema versions and never interpret an absent field as success.
 
 | Command | Result and limits |
 | --- | --- |
@@ -43,6 +43,7 @@ Every analysis invocation prints one [versioned JSON object](../schema/cli-v1.js
 | `repair` | Request a temporary checked change for one named precondition. Exit 0 supplies suggested edits. |
 | `candidates` | Check up to eight expressions for one reported hole. Only temporary passes count toward the exit code. |
 | `task`, `submit`, `proposals` | [Exchange one saved hole](agent-tasks.md) with another client. Add `--checks` to `submit` for temporary checks. Successful `proposals --raw` exports only terms and IDs for Proof Review. |
+| `task --kind function`, `submit`, `proposals`, `grade` | [Review an engine function](agent-tasks.md#hand-off-a-rattle-function). A successful `proposals --raw` emits a unified diff. Apply only after review. Grade verifies the saved crate and replays in a clean reconstruction. |
 | `replay` | Validate a saved verification record, compare inputs, then run `verify` again. |
 | `verify` | Run a fresh theorem step for the unique crate entry. Only exit 0 with `status: "verified"`, `verified: true` and `proofState: "crate"` is a current success. It covers compiler-selected obligations under dependency contracts. It gives no verdict on the executable or the quality of the specification. |
 | `prove-report` and `origins` | Read [Foundation data](foundation.md) offline. Neither command issues a current theorem verdict. |

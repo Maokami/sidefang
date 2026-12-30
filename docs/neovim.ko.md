@@ -257,7 +257,7 @@ overflow_add-total = λ known. ?goal;
 
 [실험용 검사 세션](../research/worker/README.md)을 빌드하고 `SIDEFANG_WORKER_BUILD`에 경로를 지정했다면 다음 순서로 시험해 보세요.
 
-1. `proofs/Nodes.antt`를 원래대로 되돌리세요. 70행만 `overflow_add-total = λ known. ?answer;`로 고친 뒤 `?answer`에서 `\G`를 누르세요. 검사기가 첫 진단을 보낸 뒤 별도 프로세스에서 같은 목표와 가정을 재현합니다. 준비에 수십 초 이상 걸릴 수 있습니다.
+1. `proofs/Nodes.antt`를 원래대로 되돌리세요. 70행만 `overflow_add-total = λ known. ?answer;`로 고친 뒤 `?answer`에서 `\G`를 누르세요. 먼저 일반 검사기가 구멍의 위치를 확인합니다. 그런 다음 별도의 검사 세션이 같은 목표와 가정을 재현합니다. 준비에 수십 초가 걸릴 수 있습니다. 그동안 코드를 고치거나 `\G`를 다시 누르면 일반 검사기가 현재 내용을 검사합니다.
 2. 같은 줄의 `known`을 `prior`로 바꾸세요. **rechecked in session**과 `prior.loop-index.total + prior.sum.result < 256`이 나타나면 검사기가 수정한 코드를 다시 읽은 것입니다. **reused**는 같은 입력에 대해 앞서 얻은 결과를 다시 보여 준다는 뜻입니다.
 3. 초기 버전은 단순한 답안 한 줄의 끝에 구멍이 하나 있는 경우만 처리합니다. [두 번째 버전](adr/0017-grouped-trials.md)은 한 파일에서 조건에 맞는 답안을 최대 여덟 줄까지 함께 검사할 수 있습니다. 그 밖의 줄이나 의존 파일이 바뀌면 일반 검사로 돌아갑니다. 구멍을 모두 채웠다면 `:RattleVerify`로 현재 크레이트 전체를 확인하세요.
 

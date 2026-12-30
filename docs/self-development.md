@@ -90,6 +90,21 @@ In [#107](https://github.com/Maokami/sidefang/issues/107) we added `candidate_ou
 
 ## From a fixed contract to a verified change
 
-In the [interactive pilot](../research/agent-bench/engine-pilot.md), two builders could run their own checks. Each had permission to change one function body in `engine/src/main.rt`. This required isolated checkouts and an external evaluator. The `task` command still selects an expression under `proofs/`. [Implementation handoff](https://github.com/Maokami/sidefang/issues/128) and [declaration handoff](https://github.com/Maokami/sidefang/issues/129) are separate future work.
+In the [interactive pilot](../research/agent-bench/engine-pilot.md), two builders could run their own checks. Each had permission to change one function body in `engine/src/main.rt`. This required isolated checkouts and an external evaluator. You can now [assign a bounded implementation change](agent-tasks.md#hand-off-a-rattle-function) with `task --kind function`. The default task still selects a proof expression. [Whole AnTT declarations](https://github.com/Maokami/sidefang/issues/129) remain future work.
 
 Both builders repaired the rule and the two submitted sources were identical. The builder with Sidefang also ran a second check. Time to independent replay was 111 seconds with compiler access and 132 seconds with both tools available. These two overlapping observations do not establish a speed advantage.
+
+## What a function assignment checks
+
+We tried [two separate checkouts](../research/agent-bench/function_task.py) on Apple Silicon with Node 26 and the pinned Linux compiler in Docker. Start from a full clone containing `1fb0f51`. Build the CLI, set `SIDEFANG_TOOLCHAIN` to the absolute directory for `3237c1496` and run the following command.
+
+```sh
+python3 -B research/agent-bench/function_task.py --checks
+```
+
+Without `--checks` the script exercises exchange, rejection of an unrelated edit and patch application only.
+
+- The script seeded an incorrect `candidate_outcome` under its existing contract. An extra newline outside the assignment made the proposal stale. A wrong body failed without a receipt in 11.8 s. The repair verified and replayed in 33.2 s. Total time including setup was 50.0 s, with two scripted proposals and no human intervention.
+- In a separate trial we replaced the body of `admit_trial` with `true` in a new history-free baseline. A Codex agent saw the task, the masked checkout and language guides. It returned one body without running a checker. The reviewing agent inspected the patch and applied it once. The submitted body recovered all seven conditions of `specs.TrialFrame` and matched the original bytes. Time from fixture setup through replay was 62 s, including 26 s for grading. No human supplied a correction.
+
+Both trials restored known implementations. They test the review boundary. They do not measure novel design work, delivery builds or a speed advantage. The [decision record](adr/0022-function-tasks.md) explains what the reviewer must trust.

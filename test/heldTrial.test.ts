@@ -288,27 +288,54 @@ test('a startup hint overlaps the control but does not authorize a reply', { tim
   }
 });
 
-test('live typing returns a fresh diagnostic while the retained checker starts', { timeout: 3000 }, async t => {
-  const { run, state, held, until, resume, said } = harness(t, 'starting');
-  const first = await run();
-  const status = () => held.status(first, new Map([['app/' + file, text]]), 'f');
+test('foreground checks launch only after an ordinary control confirms a current hole', async t => {
+  const { held, state, until, resume } = harness(t, 'starting');
+  const data = new Map([['app/' + file, text], ['app/src/lib.rt', 'fn f() {}']]);
+  const controller = new AbortController();
+  const trial = {
+    root: '/project', toolchain: '/tool', toolchainId: 'release', data, startup: 'foreground' as const,
+    args: ['app', 'f', 'remaining', 'dep'], signal: controller.signal,
+  };
+  for (const report of [{ all: [] }, { all: [], failure: 'not a hole' }]) {
+    assert.equal(await held.run(trial, async () => report), report);
+    assert.equal(state.folders.length, 0);
+  }
+  const stale = held.run(trial, async () => ordinary(text));
+  controller.abort();
+  await stale;
+  assert.equal(state.folders.length, 0);
+
+  const first = held.run({ ...trial, signal: new AbortController().signal }, async () => ordinary(text));
+  assert.equal(state.folders.length, 0, 'worker competed with the first diagnostic');
+  assert.equal((await first).held, undefined);
   await until('edit 1');
-  assert.equal(status(), 'starting');
-  const source = text.replace('known', 'current');
-  const next = await run(source, { live: true });
-  assert.deepEqual(next.issues, ordinary(source).issues);
-  assert.equal(next.held, undefined);
-  assert.equal(state.cold, 2);
-  assert.deepEqual(said(), ['start', 'edit 1']);
+  assert.equal(held.booting, true);
   resume();
-  for (let i = 0; i < 200 && held.booting; i++) await new Promise(resolve => setTimeout(resolve, 5));
-  assert.equal(status(), 'ready');
-  const warm = await run(text.replace('known', 'live'), { live: true });
-  assert.equal(warm.held?.check, 2);
-  assert.equal(state.cold, 2);
-  held.stop();
-  assert.equal(status(), 'unavailable');
 });
+
+for (const startup of ['foreground', 'overlap'] as const) {
+  test(startup + ' checks use ordinary diagnostics during startup and retain the ready worker', { timeout: 3000 }, async t => {
+    const { run, state, held, until, resume, said } = harness(t, 'starting');
+    const first = await run(text, { startup });
+    const status = () => held.status(first, new Map([['app/' + file, text]]), 'f');
+    await until('edit 1');
+    assert.equal(status(), 'starting');
+    const source = text.replace('known', 'current');
+    const next = await run(source, { startup });
+    assert.deepEqual(next.issues, ordinary(source).issues);
+    assert.equal(next.held, undefined);
+    assert.equal(state.cold, 2);
+    assert.deepEqual(said(), ['start', 'edit 1']);
+    resume();
+    for (let i = 0; i < 200 && held.booting; i++) await new Promise(resolve => setTimeout(resolve, 5));
+    assert.equal(status(), 'ready');
+    const warm = await run(text.replace('known', 'live'), { startup });
+    assert.equal(warm.held?.check, 2);
+    assert.equal(state.cold, 2);
+    held.stop();
+    assert.equal(status(), 'unavailable');
+  });
+}
 
 test('a dependency edit during startup replaces the old worker before checking the new snapshot',
     { timeout: 5000 }, async t => {
@@ -317,17 +344,17 @@ test('a dependency edit during startup replaces the old worker before checking t
   await run(text, {}, dep('1'));
   await until('edit 1');
   const source = text.replace('known', 'earlier');
-  const pending = await run(source, { live: true }, dep('1'));
+  const pending = await run(source, { startup: 'overlap' }, dep('1'));
   assert.equal(pending.held, undefined);
   assert.equal(state.folders.length, 1);
-  const changed = await run(source, { live: true }, dep('2'));
+  const changed = await run(source, { startup: 'overlap' }, dep('2'));
   assert.equal(changed.held, undefined);
   assert.equal(state.cold, 3);
   assert.equal(state.folders.length, 2);
   assert.equal(fs.existsSync(state.folders[0]), false);
   resume();
   for (let i = 0; i < 200 && held.booting; i++) await new Promise(resolve => setTimeout(resolve, 5));
-  const warm = await run(text, { live: true }, dep('2'));
+  const warm = await run(text, { startup: 'overlap' }, dep('2'));
   assert.equal(warm.held?.check, 2);
   assert.equal(state.cold, 3);
 });

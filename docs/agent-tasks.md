@@ -1,4 +1,6 @@
-# Hand one proof hole to an agent
+# Hand a proof hole or a Rattle function to an agent
+
+For an engine implementation change, [hand off one Rattle function](#hand-off-a-rattle-function). The walkthrough below covers a proof expression.
 
 Use a [plain proposal file](cli.md#compare-proposals-for-one-hole) for a quick exchange at the same desk. Use a task when an agent works in another checkout, when several assignments name the same hole or when a saved edit might make a reply obsolete.
 
@@ -83,3 +85,44 @@ python3 -B research/agent-bench/handoff.py --checks
 On an Apple M4 with Node 26, the array occupied 117 bytes. The task and unchecked reply occupied 458 and 604 bytes in compact JSON. Median wall time across nine offline observations was 0.14 ms to read and parse the array and 610 ms to create, submit and extract through three separate CLI processes. The latter includes process startup and saved input validation. Timings vary with host load.
 
 A later source edit left the plain array readable and made the bound exchange return `stale`. In a separate Docker run, the checker rejected the direct projections and temporarily accepted the nested ones. Both terms survived export. The original saved proof verified. Replacing it with the hole invalidated its receipt. These checks measure compatibility, overhead and stale detection on one fixture. They provide no estimate of model accuracy or end-to-end developer time saved.
+
+## Hand off a Rattle function
+
+For [Sidefang's own engine](self-development.md#from-a-fixed-contract-to-a-verified-change), a reviewer can delegate the body of one top-level `#[total]` function under an existing `ensures` clause. The agent works in its own copy and can submit offline. Use a trusted Sidefang build for review. Keep the original assignment and reviewer checkout private.
+
+**Reviewer** — Start in a clean Sidefang Git checkout. Use LF files, a SHA-1 repository, an unmodified index and a current build. Keep the exchange files outside the checkout. The example assumes a local builder in a separate working directory. Give it a copy of `task.json` and the same baseline.
+
+```sh
+export SIDEFANG_WORKSPACE="$PWD"
+sf="$PWD/bin/sidefang"
+out="$(mktemp -d)"
+"$sf" task admit_trial --kind function --crate engine --agent alpha > "$out/task.json"
+```
+
+**Builder** — Read the signature, contracts and `engine/specs/Lib.antt`. Put the proposed text between the existing braces into `body.rt`, including indentation and newlines. Omit the enclosing braces. Use the builder's own Sidefang command and exchange folder.
+
+```sh
+sidefang submit task.json --from body.rt > reply.json
+```
+
+Return just `reply.json`. A submission packages text. The reviewer checks the grammar and identities. Use at most 8,192 ASCII bytes including tabs and LF. The [supported subset](../functionBody.ts) allows scalar inputs, decimal and Boolean literals, comparisons, Boolean operators, parentheses, branches and returns. Calls, comments and new declarations are outside this subset. Propose a change to the existing body.
+
+**Reviewer** — Store the response as `$out/reply.json`. Use your original task file. Run each step only on exit 0.
+
+```sh
+"$sf" proposals "$out/task.json" --from "$out/reply.json" --crate engine
+"$sf" proposals "$out/task.json" --from "$out/reply.json" --crate engine --raw > "$out/review.patch"
+git apply --check "$out/review.patch"
+cat "$out/review.patch"
+```
+
+Read the patch against the contract. For this task kind, `--raw` emits a unified diff. Only after deciding to apply that exact diff, run the following in the reviewer checkout. Leave the edit unstaged until grading finishes.
+
+```sh
+git apply "$out/review.patch"
+"$sf" grade "$out/task.json" --from "$out/reply.json" --crate engine
+```
+
+Grading needs the [pinned theorem tools](first-check.md). Use the same reviewer build and Node version throughout. If the base, inputs or grader change, start again. A successful result has `status: "verified"`, `verified: true`, `replayed: true` and a receipt. The checker verified the saved crate and repeated the check in a temporary reconstruction from Git. Dependencies are assumed by contract. Check the executable and Wasm separately before delivery.
+
+Assignments and receipts are unsigned. A hash cannot authenticate a builder. Keep generated directories (`dist/`, `node_modules/` at the root and under `editors/vscode/`, and `doc/tags`) under reviewer control. They are excluded from the untracked file check. See [ADR 0022](adr/0022-function-tasks.md) for scope and limitations.
