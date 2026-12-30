@@ -2,9 +2,9 @@
 
 ## Decision
 
-Ship the cross-language resolver as [Rattle source](../engine/src/main.rt) and a matching WebAssembly module. Keep one Node process running the TypeScript host for JSON-RPC, incremental text sync, indexing, UTF-16 source ranges and Neovim requests. This lets Apple Silicon users run the same resolver without installing the Linux compiler. Keep upstream AnTT in charge of standalone project diagnostics.
+Ship the cross-language resolver as [Rattle source](../engine/src/main.rt) and a matching WebAssembly module. Keep one Node process running the TypeScript host for JSON-RPC, incremental text sync, indexing, UTF-16 source ranges and editor requests from Neovim and VS Code. This lets Apple Silicon users run the same resolver without installing the Linux compiler. Keep upstream AnTT in charge of standalone project diagnostics.
 
-The [CLI](cli.md) uses the same index and workbench with a saved disk snapshot. See the [architecture review](research/tooling-architecture.md) for editor and agent responsibilities, performance budgets and release criteria.
+The [CLI](cli.md) and [MCP server](mcp.md) use the same index and workbench with a saved disk snapshot. [ADR 0019](adr/0019-shared-review.md) separates editor views, temporary proposals and replayable crate checks. See the [architecture review](research/tooling-architecture.md) for editor and agent responsibilities, performance budgets and release criteria.
 
 ## A query from end to end
 
@@ -38,25 +38,25 @@ The [build script](../tools/build-engine.sh) pins the [Rattle revision](https://
 
 ## Compiler session
 
-Use the driver from the [matching preview](https://github.com/Maokami/sidefang/releases/tag/v0.8.0-beta.8). The following commands use GitHub CLI from the Sidefang checkout. Stop if the checksum fails.
+Use the driver from the [matching preview](https://github.com/Maokami/sidefang/releases/tag/v0.8.0-beta.9). The following commands use GitHub CLI from the Sidefang checkout. Stop if the checksum fails.
 
 ```sh
 (
   set -e
-  dest="$HOME/.local/share/rattle-lsp/drivers/v0.8.0-beta.8"
+  dest="$HOME/.local/share/rattle-lsp/drivers/v0.8.0-beta.9"
   mkdir -p "$dest"
   cd "$dest"
-  gh release download v0.8.0-beta.8 --repo Maokami/sidefang \
-    --pattern sidefang-driver-v0.8.0-beta.8-linux-amd64.tar.gz --pattern SHA256SUMS
-  shasum -a 256 -c SHA256SUMS
-  tar -xzf sidefang-driver-v0.8.0-beta.8-linux-amd64.tar.gz
+  gh release download v0.8.0-beta.9 --repo Maokami/sidefang \
+    --pattern sidefang-driver-v0.8.0-beta.9-linux-amd64.tar.gz --pattern SHA256SUMS
+  grep '  sidefang-driver-v0.8.0-beta.9-linux-amd64.tar.gz$' SHA256SUMS | shasum -a 256 -c -
+  tar -xzf sidefang-driver-v0.8.0-beta.9-linux-amd64.tar.gz
 )
 ```
 
 On Linux x86-64 set these variables before starting Neovim. On macOS follow [the Docker steps](#mac-with-docker) instead. Neither setup installs the separate [goal toolchain](guide.md#compiler-goals).
 
 ```sh
-export SIDEFANG_DRIVER="$HOME/.local/share/rattle-lsp/drivers/v0.8.0-beta.8/sidefang-driver"
+export SIDEFANG_DRIVER="$HOME/.local/share/rattle-lsp/drivers/v0.8.0-beta.9/sidefang-driver"
 export SIDEFANG_STDLIB="$(dirname "$SIDEFANG_DRIVER")/stdlib"
 ```
 
@@ -90,7 +90,7 @@ Extract the driver as above or adjust the path for your own build. With a runnin
 
 ```sh
 docker pull --platform linux/amd64 debian:bookworm-slim
-export SIDEFANG_LINUX_BINARY="$HOME/.local/share/rattle-lsp/drivers/v0.8.0-beta.8/sidefang-driver"
+export SIDEFANG_LINUX_BINARY="$HOME/.local/share/rattle-lsp/drivers/v0.8.0-beta.9/sidefang-driver"
 chmod +x "$SIDEFANG_LINUX_BINARY"
 export SIDEFANG_DRIVER="$PWD/tools/driver-docker.sh"
 ```

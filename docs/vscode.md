@@ -4,6 +4,8 @@ Open a Rattle crate in one trusted window. Sidefang provides completion, hover, 
 
 ## Install the local preview
 
+Download [the VSIX and SHA256SUMS](https://github.com/Maokami/sidefang/releases/tag/v0.8.0-beta.9) or build the extension below. Check the file with `grep '  sidefang-vscode-0.1.0.vsix$' SHA256SUMS | shasum -a 256 -c -`. If using the download, build only the server with the first two commands and install the downloaded VSIX instead.
+
 Use VS Code 1.110 or later on a desktop with a local Sidefang checkout. The VSIX contains the language client. Build the server separately. From the root of a checkout you trust, use Node 22 or 24 and npm.
 
 ```sh

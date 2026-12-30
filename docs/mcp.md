@@ -37,6 +37,12 @@ With checks enabled, choose an actual reported AnTT hole. An intact example usua
 - Review the proposed expression with its enclosing answer, contracts and assumptions. Compare `original` and `range` with the actual file. Save the reviewed change in your own editor. A preview never edits a file or updates saved verification.
 - Request a **new inventory** after saving. Call `sidefang_verify` with `{"revision":"<new revision>"}`. Only `verified: true` with status `verified`, `proofState: "crate"` and scope `crate` confirms the current saved crate under dependency contracts. The [live test](../test/agentLive.ts) exercises this whole sequence.
 
+## Share a check with a reviewer
+
+In a checks-enabled session, pass `receipt: true` alongside the current `revision` to `sidefang_verify`. On success, keep the entire `structuredContent.result` object in a JSON file. From the corresponding trusted crate run [`sidefang replay check.json`](cli.md#record-and-replay-a-saved-check). This checks the saved inputs again. Never treat a receipt or a temporary pass as permission to edit files.
+
+To compare several proposed terms, inspect a contract diff or request a narrow repair, use the [CLI](cli.md#compare-proposals-for-one-hole). The MCP server exposes single-candidate checks.
+
 ## Recover safely
 
 The token is local to the current process and saved inputs. It is neither a portable content digest nor a reference to unsaved buffers. An edit, cancellation, shutdown, 60 idle seconds or 64 requests can invalidate it. The final response has no continuation token. After `stale`, a missing revision or a lost connection, request a new inventory without a token, read the code again and reselect the target. Do not retry the old edit automatically.
