@@ -2,7 +2,12 @@
 local api, now = vim.api, vim.uv.hrtime
 local function run()
   assert(vim.env.SIDEFANG_WORKER_BUILD, 'Set SIDEFANG_WORKER_BUILD to the pinned worker')
-  local path = assert(vim.env.RATTLE_ROOT) .. '/rattle/tests/programs/vec/app/proofs/Nodes.antt'
+  local crate = vim.env.SIDEFANG_LIVE_CRATE or 'vec/app'
+  local separate = crate == 'separate/c'
+  assert(separate or crate == 'vec/app')
+  local path = assert(vim.env.RATTLE_ROOT) .. '/rattle/tests/programs/' .. crate
+    .. (separate and '/proofs/Lib.antt' or '/proofs/Nodes.antt')
+  local line = separate and 63 or 70
   local disk = vim.fn.readfile(path)
   vim.cmd.edit(vim.fn.fnameescape(path))
   local win, buf = api.nvim_get_current_win(), api.nvim_get_current_buf()
@@ -10,10 +15,10 @@ local function run()
   local info = require('sidefang.info')
   local last = 0
   local function inspect(binder, automatic)
-    local row, n = disk[70]:gsub('λ known%. .*;', 'λ ' .. binder .. '. ?answer;')
+    local row, n = (separate and disk[63] .. disk[64] or disk[70]):gsub('λ known%. .*;', 'λ ' .. binder .. '. ?answer;')
     assert(n == 1)
-    api.nvim_buf_set_lines(buf, 69, 70, true, { row })
-    api.nvim_win_set_cursor(win, { 70, assert(row:find('?answer', 1, true)) - 1 })
+    api.nvim_buf_set_lines(buf, line - 1, separate and 64 or line, true, separate and { row, '' } or { row })
+    api.nvim_win_set_cursor(win, { line, assert(row:find('?answer', 1, true)) - 1 })
     local start = now()
     if automatic then
       api.nvim_exec_autocmds('TextChangedI', { buffer = buf })
@@ -21,15 +26,16 @@ local function run()
     else
       vim.cmd('RattleGoals!')
     end
-    local goal = binder .. '.loop-index.total + ' .. binder .. '.sum.result < 256'
-    local result, panel
+    local goal = separate and binder .. '.score.result + ' .. binder .. '.baseline.result < 256'
+      or binder .. '.loop-index.total + ' .. binder .. '.sum.result < 256'
+    local result, panel, diagnostics
     local ok = vim.wait(180000, function()
       panel = info.panel()
       result = panel and panel.result
       if not result or panel.stale or (result.revision or 0) <= last then return false end
       local current = table.concat(api.nvim_buf_get_lines(panel.buf, 0, -1, false), '\n')
-      local diagnostics = vim.tbl_filter(function(d) return d.code == 'hole' end, vim.diagnostic.get(buf))
-      return #diagnostics == 1 and diagnostics[1].lnum == 69 and diagnostics[1].message:find(goal, 1, true)
+      diagnostics = vim.tbl_filter(function(d) return d.code == 'hole' end, vim.diagnostic.get(buf))
+      return #diagnostics == 1 and diagnostics[1].lnum == line - 1 and diagnostics[1].message:find(goal, 1, true)
         and current:find(goal, 1, true) and not current:find('Crate theorem current', 1, true)
     end, 5)
     assert(ok, vim.inspect(result and { result.status, result.worker, result.revision }))
@@ -37,7 +43,8 @@ local function run()
     assert(not result.reused, vim.inspect(result))
     local check = result.held and result.held.check
     assert(#api.nvim_buf_get_extmarks(buf, api.nvim_create_namespace('sidefang.theorem'), 0, -1, {}) == 0)
-    print(('Sidefang %s revision %d worker %s %.1f ms'):format(binder, last, check or 'cold', (now() - start) / 1e6))
+    print(vim.json.encode({ name = binder, revision = last, worker = check or 'cold',
+      ms = (now() - start) / 1e6, diagnostic = vim.fn.sha256(diagnostics[1].message), held = result.held }))
     return result
   end
   assert(not inspect('known').held)
