@@ -1,0 +1,222 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test, { type TestContext } from 'node:test';
+import { ProofGoals } from '../goals';
+import { crateDigest, toolchainDigest } from '../proofIdentity';
+import { reviewProofs } from '../proofReview';
+
+const code = [
+  '#[total]',
+  'pub fn lookup(x: u8) -> u8',
+  '  requires limit { x < 8 }',
+  '  ensures { result ≡ x }',
+  '{ x }',
+].join('\n');
+const proof = 'pub lookup : lookup-needs\nlookup = record { returns = λ known. ?answer; }';
+
+function write(root: string, name: string, value: string) {
+  const file = path.join(root, name);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, value);
+}
+
+function fixture(t: TestContext) {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sidefang-review-')));
+  const base = path.join(dir, 'base/app'), head = path.join(dir, 'head/app');
+  const toolchain = path.join(dir, 'compiler');
+  for (const root of [base, head]) {
+    write(root, 'BUILD', 'rattle_library(name = "app", deps = ["//dep"])');
+    write(root, 'src/lib.rt', code);
+    write(root, 'proofs/Lib.antt', proof);
+    write(root, '../dep/BUILD', 'rattle_library(name = "dep", deps = ["//common"])');
+    write(root, '../dep/src/lib.rt', 'fn get() {}');
+    write(root, '../common/BUILD.bazel', 'rattle_library(name = "common")');
+    write(root, '../common/src/lib.rt', 'fn value() {}');
+  }
+  write(toolchain, 'toolchain/steps/theorem.args', [
+    'theorem', '--logic', 'std=logic/src', '--checked-logic', 'checked', '--logic-hashes', 'logic.hashes',
+    '--interface', 'std.rti', '--contracts', 'std.contracts',
+  ].join('\n'));
+  const inputs = ['bin/rattle', 'SHA256SUMS', 'UPSTREAM_COMMIT', ...[
+    'logic/src/Lib.antt', 'checked/Lib.oantt', 'logic.hashes', 'std.rti', 'std.contracts', 'std.contracts.below',
+  ].map(name => 'toolchain/root/' + name)];
+  for (const file of inputs) write(toolchain, file, 'original');
+  const env = { PROOFLINE_TOOLCHAIN: toolchain, SIDEFANG_BASE_WORKSPACE: path.dirname(base),
+    PROOFLINE_WORKSPACE: path.dirname(head) };
+  for (const [name, value] of Object.entries(env)) {
+    const old = process.env[name];
+    process.env[name] = value;
+    t.after(() => { if (old === undefined) delete process.env[name]; else process.env[name] = old; });
+  }
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return { dir, base, head, toolchain, inputs };
+}
+
+async function report(base: string, head: string, verify = false) {
+  const view = await reviewProofs(base, head, verify);
+  assert('base' in view && view.base && view.head);
+  assert(!('verified' in view));
+  return view;
+}
+
+test('content identities survive relocation and detect raw bytes, transitive BUILD files and actual logic', t => {
+  const { base, head, dir, toolchain, inputs } = fixture(t);
+  const saved = crateDigest(head);
+  assert.equal(saved, crateDigest(base, path.dirname(base)));
+  for (const file of ['src/lib.rt', 'proofs/Lib.antt', 'BUILD', '../common/BUILD.bazel', '../common/src/lib.rt']) {
+    const raw = fs.readFileSync(path.join(head, file), 'utf8');
+    write(head, file, raw + '\r\n');
+    const crlf = crateDigest(head);
+    assert.notEqual(saved, crlf);
+    write(head, file, raw + '\n');
+    assert.notEqual(crlf, crateDigest(head));
+    write(head, file, raw);
+  }
+  const expected = toolchainDigest(toolchain);
+  fs.cpSync(toolchain, path.join(dir, 'copy'), { recursive: true });
+  assert.equal(expected, toolchainDigest(path.join(dir, 'copy')));
+  for (const file of inputs) {
+    write(toolchain, file, 'modified');
+    assert.notEqual(expected, toolchainDigest(toolchain), file);
+    write(toolchain, file, 'original');
+  }
+  fs.unlinkSync(path.join(toolchain, 'toolchain/root/std.rti'));
+  assert.throws(() => toolchainDigest(toolchain));
+});
+
+test('answer-only repair keeps a reproducible source report separate from fresh head verification', async t => {
+  const { base, head } = fixture(t);
+  write(head, 'proofs/Lib.antt', proof.replace('?answer', 'refl'));
+  const verify = t.mock.method(ProofGoals.prototype, 'verify', async () =>
+    ({ passed: true, detached: false, status: 'fixture' }));
+  const view = await report(base, head);
+  assert.equal(view.comparison, 'observed');
+  assert.equal(view.base.inventory.counts.source, 1);
+  assert.equal(view.head.inventory.counts.source, 0);
+  assert.notEqual(view.base.revision, view.head.revision);
+  assert.deepEqual(view, await report(base, head));
+  assert.equal(view.answers[0].change, 'text-changed');
+  assert.equal(view.files[0].outsideRecordBodies, 'same');
+  assert.equal(view.coverage.generatedObligations, 'unknown');
+  assert.equal(verify.mock.callCount(), 0);
+  for (let n = 1; n <= 2; n++) {
+    const checked = await report(base, head, true);
+    assert.equal(checked.verification?.status, 'verified');
+    assert.equal(checked.verification?.scope, 'crate');
+    assert.equal(verify.mock.callCount(), n);
+  }
+});
+
+test('contract edits, proof context and dependency edits remain visible with identical answer text', async t => {
+  const { base, head } = fixture(t);
+  write(head, 'src/lib.rt', code.replace('x < 8', 'x < 4').replace('result ≡ x', 'result < 256'));
+  write(head, 'proofs/Invariants.antt', 'abbrev pub lookup : lookup-given');
+  write(head, 'proofs/Impls/Types.antt', '-- changes');
+  write(head, 'specs/Lib.antt', '-- changes');
+  write(head, 'lemmas/Lib.antt', '-- changes');
+  write(head, 'proofs/Lib.antt', '-- helper\n' + proof);
+  write(head, '../common/src/lib.rt', 'fn changed() {}');
+  const view = await report(base, head);
+  assert.equal(view.answers[0].change, 'text-identical');
+  assert.deepEqual(view.contracts[0].head.map(c => c.text),
+    ['#[total]', 'requires limit { x < 4 }', 'ensures { result < 256 }']);
+  assert.deepEqual(view.files.map(f => f.kind).sort(),
+    ['dependency', 'impl', 'implementation', 'invariant', 'lemma', 'proof', 'specification']);
+  assert(view.files.every(f => f.outsideRecordBodies === 'changed-or-unknown'));
+  assert(view.unknowns.includes('different-build-or-dependencies'));
+});
+
+test('repeated calls and interacting answers cannot silently disappear or be identified by occurrence', async t => {
+  const { base, head } = fixture(t);
+  const calls = 'fn count(x: u8) -> u8 { count(x); count(x) }';
+  const record = 'pub count : count-needs\ncount = record { first = λ known. ?one; second = λ known. ?two; }';
+  for (const root of [base, head]) {
+    write(root, 'src/lib.rt', calls);
+    write(root, 'proofs/Lib.antt', record);
+  }
+  write(head, 'src/lib.rt', calls.replace('count(x); ', ''));
+  write(head, 'proofs/Lib.antt', record.replace('?one', 'omega').replace(' second = λ known. ?two;', ''));
+  const reduced = await report(base, head);
+  assert.equal(reduced.comparison, 'unknown');
+  assert.deepEqual(reduced.answers.map(a => a.change), ['text-changed', 'base-only']);
+  assert(reduced.files.some(f => f.kind === 'implementation'));
+  write(head, 'proofs/Lib.antt', record.replace('second', 'renamed'));
+  assert.deepEqual((await report(base, head)).answers.map(a => a.change), ['text-identical', 'head-only', 'base-only']);
+  write(head, 'proofs/Lib.antt', record.replace('second', 'first'));
+  const duplicate = await report(base, head);
+  assert.equal(duplicate.comparison, 'unknown');
+  assert.equal(duplicate.answers[0].change, 'duplicate');
+  assert.equal(duplicate.answers[0].head.length, 2);
+});
+
+test('missing coverage, unreadable sources and empty inventories cannot report success', async t => {
+  const { base, head } = fixture(t);
+  await assert.rejects(reviewProofs(base, base), /separate/);
+  write(head, 'proofs/Lib.antt', '');
+  const empty = await report(base, head);
+  assert.equal(empty.comparison, 'unknown');
+  assert.equal(empty.head.fields, 0);
+  write(head, 'proofs/Lib.antt', '?hole '.repeat(501));
+  const partial = await report(base, head);
+  assert.equal(partial.comparison, 'unknown');
+  assert(partial.head.inventory.truncated);
+  assert.equal(partial.head.inventory.counts.source, 501);
+  fs.symlinkSync('Lib.antt', path.join(head, 'proofs/Link.antt'));
+  const invalid = await reviewProofs(base, head, true);
+  assert.equal(invalid.comparison, 'unknown');
+  assert(!('verification' in invalid));
+});
+
+test('editing either worktree or replacing the checker while verifying revokes the whole report', async t => {
+  const { base, head, toolchain } = fixture(t);
+  const verify = t.mock.method(ProofGoals.prototype, 'verify');
+  for (const file of [path.join(base, 'proofs/Lib.antt'), path.join(head, '../dep/src/lib.rt'),
+    path.join(toolchain, 'toolchain/root/checked/Lib.oantt')]) {
+    verify.mock.mockImplementationOnce(async () => {
+      fs.appendFileSync(file, ' ');
+      return { passed: true, detached: false, status: 'obsolete' };
+    });
+    const result = await reviewProofs(base, head, true);
+    assert.equal(result.status, 'stale');
+    assert(!('verification' in result));
+  }
+});
+
+// Requires only the pinned files and toolchain. No compiler or Docker launch.
+if (process.env.SIDEFANG_REVIEW_FIXTURES === '1') {
+  test('replay four saved answer edits against two independent checkout snapshots', async t => {
+    const { fixtures, examples } = require('../tools/bench-incremental') as typeof import('../tools/bench-incremental');
+    const { RATTLE_ROOT, PROOFLINE_TOOLCHAIN } = process.env;
+    assert(RATTLE_ROOT && PROOFLINE_TOOLCHAIN);
+    const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sidefang-rattle-review-')));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    for (const key of ['SIDEFANG_BASE_WORKSPACE', 'PROOFLINE_WORKSPACE']) {
+      const sub = path.join(dir, key);
+      fs.mkdirSync(sub);
+      const old = process.env[key];
+      process.env[key] = fixtures(sub, RATTLE_ROOT);
+      t.after(() => { if (old === undefined) delete process.env[key]; else process.env[key] = old; });
+    }
+    const controls = [['separate/a', 'Lib.antt', 'returns'], ['separate/b', 'Lib.antt', 'returns']];
+    for (const [project, file, name] of [...examples, ...controls]) {
+      const base = path.join(process.env.SIDEFANG_BASE_WORKSPACE!, 'tests/programs', project);
+      const head = path.join(process.env.PROOFLINE_WORKSPACE!, 'tests/programs', project);
+      const target = path.join(base, 'proofs', file);
+      const source = fs.readFileSync(target, 'utf8');
+      fs.writeFileSync(target, source.replace(new RegExp('(' + name + ' = λ known\\.)[^;]+;'), '$1 ?target;'));
+      const start = performance.now();
+      const first = await report(base, head);
+      const end = performance.now();
+      assert.deepEqual(await report(base, head), first);
+      fs.writeFileSync(target, source);
+      t.diagnostic(JSON.stringify({ project, unknowns: first.unknowns, fields: first.answers.length,
+        ms: Math.round(end - start), repeatMs: Math.round(performance.now() - end) }));
+      assert.equal(first.answers.filter(entry => entry.change === 'text-changed').length, 1);
+      assert.equal(first.files[0].outsideRecordBodies, 'same');
+      if (controls.some(row => row[0] === project)) assert.equal(first.comparison, 'observed');
+      else assert.equal(first.comparison, 'unknown');
+    }
+  });
+}
