@@ -25,6 +25,7 @@ A decision record explains a choice future maintainers will need to understand. 
 | [0019](0019-shared-review.md) | Accepted | Separate saved comparisons, proposed edits and replayed checks |
 | [0020](0020-proof-review.md) | Accepted | Share proposal text and recheck before editing a live proof |
 | [0021](0021-review-evidence.md) | Accepted | Bind a proof review to the intended saved inputs across clients |
+| [0022](0022-function-tasks.md) | Accepted | Review one engine function against a fixed base |
 
 ## When a record helps
 
