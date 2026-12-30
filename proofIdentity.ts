@@ -73,7 +73,7 @@ export function toolchainDigest(dir: string): string {
   return manifestDigest(files);
 }
 
-export function crateInputs(root: string, workspace: string | undefined, sources: Source[]) {
+function environmentInputs(root: string, workspace: string | undefined) {
   const meta: TrialMeta = { crate: '' };
   const locations = new Map<string, string>();
   const deps = dependencies(root, workspace, locations, meta);
@@ -100,7 +100,23 @@ export function crateInputs(root: string, workspace: string | undefined, sources
     if (/^deps\/[^/]+\/src\/lib\.rt$/.test(name))
       build(path.dirname(path.dirname(location)), name.slice(0, -'src/lib.rt'.length));
   }
-  const environment = manifestDigest(files);
+  return { files, meta, read, environment: manifestDigest(files) };
+}
+
+// Predict the receipt inputs for an editor change without issuing a receipt.
+export function projectedSources(root: string, sources: Source[], file: Source, text: string) {
+  const { files, meta } = environmentInputs(root, process.env.PROOFLINE_WORKSPACE);
+  if (!sources.includes(file)) throw Error('Proof outside the reviewed crate');
+  for (const source of sources) {
+    const name = path.relative(root, URI.parse(source.doc.uri).fsPath);
+    files.set('app/' + name, sha256(source === file ? text : source.doc.getText()));
+  }
+  if (!files.has('app/' + meta.root)) throw Error('Missing crate entry');
+  return { crate: meta.crate, sources: manifestDigest(files) };
+}
+
+export function crateInputs(root: string, workspace: string | undefined, sources: Source[]) {
+  const { files, meta, read, environment } = environmentInputs(root, workspace);
   for (const file of sources) {
     const name = URI.parse(file.doc.uri).fsPath;
     const text = read(name);
