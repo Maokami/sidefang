@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -143,13 +143,24 @@ export async function gradeFunction(root: string, input: unknown, response: unkn
       base.rebuild(workspace, edited);
       const record = path.join(dir, 'saved.json');
       fs.writeFileSync(record, JSON.stringify(saved.body), { flag: 'wx', mode: 0o600 });
-      const replay = JSON.parse(execFileSync(process.execPath, [path.join(__dirname, 'cli.js'),
+      const child = spawnSync(process.execPath, [path.join(__dirname, 'cli.js'),
         'replay', record, '--crate', path.join(workspace, 'engine')], {
         env: { ...process.env, SIDEFANG_WORKSPACE: workspace }, timeout: 330000, encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'pipe'],
-      }));
-      if (!current() || replay.replayed !== true || !isDeepStrictEqual(readReceipt(replay), expected) ||
-          !isDeepStrictEqual(receiptInputs(root, [...crateIndex().files(root, undefined, true)]), expected)) return stale();
+      });
+      if (!current() || !isDeepStrictEqual(receiptInputs(root, [...crateIndex().files(root, undefined, true)]), expected))
+        return stale();
+      if (child.error || child.status === null) return result(2, 'unavailable', { message: 'Replay did not finish' });
+      const replay = JSON.parse(child.stdout);
+      if (child.status !== 0) {
+        if (replay.status === 'stale') return stale();
+        const failed = child.status === 1 && replay.status === 'failed';
+        return result(failed ? 1 : 2, failed ? 'failed' : 'unavailable', {
+          message: 'Replay: ' + String(replay.message ?? replay.status).slice(0, 800),
+          verified: false, proofState: failed ? 'failed' : 'unavailable', scope: 'crate', dependencies: 'contracts',
+        });
+      }
+      if (replay.replayed !== true || !isDeepStrictEqual(readReceipt(replay), expected)) return stale();
       return result(0, 'verified', { ...saved.body, replayed: true, inputDigest, bodyDigest });
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   } finally { queries.dispose(); }

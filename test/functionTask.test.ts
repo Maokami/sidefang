@@ -95,8 +95,14 @@ test('function CLI requires an explicit task kind, offline body file and local r
   run([...args, '--jobs', '2'], 2);
   run(['submit', 'task', '--from', 'body', '--checks'], 2);
   assert.deepEqual(JSON.parse(run(['submit', 'task', '--from', 'body'], 0)), reply);
+  fs.writeFileSync(path.join(dir, 'body'), Buffer.from([0xc0, 0x80]));
+  run(['submit', 'task', '--from', 'body'], 2);
   const review = ['proposals', 'task', '--from', 'reply'];
   run(review, 2);
   assert.match(run([...review, '--crate', root, '--raw'], 0), /^--- a\/engine\/src\/main\.rt\n/);
-  run(['grade', 'task', '--from', 'reply', '--crate', root], 2);
+  const grade = ['grade', 'task', '--from', 'reply', '--crate', root];
+  run([...grade, '--checks'], 2);
+  assert.equal(JSON.parse(run(grade, 2)).status, 'stale');
+  fs.appendFileSync(path.join(root, 'proofs/Lib.antt'), '\n');
+  assert.equal(JSON.parse(run([...review, '--crate', root, '--raw'], 2)).status, 'stale');
 });
