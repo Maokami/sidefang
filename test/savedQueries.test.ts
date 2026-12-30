@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { Location } from 'vscode-languageserver/node';
+import * as checker from '../checkerProcess';
+import { HeldTrial } from '../heldTrial';
 import { Compiler } from '../compiler';
 import { ProofGoals } from '../goals';
 import { SavedQueries, type SavedQuery } from '../savedQueries';
@@ -85,6 +87,59 @@ test('saved reads share a workbench and scope tokens to one object', async t => 
   await assert.rejects(api.query({ ...pinned, file: '../probe/src/lib.rt:1:5' }), /outside/);
   for (const command of ['try', 'verify'])
     await assert.rejects(api.query({ ...pinned, command } as SavedQuery), /read-only/);
+});
+
+test('saved edits prefer fresh checks during startup and one-shot sessions skip the worker', async t => {
+  const { base, root, api, trials, proof, query } = fixture(t);
+  trials.mock.restore();
+  fs.writeFileSync(path.join(base, 'goal-reader'), '');
+  const ordinary = t.mock.method(checker, 'runChecker', async () => ({ error: null, stdout: '', stderr: '' }));
+  const held = t.mock.method(HeldTrial.prototype, 'run');
+  const request = { ...query, command: 'goals' as const, remaining: true };
+  const once = new SavedQueries(root, { retainWorker: false });
+  t.after(() => once.dispose());
+  assert.equal((await once.query(request)).body.status, 'none');
+  assert.equal(held.mock.callCount(), 0);
+  assert.equal(ordinary.mock.callCount(), 1);
+
+  const first = await api.query(request);
+  assert.equal(first.body.status, 'none');
+  fs.writeFileSync(proof, 'pub repeat : repeat-needs\nrepeat = record { overflow_add-n = ?goal; }');
+  assert.equal((await api.query({ ...request, revision: first.revision })).body.status, 'stale');
+  const second = await api.query(request);
+  assert.equal(second.body.status, 'none');
+  assert.notEqual(second.revision, first.revision);
+  assert.equal(held.mock.callCount(), 2);
+  assert.ok(held.mock.calls.every(call => call.arguments[0].live));
+  assert.equal(ordinary.mock.callCount(), 3);
+});
+
+test('cancelling a saved fallback cancels its ordinary checker and invalidates the previous revision',
+    { timeout: 5000 }, async t => {
+  const { base, api, trials, proof, query, stop } = fixture(t);
+  trials.mock.restore();
+  fs.writeFileSync(path.join(base, 'goal-reader'), '');
+  const ordinary = t.mock.method(checker, 'runChecker', async () => ({ error: null, stdout: '', stderr: '' }));
+  const request = { ...query, remaining: true };
+  const first = await api.query(request);
+  assert.ok(first.revision);
+  fs.appendFileSync(proof, ' ');
+  let started!: (signal: AbortSignal) => void;
+  const running = new Promise<AbortSignal>(resolve => { started = resolve; });
+  ordinary.mock.mockImplementationOnce(async (_file, _args, _dir, signal) => {
+    started(signal);
+    await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }));
+    return { error: null, stdout: '', stderr: '' };
+  });
+  const controller = new AbortController();
+  const pending = api.query(request, controller.signal);
+  const signal = await running;
+  controller.abort();
+  await assert.rejects(pending, /aborted/);
+  assert(signal.aborted);
+  assert.equal(stop.mock.callCount(), 1);
+  assert.equal((await api.query({ ...request, revision: first.revision })).body.status, 'stale');
+  assert.notEqual((await api.query(request)).revision, first.revision);
 });
 
 test('only an unpinned query can resume after a saved answer edit', async t => {
