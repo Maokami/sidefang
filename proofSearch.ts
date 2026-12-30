@@ -1,7 +1,7 @@
 import { SymbolKind, type Location } from 'vscode-languageserver/node';
 import type { Graph } from './navigation';
 import type { Binding, Lemma } from './answerScope';
-import { lemmaRanks } from './engine/host';
+import { argumentChoices, lemmaRanks } from './engine/host';
 
 type Candidate = Location & { label: string; detail: string };
 type Term = { head: string; args: Term[] };
@@ -126,10 +126,13 @@ function localTypes(diagnostic: string, locals: Binding[]) {
     const row = /^(\S+) (?:≔ .*? )?: (.+)$/u.exec(line);
     if (row) types.set(row[1], types.has(row[1]) ? undefined : row[2]);
   }
-  return locals.flatMap(({ name, type }) => {
+  function unresolved(term: Term): boolean {
+    return term.head === '_' || term.head.startsWith('?') || term.args.some(unresolved);
+  }
+  return locals.map(({ name, type }) => {
     const value = types.has(name) ? types.get(name) : type;
-    const term = value && parse(value);
-    return term ? [{ name, term }] : [];
+    const term = value ? parse(value) : undefined;
+    return { name, term: term && !unresolved(term) ? term : undefined };
   });
 }
 
@@ -138,7 +141,7 @@ export function rankLemmas(lemmas: Lemma[], locals: Binding[], diagnostic: strin
     .split(/  \((?:unfolded:|normal form not shown:|`.+` computes no further:)/)[0];
   const target = claim ? parse(claim) : undefined;
   const facts = localTypes(diagnostic, locals);
-  const rows = lemmas.map(lemma => {
+  const helpers = lemmas.map(lemma => {
     const { args, conclusion } = lemma.shape;
     const captures = new Map<string, string>();
     const head = key(conclusion) !== undefined && key(conclusion) === key(target);
@@ -147,18 +150,48 @@ export function rankLemmas(lemmas: Lemma[], locals: Binding[], diagnostic: strin
     const reasons: string[] = [];
     if (shape) reasons.push('conclusion shape');
     else if (head) reasons.push('same head ' + key(conclusion));
-    const filled = args.map(({ name, type }) => {
-      if (!key(type)) return '_';
-      const choices = facts.flatMap(fact => {
-        const next = new Map(captures);
+    return { lemma, args, captures, shape, head, reasons, filled: [] as string[] };
+  });
+
+  // Batch one parameter across all helpers. Only a unique earlier choice may
+  // constrain a later dependent argument. Signature parsing caps this at eight rounds.
+  for (let i = 0; ; i++) {
+    const pending = helpers.filter(row => i < row.args.length).map(row => {
+      const { name, type } = row.args[i];
+      const known = !!key(type) || row.captures.has(type.head);
+      let uncertain = !known;
+      let count = 0;
+      let choice: { name: string; captures: Map<string, string> } | undefined;
+      if (known) for (const fact of facts) {
+        const next = new Map(row.captures);
         if (name && name !== '_' && !matches({ head: '?' + name, args: [] }, { head: fact.name, args: [] }, next))
-          return [];
-        return matches(type, fact.term, next) ? [{ fact, next }] : [];
-      });
-      if (choices.length !== 1) return '_';
-      for (const [k, v] of choices[0].next) captures.set(k, v);
-      return choices[0].fact.name;
+          continue;
+        if (!fact.term) {
+          uncertain = true;
+          continue;
+        }
+        if (!matches(type, fact.term, next)) continue;
+        if (++count === 2) break;
+        choice = { name: fact.name, captures: next };
+      }
+      return { row, name, count, uncertain, choice };
     });
+    if (!pending.length) break;
+    const decisions = argumentChoices(pending);
+    pending.forEach(({ row, name, choice }, j) => {
+      const decision = decisions[j];
+      if (decision === 'unique' && choice) {
+        row.captures = choice.captures;
+        row.filled.push(choice.name);
+      } else {
+        row.filled.push('_');
+        const label = name && name !== '_' ? ' (' + name + ')' : '';
+        row.reasons.push('arg ' + (i + 1) + label + ': ' + (decision === 'missing' ? 'no match' : decision));
+      }
+    });
+  }
+
+  const rows = helpers.map(({ lemma, filled, reasons, shape, head }) => {
     const support = [...new Set(filled.filter(arg => arg !== '_'))];
     if (support.length) reasons.push('argument type matches ' + support.join(', '));
     return {
