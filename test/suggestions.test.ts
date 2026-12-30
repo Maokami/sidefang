@@ -52,6 +52,7 @@ test('decline unbound, duplicate, malformed, competing and out-of-field projecti
   const other = facts[1].replace('branch', 'second');
   for (const entries of [
     [], [facts[0]], [facts[1]], [...facts, other], [...facts, facts[1]],
+    [...facts, 'same : args.source.now ≡ empty'],
     [facts[0], facts[1].replace('source.now', 'different.now')], [facts[0], facts[1].slice(0, -1)],
     [facts[0], facts[1].replace('empty', '_')], [facts[0], facts[1].replace('branch', 'end--comment')],
     [facts[0], facts[1].replace('size', 'value')], [facts[0].replace('number : ℕ', 'number : Bool'), facts[1]],
@@ -61,7 +62,8 @@ test('decline unbound, duplicate, malformed, competing and out-of-field projecti
   assert.equal(suggest(diagnostic, { ...goal, name: 'other' })?.compositionTrial, undefined);
   assert.equal(suggest(diagnostic, { ...goal, proof: { ...goal.proof, uri: 'file:///other' } })?.compositionTrial, undefined);
   for (const message of [
-    diagnostic.split('\n')[0], diagnostic + '\ncontext : Alias', diagnostic.replace('find', 'lookup'),
+    diagnostic + '  (not in scope)', diagnostic.split('\n')[0], diagnostic + '\ncontext : Alias',
+    diagnostic.replace('find', 'lookup'),
     diagnostic.replace(/context\./g, 'other.'), diagnostic.replace('table', 'foreign'),
     diagnostic.replace('zero', '?rest'), diagnostic.replace('context.args.number', 'context.args.unknown'),
   ]) assert.equal(suggest(message, goal)?.compositionTrial, undefined);

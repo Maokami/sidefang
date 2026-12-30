@@ -86,6 +86,25 @@ export function equalityContext(rows: string[]) {
   return entries;
 }
 
+// Explicit records determine every field along a projection. The only
+// implicit step is a terminal .now on a recognized reference model.
+export function equalityProjection(entries: Map<string, string>, path: string) {
+  const [root, ...fields] = path.split('.');
+  let type = entries.get(root);
+  for (const [i, field] of fields.entries()) {
+    if (!type) return;
+    if (type.startsWith('{')) {
+      type = children(type, true)?.get(field);
+      continue;
+    }
+    if (field !== 'now' || i !== fields.length - 1) return;
+    const ref = /^(Ref|RefValue|slice-RefSlice-Value|ref_slice-Value) ([\p{L}][\p{L}\p{M}\p{N}_'-]*|\(.+\))$/u.exec(type);
+    if (!ref) return;
+    return ref[1].endsWith('-Value') ? 'List ' + ref[2] : ref[2];
+  }
+  return type;
+}
+
 export function projectionDetail(facts: string[], path: string): string | undefined {
   const names = path.split('.');
   const field = names.pop()!;

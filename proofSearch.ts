@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { SymbolKind, type Location } from 'vscode-languageserver/node';
 import type { Graph } from './navigation';
 import type { Binding, Lemma } from './answerScope';
-import { equalityContext, projectionDetail } from './proofContext';
+import { equalityContext, equalityProjection, projectionDetail } from './proofContext';
 import { admitPreview, argumentChoice, lemmaRanks } from './engine/host';
 
 type Candidate = Location & { label: string; detail: string };
@@ -126,7 +126,7 @@ function localTypes(diagnostic: string, locals: Binding[]) {
   const types = new Map<string, string | undefined>();
   for (const line of diagnostic.split('\n').slice(1)) {
     const row = /^(\S+) (?:≔ .*? )?: (.+)$/u.exec(line);
-    if (row) types.set(row[1], types.has(row[1]) ? undefined : row[2]);
+    if (row) types.set(row[1], types.has(row[1]) || row[2].includes('(not in scope)') ? undefined : row[2]);
   }
   function unresolved(term: Term): boolean {
     return term.head === '_' || term.head.startsWith('?') || term.args.some(unresolved);
@@ -202,9 +202,8 @@ function equalityArgument(
     const projected = goalProjection(goal.get('?' + name), facts);
     if (!projected || !projected.startsWith(scope.binder + '.')) return;
     const relative = projected.slice(scope.binder.length + 1);
-    if (!scope.context.has(relative.split('.').slice(0, 2).join('.'))) return;
-    const declared = scope.context.get(relative);
-    if (declared && !isDeepStrictEqual(parse(declared), type)) return;
+    const declared = equalityProjection(scope.context, relative);
+    if (!declared || !isDeepStrictEqual(parse(declared), type)) return;
     bindings.set('?' + name, { head: relative, args: [] });
   }
   const premise = args.at(-1)!.type;
@@ -248,10 +247,12 @@ function mappedEquality(target: Term | undefined, facts: ReturnType<typeof local
   if (!keyType || /[?]|\b_\b/u.test(keyType)) return;
   const paths: string[] = [];
   for (const { path, type, eq } of scope.equalities) {
-    if (!path.includes('.')) continue;
-    if (eq.head !== '≡') return;
+    if (eq.head !== '≡') {
+      if (path.includes('.')) return;
+      continue;
+    }
     if (eq.args[0].args.length || eq.args[0].head !== relative) continue;
-    if (path.includes('--') || path.length > 256 || /[?;=]|\b(?:where|_)\b/u.test(type)) return;
+    if (!path.includes('.') || path.includes('--') || path.length > 256 || /[?;=]|\b(?:where|_)\b/u.test(type)) return;
     paths.push(scope.binder + '.' + path);
     if (paths.length === 2) break;
   }

@@ -72,6 +72,26 @@ test('do not infer a final proof from partial, mismatched or inaccessible printe
   ]) assert.equal(probe({ rows })!.application, template + '_');
 });
 
+test('walk all explicit record fields and withhold unsupported opaque projections', () => {
+  const typed = (type: string) => probe({ rows: [facts[0].replace('Ref V', type), facts[1]] })!.application;
+  assert.equal(typed('{ now : V; }'), template + 'ctx.event.link');
+  const slice = probe({ signature: rule.replace('xs : V', 'xs : List N'),
+    rows: [facts[0].replace('Ref V', 'slice-RefSlice-Value N'), facts[1]] });
+  assert.equal(slice!.application, template + 'ctx.event.link');
+  for (const type of ['{ now : Bool; }', '{ then : V; }', '{ now : V; now : V; }', 'Bool', 'Opaque V', 'Ref Bool'])
+    assert.equal(typed(type), template + '_', type);
+  for (const path of ['items.other', 'items.now.later']) {
+    const rows = [facts[0], facts[1].replace('items.now', path)];
+    assert.equal(probe({ rows, message: target.replace('items.now', path) })!.missing, 1);
+  }
+});
+
+test('never fill an argument from a binder the checker marks out of scope', () => {
+  const hint = probe({ message: target + '  (not in scope)' })!;
+  assert.equal(hint.application, 'observe _ _ _');
+  assert.equal(probe({ message: target + '\nother : Item  (not in scope)' })!.missing, 0);
+});
+
 test('preserve scope and argument uncertainty for generated equalities', () => {
   for (const options of [
     { detached: true }, { name: 'else' }, { wrongFile: true }, { body: 'λ ctx. ?hole' },
