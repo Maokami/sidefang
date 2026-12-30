@@ -4,11 +4,97 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { spawnSync } from 'node:child_process';
-import { Client } from '@modelcontextprotocol/client';
+import { setImmediate as flush } from 'node:timers/promises';
+import { Client, InMemoryTransport, type Progress } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
+import { server } from '../mcp';
+import { result, SavedQueries } from '../savedQueries';
 
 const entry = path.resolve(__dirname, '../../bin/sidefang-mcp');
 const file = 'src/main.rt:1:5';
+
+test('only opted-in, pending proof requests report elapsed time and stop on completion or cancellation',
+    { timeout: 8000 }, async t => {
+  const queries = new SavedQueries(process.cwd());
+  const mcp = server(queries, true);
+  const [local, remote] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: 'progress-test', version: '1' });
+  await mcp.connect(remote);
+  await client.connect(local);
+  t.after(() => client.close());
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const reply = result(2, 'inconclusive', { scope: 'temporary' });
+  let release!: () => void;
+  const pending = () => new Promise<typeof reply>(resolve => { release = () => resolve(reply); });
+  t.mock.method(queries, 'query', pending);
+  t.mock.method(queries, 'check', pending);
+  const sent = t.mock.method(remote, 'send');
+  const updates: Progress[] = [];
+  const onprogress = (event: Progress) => updates.push(event);
+  const revision = '5e6f9e5b-f9cb-45a3-a307-9d95b75f1ac1';
+  const query = { name: 'sidefang_query', arguments: { command: 'goals', file } };
+  const attempt = { name: 'sidefang_try', arguments: { revision, file, term: 'refl' } };
+  const verify = { name: 'sidefang_verify', arguments: { revision } };
+  let elapsed = 0;
+  t.mock.method(performance, 'now', () => elapsed);
+  const tick = async (ms: number) => { elapsed += ms; t.mock.timers.tick(ms); await flush(); };
+  for (const [tool, task] of [
+    [query, 'proof query'], [attempt, 'temporary proof check'], [verify, 'saved crate check'],
+  ] as const) {
+    updates.length = 0;
+    const call = client.callTool(tool, { onprogress });
+    await flush();
+    await tick(999);
+    assert.equal(updates.length, 0);
+    await tick(1);
+    await tick(5000);
+    assert.deepEqual(updates.map(p => p.progress), [1, 6]);
+    assert.ok(updates.every(p => p.total === undefined && p.message?.includes(task) && p.message.includes('elapsed')));
+    release();
+    const response = await call;
+    assert.deepEqual(response.structuredContent, { result: reply.body });
+    assert.equal(response.isError, false);
+    const count = sent.mock.callCount();
+    await tick(10000);
+    assert.equal(sent.mock.callCount(), count);
+  }
+
+  updates.length = 0;
+  const fast = client.callTool(query, { onprogress });
+  await flush();
+  release();
+  await fast;
+  const completed = sent.mock.callCount();
+  await tick(2000);
+  assert.equal(sent.mock.callCount(), completed);
+  assert.deepEqual(updates, []);
+
+  const silent = client.callTool(query);
+  await flush();
+  const before = sent.mock.callCount();
+  await tick(2000);
+  assert.equal(sent.mock.callCount(), before);
+  release();
+  assert.deepEqual((await silent).structuredContent, { result: reply.body });
+
+  const interrupted = client.callTool(query, { onprogress });
+  await flush();
+  sent.mock.mockImplementationOnce(async () => { throw Error('failed progress delivery'); });
+  await tick(1000);
+  release();
+  assert.deepEqual((await interrupted).structuredContent, { result: reply.body });
+
+  const cancel = new AbortController();
+  const aborted = client.callTool(verify, { onprogress, signal: cancel.signal });
+  await flush();
+  cancel.abort();
+  await assert.rejects(aborted);
+  await flush();
+  const after = sent.mock.callCount();
+  await tick(6000);
+  assert.equal(sent.mock.callCount(), after);
+  release();
+});
 
 test('stdio needs an explicitly pinned absolute crate', () => {
   const run = spawnSync(process.execPath, [entry, '--crate', '.'], { encoding: 'utf8' });
