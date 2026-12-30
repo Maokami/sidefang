@@ -27,10 +27,10 @@ import { savedTerm } from './savedTerm';
 import { authorizeCandidate, candidateOutcome, compareTerms, evidence } from './engine/host';
 import type { Observation } from './observations';
 import { Workbench } from './workbench';
-import { answerScope, answerCompletions, answerLemmas } from './answerScope';
+import { answerScope, answerCompletions, visibleLemmas } from './answerScope';
 import { proofChildren, proofSummary, proofTrace, proofTree } from './proofTree';
 import { fieldAt, proofField, proofRefs } from './proofRefs';
-import { proofSearch, termDefinitions } from './proofSearch';
+import { proofSearch, rankLemmas, termDefinitions } from './proofSearch';
 import { ProofGoals } from './goals';
 import { dependencyRoots } from './installation';
 import { describeApplication, observerBuild, type ApplicationEvidence } from './application';
@@ -478,10 +478,11 @@ connection.onRequest<ProofReply, never>('proofline/suggestions', (p: TextDocumen
   const locals = scope.locals.map(({ name, kind, type }) => ({
     application: name, detail: 'Local ' + kind + (type ? ' · ' + type : ''),
   }));
-  const helpers = answerLemmas(current, file, at).map(({ application, type, range }) => ({
-    application, detail: 'Source line ' + (range.start.line + 1) + ' · ' + type,
-  }));
-  return { revision, items: [...locals, ...helpers] };
+  const diagnostic = proofDiagnostics.get(file.doc.uri)?.find(d => isDeepStrictEqual(d.range, hole));
+  const crate = index.target?.detached ? undefined : index.target?.crate;
+  const { eligible, inspect } = visibleLemmas(current, file, at, scope, crate);
+  const helpers = rankLemmas(eligible, scope.locals, typeof diagnostic?.message === 'string' ? diagnostic.message : '');
+  return { revision, inspect, items: [...locals, ...helpers] };
 });
 
 // Ask the private checker about this one term when the theorem run answered

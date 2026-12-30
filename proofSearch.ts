@@ -1,5 +1,7 @@
 import { SymbolKind, type Location } from 'vscode-languageserver/node';
 import type { Graph } from './navigation';
+import type { Binding, Lemma } from './answerScope';
+import { lemmaRanks } from './engine/host';
 
 type Candidate = Location & { label: string; detail: string };
 type Term = { head: string; args: Term[] };
@@ -14,7 +16,7 @@ const close = new Map([
   ['⟦', '⟧'],
 ]);
 const ends = new Set(close.values());
-const operators = ['→', '⊎', '×', '↔', '≡ ≢ < ≤ > ≥ <ℤ ≤ℤ', '++ ∷', '+ - +ℤ -ℤ', '* / % *ℤ', '^'];
+const operators = [':', '→', '⊎', '×', '↔', '≡ ≢ < ≤ > ≥ <ℤ ≤ℤ', '++ ∷', '+ - +ℤ -ℤ', '* / % *ℤ', '^'];
 const precedence = new Map(
   operators.flatMap((ops, i) => ops.split(' ').map((op) => [op, i] as const)),
 );
@@ -74,6 +76,104 @@ function matches(pattern: Term, term: Term, captures = new Map<string, string>()
 function conclusion(type?: Term) {
   while (type?.head === '→') type = type.args[1];
   return type;
+}
+
+// A declaration contributes only explicit arguments. Bindings under a level or
+// implicit binder can still serve as repeated variables in the conclusion.
+function signature(type: string) {
+  let result = parse(type);
+  const args: { name?: string; type: Term }[] = [];
+  const variables = new Set<string>();
+  function pattern(t: Term): Term {
+    return { head: variables.has(t.head) ? '?' + t.head : t.head, args: t.args.map(pattern) };
+  }
+  while (result?.head === '→') {
+    const left = result.args[0];
+    result = result.args[1];
+    const group = left.head === '@' ? left.args : [left];
+    const binder = (t: Term) => ['{}', '⦃⦄'].includes(t.head) ? t.args[0] : t;
+    if (!group.every(item => binder(item)?.head === ':')) {
+      args.push({ type: pattern(left) });
+      continue;
+    }
+    for (const item of group) {
+      const [names, body] = binder(item).args;
+      const type = pattern(body);
+      for (const { head: name } of names.head === '@' ? names.args : [names]) {
+        if (item.head === ':') args.push({ name, type });
+        if (name !== '_') variables.add(name);
+      }
+    }
+  }
+  return result && { args, conclusion: pattern(result) };
+}
+
+export function lemmaTemplate(name: string, type: string) {
+  const shape = signature(type);
+  if (!shape || shape.args.length > 8) return;
+  return { shape, application: name + ' _'.repeat(shape.args.length) };
+}
+
+function key(term?: Term) {
+  if (!term) return;
+  const head = term.head === '@' ? term.args[0]?.head : term.head;
+  return !head || head.startsWith('?') || head === '_' ? undefined : head;
+}
+
+function localTypes(diagnostic: string, locals: Binding[]) {
+  const types = new Map<string, string | undefined>();
+  for (const line of diagnostic.split('\n').slice(1)) {
+    const row = /^(\S+) (?:≔ .*? )?: (.+)$/u.exec(line);
+    if (row) types.set(row[1], types.has(row[1]) ? undefined : row[2]);
+  }
+  return locals.flatMap(({ name, type }) => {
+    const value = types.has(name) ? types.get(name) : type;
+    const term = value && parse(value);
+    return term ? [{ name, term }] : [];
+  });
+}
+
+export function rankLemmas(lemmas: Lemma[], locals: Binding[], diagnostic: string) {
+  const claim = /^this hole needs `(.+)`$/m.exec(diagnostic)?.[1]
+    .split(/  \((?:unfolded:|normal form not shown:|`.+` computes no further:)/)[0];
+  const target = claim ? parse(claim) : undefined;
+  const facts = localTypes(diagnostic, locals);
+  const rows = lemmas.map(lemma => {
+    const { args, conclusion } = lemma.shape;
+    const captures = new Map<string, string>();
+    const head = key(conclusion) !== undefined && key(conclusion) === key(target);
+    const shape = head && !!target && matches(conclusion, target, captures);
+    if (!shape) captures.clear();
+    const reasons: string[] = [];
+    if (shape) reasons.push('conclusion shape');
+    else if (head) reasons.push('same head ' + key(conclusion));
+    const filled = args.map(({ name, type }) => {
+      if (!key(type)) return '_';
+      const choices = facts.flatMap(fact => {
+        const next = new Map(captures);
+        if (name && name !== '_' && !matches({ head: '?' + name, args: [] }, { head: fact.name, args: [] }, next))
+          return [];
+        return matches(type, fact.term, next) ? [{ fact, next }] : [];
+      });
+      if (choices.length !== 1) return '_';
+      for (const [k, v] of choices[0].next) captures.set(k, v);
+      return choices[0].fact.name;
+    });
+    const support = [...new Set(filled.filter(arg => arg !== '_'))];
+    if (support.length) reasons.push('argument type matches ' + support.join(', '));
+    return {
+      shape, head, argument: !!support.length,
+      hint: {
+        uri: lemma.uri, range: lemma.range, label: lemma.label, evidence: 'source' as const,
+        application: [lemma.label, ...filled].join(' '),
+        detail: (lemma.origin ? lemma.origin + ':' : 'Source line ') + (lemma.range.start.line + 1) +
+          ' · ' + (reasons.join(' · ') || 'source helper') + ' · ' + lemma.type,
+      },
+    };
+  });
+  const ranks = lemmaRanks(rows);
+  return rows.map(({ hint }, i) => ({ ...hint, rank: ranks[i] }))
+    .sort((a, b) => b.rank - a.rank).slice(0, 24);
 }
 
 function catalog(graph: Graph) {

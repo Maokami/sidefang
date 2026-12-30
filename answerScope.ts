@@ -7,9 +7,11 @@ import {
 import { anttBoundary, type Source } from './language';
 import { focus, type Graph } from './navigation';
 import { fieldAt } from './proofRefs';
+import { lemmaTemplate } from './proofSearch';
+import { proofImports } from './proofTree';
 
 export type Binding = { name: string; kind: 'parameter' | 'lambda' | 'let'; type?: string };
-export type Lemma = Location & { label: string; type: string; application: string };
+export type Lemma = Location & { label: string; type: string; origin?: string } & NonNullable<ReturnType<typeof lemmaTemplate>>;
 type Scope = { locals: Binding[]; prefix: string };
 
 const reserved = new Set(
@@ -130,62 +132,84 @@ export function answerScope(graph: Graph, file: Source, at: number): Scope | und
   return { locals: [...visible.values()], prefix };
 }
 
-// Local source candidates only. The equation gives a syntactic application
-// template, never evidence that its arguments can be inferred or the goal fits.
-function declarations(file: Source, at: number, scope: Scope): Lemma[] {
-  const skipped = new Set(scope.locals.map((local) => local.name));
-  const seen = new Set<string>();
-  for (const { name } of file.symbols) {
-    if (seen.has(name)) skipped.add(name);
-    seen.add(name);
-  }
-  for (const match of file.text
-    .slice(0, at)
-    .matchAll(/^(?:pub[ \t]+)?(?:from|use)\s+[^\n]+(?:\n[ \t]+[^\n]+)*/gm)) {
-    for (const word of match[0].split(/[\s,]+/)) skipped.add(word);
-  }
-  const result: Lemma[] = [];
-  for (let i = file.symbols.length - 1; i >= 0 && result.length < 24; i--) {
+type IndexedLemma = Lemma & { until: number; exported: boolean };
+const helpers = new WeakMap<Source, IndexedLemma[]>();
+
+function signatures(file: Source) {
+  const cached = helpers.get(file);
+  if (cached) return cached;
+  const result: IndexedLemma[] = [];
+  for (let i = file.symbols.length - 1; i >= 0; i--) {
     const { name, kind, selectionRange: range, range: line } = file.symbols[i];
     if (
       kind !== SymbolKind.Function ||
-      skipped.has(name) ||
       !isName(name) ||
-      !name.startsWith(scope.prefix) ||
       /\s/.test(file.text[file.doc.offsetAt(line.start)])
     )
       continue;
     const start = file.doc.offsetAt(range.start);
     const next = file.symbols[i + 1];
-    if (!next || file.doc.offsetAt(next.selectionRange.start) >= at || start >= at) continue;
-    const end = file.doc.offsetAt({ line: next.selectionRange.start.line, character: 0 });
+    const end = next ? file.doc.offsetAt({ line: next.selectionRange.start.line, character: 0 }) : file.text.length;
     const source = file.text.slice(start + name.length, end);
-    const signature = /^[ \t]*(?:\{[^}\n]*\}[ \t]*)?:[ \t]*([^\n]+(?:\n[ \t]+[^\n]+)*)/.exec(
+    const signature = /^[ \t]*(?:\{[^}\n]*\}[ \t]*)?:[ \t]*(?:\r?\n[ \t]+)?([^\n]+(?:\n[ \t]+[^\n]+)*)/.exec(
       source,
     );
     if (!signature) continue;
     const type = compact(signature[1]);
-    if (!type || type.length > 512 || /-(?:needs|given|goal)\b|→$/.test(type)) continue;
-    const rest = source.slice(signature[0].length).trimStart();
-    if (!rest.startsWith(name + ' ') || /\n\S|(?:^|[\s({,])\?/.test(rest)) continue;
-    const equation = /^([^=\n]*)=\s*\S/.exec(rest.slice(name.length));
-    if (!equation) continue;
-    const args = equation[1].trim() ? equation[1].trim().split(/\s+/) : [];
-    if (args.length > 8 || !args.every(isName)) continue;
-    result.push({
-      label: name,
-      type,
-      application: name + ' _'.repeat(args.length),
-      uri: file.doc.uri,
-      range,
+    if (!type || type.length > 512 || /-(?:needs|given|goal)\b|→$|\bType\s+\S+$/.test(type)) continue;
+    const rest = source.slice(signature[0].length).trimStart().replace(/^unfolding [^\n]+\n/, '');
+    if (!rest.startsWith(name + ' ') || /(?:^|[\s({,])\?/.test(rest)) continue;
+    const equations = rest.split(/\n(?=\S)/);
+    if (equations.some(line => !line.startsWith(name + ' ') || !/^[^=\n]*=\s*\S/.test(line))) continue;
+    const template = lemmaTemplate(name, type);
+    if (template) result.push({
+      label: name, type, ...template, uri: file.doc.uri, range, until: end,
+      exported: /^(?:(?:abbrev|unfoldable|instance)\s+)*pub\s+/.test(file.symbols[i].detail),
     });
   }
+  helpers.set(file, result);
   return result;
+}
+
+// Only an explicit import into this crate can add a name from a different file.
+// Never convert a homonym found by workspace search into a callable term.
+export function visibleLemmas(graph: Graph, file: Source, at: number, scope: Scope, crate?: string) {
+  const { names, modules, incomplete, bindings } = proofImports(file, crate, at);
+  const skipped = new Set(scope.locals.map(local => local.name));
+  const seen = new Set<string>();
+  const ambiguous = new Set<string>();
+  for (const { name } of file.symbols) {
+    if (seen.has(name) || names.has(name) || modules.has(name)) ambiguous.add(name);
+    seen.add(name);
+  }
+  const visible = (name: string) => !skipped.has(name) && name.startsWith(scope.prefix);
+  const candidates: Lemma[] = signatures(file).filter(item => item.until < at && visible(item.label));
+  const root = file.doc.uri.slice(0, file.doc.uri.lastIndexOf('/proofs/'));
+  for (const { alias, name, path } of bindings) {
+    if (!isName(alias) || !visible(alias) || modules.has(alias)) continue;
+    if (!names.get(alias)?.path) ambiguous.add(alias);
+    const source = graph.files.find(f => f.doc.uri === root + path);
+    if (!source || source === file) continue;
+    const defs = source.symbols.filter(s => s.name === name);
+    if (defs.length > 1) ambiguous.add(alias);
+    for (const item of signatures(source)) {
+      if (item.label !== name || !item.exported) continue;
+      candidates.push({ ...item, label: alias, origin: path.slice(1),
+        application: alias + item.application.slice(name.length) });
+    }
+  }
+  return {
+    eligible: incomplete ? [] : candidates.filter(c => !ambiguous.has(c.label)),
+    inspect: candidates.filter(c => incomplete || ambiguous.has(c.label)).slice(0, 24).map(c => ({
+      uri: c.uri, range: c.range, label: c.label,
+      detail: 'Ambiguous scope · ' + (c.origin ? c.origin + ':' : 'line ') + (c.range.start.line + 1),
+    })),
+  };
 }
 
 export function answerLemmas(graph: Graph, file: Source, at: number): Lemma[] {
   const scope = answerScope(graph, file, at);
-  return scope ? declarations(file, at, scope) : [];
+  return scope ? visibleLemmas(graph, file, at, scope).eligible.slice(0, 24) : [];
 }
 
 export function answerCompletions(graph: Graph, file: Source, at: number): CompletionItem[] {
@@ -208,7 +232,7 @@ export function answerCompletions(graph: Graph, file: Source, at: number): Compl
       add(name, CompletionItemKind.Variable, 'Local ' + kind + (type ? ' : ' + type : ''));
   }
   if (prefix)
-    for (const lemma of declarations(file, at, scope))
+    for (const lemma of visibleLemmas(graph, file, at, scope).eligible.slice(0, 24))
       add(lemma.label, CompletionItemKind.Function, 'Source candidate · ' + lemma.type);
   return items;
 }
