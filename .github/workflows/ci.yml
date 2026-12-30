@@ -19,6 +19,11 @@ jobs:
           node-version: ${{ matrix.node }}
       - run: npm ci --ignore-scripts
       - run: npm test
+      - name: Test the VS Code proof view
+        if: matrix.node == 24
+        run: |
+          npm ci --ignore-scripts --prefix editors/vscode
+          npm test --prefix editors/vscode
       - run: node dist/test/searchCorpus.js --source-only > "$RUNNER_TEMP/search-source.json"
       - run: npm run build:site
       - run: bash tools/install-ci-nvim.sh
