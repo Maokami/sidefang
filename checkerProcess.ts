@@ -18,7 +18,7 @@ async function stopContainer(dir: string) {
 
 export function runChecker(
   file: string, args: string[], dir: string, signal: AbortSignal,
-  options: { timeout: number; maxBuffer: number; env?: NodeJS.ProcessEnv },
+  options: { timeout: number; maxBuffer: number; env?: NodeJS.ProcessEnv; onStdout?: (chunk: string) => void },
 ) {
   return new Promise<Output>((resolve, reject) => {
     if (signal.aborted) return reject(Error('Trial superseded'));
@@ -47,6 +47,10 @@ export function runChecker(
         return resolve({ error, stdout, stderr });
       }
       void stopContainer(dir).then(() => reject(Error(signal.aborted ? 'Trial superseded' : 'Checker timed out')), reject);
+    });
+    const { onStdout } = options;
+    if (onStdout) child.stdout?.on('data', chunk => {
+      if (!force && !signal.aborted && !child.killed) onStdout(chunk);
     });
     const deadline = setTimeout(stop, options.timeout).unref();
     signal.addEventListener('abort', stop, { once: true });

@@ -301,3 +301,86 @@ test('interrupting a warm panel does not schedule a second preparation', async t
   assert((await panel()).timeline);
   assert.deepEqual(calls, ['remaining', 'remaining', 'remaining']);
 });
+
+for (const change of ['proof', 'partial', 'malformed', 'extra', 'oversized', 'logic while building',
+  'logic after export', 'checker', 'dependency', 'other panel', 'explicit', 'verify']) {
+  test('a streamed dependency export followed by ' + change, async t => {
+    const { base, root, dep, service, files } = fixture(t);
+    const calls: string[] = [];
+    const ready = gate();
+    const logic = path.join(base, 'toolchain/root/logic/src/A.antt');
+    const panel = (id = 7, live = true) => service.query(root, files(), 'src/lib.rt', 'repeat', true, 5, id, false, live);
+    t.mock.method(checker, 'runChecker', async (...args: Parameters<typeof checker.runChecker>) => {
+      const [, argv, dir, signal, options] = args;
+      const mode = argv[4];
+      const warm = fs.existsSync(path.join(dir, 'artifacts'));
+      calls.push(mode + (warm ? ':warm' : ':cold'));
+      if (calls.length === 1) {
+        const emit = options.onStdout!;
+        if (change === 'logic while building') fs.appendFileSync(logic, 'updated');
+        const text = change === 'malformed' ? rows.replace('dep.contracts', 'other.contracts') :
+          change === 'partial' ? rows.slice(0, -1) : rows;
+        if (change === 'oversized') {
+          // Canonical base64 over the adapter's decoded limit, inside the wire limit.
+          emit(rows.replace(/\t[^\t]+?\n/, '\t' + 'A'.repeat(16 * 1024 * 1024) + '\n'));
+        } else for (const char of text) emit(char);
+        if (change === 'extra') emit('goal\t1\n');
+        if (change === 'logic after export') fs.appendFileSync(logic, 'new');
+        if (change === 'checker') fs.appendFileSync(path.join(base, 'goal-reader'), 'changed');
+        if (change === 'dependency') fs.appendFileSync(path.join(dep, 'src/lib.rt'), '\n');
+        ready.resolve();
+        await new Promise<void>(done => signal.addEventListener('abort', () => done(), { once: true }));
+        emit('\n');
+        return { error: null, stderr: '', stdout: rows + 'owner\t`repeat`\ngoal\t5\tstale\t1\n' };
+      }
+      if (warm) {
+        assert.equal(options.onStdout, undefined);
+        assert.equal(fs.readFileSync(path.join(dir, 'artifacts/dep.contracts'), 'utf8'), 'dep.contracts');
+      }
+      return { error: null, stderr: '', stdout: mode === 'prepare' ? rows : mode === 'verify' ? 'crate-theorem' : '' };
+    });
+    const first = panel(7, false);
+    await Promise.race([ready.promise, first.then(() => assert.fail('expected a live trial'))]);
+    service.invalidate(true, 'edit');
+    assert.equal((await first).timeline, undefined);
+    if (change === 'verify') {
+      assert((await service.verify(root, files(), 'src/lib.rt')).passed);
+      assert.deepEqual(calls, ['remaining:cold', 'verify:cold']);
+      return;
+    }
+    const after = await panel(change === 'other panel' ? 9 : 7, change !== 'explicit');
+    assert.deepEqual(after.timeline, [], after.status);
+    const expected = change === 'other panel' || change === 'explicit' ? ['remaining:cold'] :
+      change === 'proof' ? ['remaining:warm'] : ['prepare:cold', 'remaining:warm'];
+    assert.deepEqual(calls, ['remaining:cold', ...expected]);
+  });
+}
+
+test('a real checker pipe can stage an export before an edit terminates the process', async t => {
+  const { root, service, files } = fixture(t);
+  const run = checker.runChecker;
+  let calls = 0;
+  t.mock.method(checker, 'runChecker', async (...args: Parameters<typeof run>) => {
+    const [, argv, dir, signal, options] = args;
+    assert.equal(argv[4], 'remaining');
+    if (++calls === 1) {
+      let received = 0;
+      const script = 'process.stdout.write(' + JSON.stringify(rows) + ');setInterval(() => {}, 1000)';
+      return run(process.execPath, ['-e', script], dir, signal, {
+        ...options, timeout: 5000,
+        onStdout(chunk) {
+          options.onStdout!(chunk);
+          received += chunk.length;
+          if (received === rows.length) service.invalidate(true, 'edit');
+        },
+      });
+    }
+    assert.equal(fs.readFileSync(path.join(dir, 'artifacts/dep.rti'), 'utf8'), 'dep.rti');
+    return { error: null, stdout: '', stderr: '' };
+  });
+  const panel = (live: boolean) => service.query(root, files(), 'src/lib.rt', 'repeat', true, 5, 7, false, live);
+  assert.match((await panel(false)).status, /superseded/);
+  const latest = await panel(true);
+  assert.deepEqual(latest.timeline, [], latest.status);
+  assert.equal(calls, 2);
+});
