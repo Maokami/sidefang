@@ -6,7 +6,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { configureEnvironment, crateIndex, holeAt } from '../analysis';
 import { answerScope, visibleLemmas } from '../answerScope';
-import { rankLemmas } from '../proofSearch';
+import { suggestionsAt } from '../suggestions';
+import { readReceipt } from '../receipt';
 import { cursor, SavedQueries } from '../savedQueries';
 import { pin } from '../research/agent-bench/bench';
 import { stats } from './savedLatency';
@@ -15,6 +16,10 @@ const cases = [
   ['arithmetic', 'quadratic', 'three_is_a_byte'],
   ['recursion', 'set/tree', 'same_keys known.args.key (ap keys known.in-None.is)'],
   ['loop', 'inputs/echo', 'is_empty now.bytes.now omega'],
+  ['effect', 'ended', 'any_call _ _'],
+  ['projection', 'inputs/variable', 'at_zero known.in-Some.field-0.now _ known.element-value.is'],
+  ['file-io', 'reopen', 'starts'],
+  ['record', 'steps', 'halves _'],
 ];
 
 function exportFixtures(dir: string) {
@@ -28,6 +33,27 @@ function exportFixtures(dir: string) {
   assert.equal(fs.readlinkSync(tree), '../../../../../' + target);
   fs.unlinkSync(tree);
   fs.writeFileSync(tree, git('cat-file', 'blob', pin + ':rattle/' + target), { flag: 'wx' });
+}
+
+async function replayRepair(root: string, proof: string, text: string, started: number) {
+  const copy = fs.mkdtempSync(path.join(path.dirname(root), 'replay-'));
+  fs.cpSync(root, copy, { recursive: true });
+  fs.writeFileSync(path.join(copy, proof), text);
+  const saved = new SavedQueries(copy, { retainWorker: false });
+  const replay = new SavedQueries(copy, { retainWorker: false });
+  try {
+    const { body } = await saved.check({ command: 'verify', receipt: true });
+    assert.equal(body.verified, true, String(body.message));
+    const verifiedMs = Math.round(performance.now() - started);
+    const checked = await replay.check({ command: 'verify', replay: readReceipt(body) });
+    assert.equal(checked.body.replayed, true, String(checked.body.message));
+    assert.deepEqual(checked.body.receipt, body.receipt);
+    return { verifiedMs, replayedMs: Math.round(performance.now() - started) };
+  } finally {
+    saved.dispose();
+    replay.dispose();
+    fs.rmSync(copy, { recursive: true, force: true });
+  }
 }
 
 async function measure(root: string, task: string, reference: string) {
@@ -52,11 +78,17 @@ async function measure(root: string, task: string, reference: string) {
     assert.equal(report.file, proof);
     const hole = holeAt(point.file, point.position, [report.diagnostic]);
     assert(hole && point.file.doc.getText(hole) === '?probe');
+    const suggestions = await api.query({ command: 'suggest', file: location, revision });
+    assert.equal(suggestions.body.status, 'suggestions', String(suggestions.body.message));
+    assert.equal(suggestions.body.verified, undefined);
+    const context = await api.query({ command: 'context', file: location, revision });
+    const generated = Array.isArray(context.body.goals) && context.body.goals.length === 1
+      ? context.body.goals[0] : undefined;
     function search() {
       const scope = answerScope(graph, point.file, at);
       assert(scope);
       const { eligible } = visibleLemmas(graph, point.file, at, scope, String(body.crate));
-      const ranked = rankLemmas(eligible, scope.locals, report.diagnostic.message);
+      const ranked = suggestionsAt(graph, point.file, at, String(body.crate), report.diagnostic.message, generated)!.helpers;
       return { eligible, ranked };
     }
     const start = performance.now();
@@ -71,22 +103,44 @@ async function measure(root: string, task: string, reference: string) {
     }
     const position = (rows: { label: string }[]) =>
       rows.findIndex(r => r.label === reference.split(' ')[0]) + 1 || null;
+    assert.deepEqual(suggestions.body.helpers, ranked.slice(0, 16));
     const top = ranked.slice(0, 3);
     const hints = top.map(r => r.application);
     const arithmeticTrials = top.flatMap(r => r.arithmeticTrial ? [r.arithmeticTrial] : []);
+    const compositionTrials = top.flatMap(r => r.compositionTrial ? [r.compositionTrial] : []);
+    const proposed = new Set(top.flatMap(r => [r.application, r.arithmeticTrial, r.compositionTrial]
+      .filter((t): t is string => !!t)));
     const attempts = [];
-    for (const term of new Set([...hints, ...arithmeticTrials, reference])) {
-      const { body } = await api.check({ command: 'try', file: location, term }, revision);
-      assert.equal(body.scope, 'temporary', String(body.message));
-      assert.equal(body.verified, undefined);
-      assert(body.status === 'passed' || body.status === 'rejected', String(body.message));
+    let repair: { term: string; verifiedMs: number; replayedMs: number } | undefined;
+    let token: string | undefined = revision;
+    for (const term of new Set([...proposed, reference])) {
+      if (!token) {
+        // Checking a separate copy twice can outlast the original session's idle limit.
+        assert.equal(fs.readFileSync(file, 'utf8'), masked);
+        const current = await api.query({ command: 'goals', file: location, remaining: true });
+        assert(current.revision && current.body.detached === false);
+        assert.deepEqual(current.body.diagnostics, body.diagnostics);
+        token = current.revision;
+      }
+      const trial = await api.check({ command: 'try', file: location, term }, token);
+      const result = trial.body;
+      assert.equal(result.scope, 'temporary', JSON.stringify({ task, term, status: result.status, message: result.message }));
+      assert.equal(result.verified, undefined);
+      assert(result.status === 'passed' || result.status === 'rejected', String(result.message));
       assert.equal(fs.readFileSync(file, 'utf8'), masked);
-      if (term === reference) assert.equal(body.status, 'passed', String(body.message));
-      attempts.push({ term, status: body.status, template: hints.includes(term),
-        arithmeticTrial: arithmeticTrials.includes(term), reference: term === reference });
+      if (term === reference) assert.equal(result.status, 'passed', String(result.message));
+      if (!repair && process.env.SIDEFANG_LEMMA_REPLAY === '1' && proposed.has(term) && result.status === 'passed') {
+        const saved = masked.slice(0, at) + term + masked.slice(at + '?probe'.length);
+        repair = { term, ...await replayRepair(root, proof, saved, started) };
+        token = undefined;
+      }
+      attempts.push({ term, status: result.status, template: hints.includes(term),
+        arithmeticTrial: arithmeticTrials.includes(term), compositionTrial: compositionTrials.includes(term),
+        reference: term === reference });
     }
     return { task, diagnosticMs, count: eligible.length, bySource: position(eligible), byRank: position(ranked),
-      firstMs: +firstMs.toFixed(3), warm: stats(samples), hints, arithmeticTrials, attempts };
+      firstMs: +firstMs.toFixed(3), warm: stats(samples), hints, arithmeticTrials, compositionTrials,
+      attempts, repair, elapsedMs: Math.round(performance.now() - started) };
   } finally {
     api.dispose();
   }
@@ -99,7 +153,10 @@ async function main() {
     process.env.SIDEFANG_WORKSPACE = fs.realpathSync(path.join(dir, 'rattle'));
     configureEnvironment();
     assert(process.env.PROOFLINE_TOOLCHAIN);
+    const selected = process.argv.slice(2);
+    assert(selected.every(id => cases.some(([task]) => task === id)), 'Unknown case');
     for (const [task, folder, answer] of cases) {
+      if (selected.length && !selected.includes(task)) continue;
       const root = path.join(process.env.SIDEFANG_WORKSPACE, 'tests/programs', folder);
       console.log(JSON.stringify(await measure(root, task, answer)));
     }
