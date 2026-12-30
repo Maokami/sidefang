@@ -108,3 +108,33 @@ test('clause patterns and implicit binders never become extra trial arguments', 
   assert.deepEqual(items.map(item => item.application), ['lemma h _', 'direct']);
   assert.equal(items[0].rank, 5);
 });
+
+test('nested imports cannot escape into a later top-level answer', () => {
+  const prior = [
+    'mod Private where',
+    '  from Rattle.demo.crate.proofs.A use build as hidden',
+    '',
+    'from Rattle.demo.crate.proofs.A use other,',
+    '  build as visible',
+  ];
+  const { items } = probe(prior, 'Done', 'λ h. ?answer', { A: 'pub build : Done\nbuild = proof' });
+  assert.deepEqual(items.map(item => item.label), ['visible']);
+});
+
+test('an import following a helper does not become part of its equations', () => {
+  const prior = ['pub local : Done', 'local = proof', 'from Rattle.demo.crate.proofs.A use build'];
+  const { items } = probe(prior, 'Done', 'λ h. ?answer', { A: 'pub build : Done\nbuild = proof' });
+  assert.deepEqual(items.map(item => item.label), ['local', 'build']);
+});
+
+test('duplicate exports stay inspection-only across many aliases, even with one usable equation', () => {
+  const aliases = Array.from({ length: 300 }, (_, i) => 'build as m' + i);
+  const prior = ['from Rattle.demo.crate.proofs.A use ' + aliases.join(', ')];
+  const declaration = 'pub build : Done\nbuild = proof\n';
+  for (const A of [declaration.repeat(300), declaration + 'pub build : Done\nbuild = ?']) {
+    const { items, inspect } = probe(prior, 'Done', 'λ h. ?answer', { A });
+    assert.deepEqual(items, []);
+    assert.equal(inspect.length, 24);
+    assert(inspect.every(item => !('application' in item)));
+  }
+});

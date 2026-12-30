@@ -74,7 +74,8 @@ export function proofImports(file: Source, activeCrate?: string, before?: number
     } else if (original === '*' || original === '..') {
       incomplete = true;
     } else {
-      if (path) bindings.push({ alias: name, name: original, path });
+      // Without a module scope stack, an indented import can block a hint but never supply one.
+      if (path && 'topLevel' in entry && entry.topLevel) bindings.push({ alias: name, name: original, path });
       names.set(name, names.has(name) ? { name: original } : { name: original, path, module });
     }
   }

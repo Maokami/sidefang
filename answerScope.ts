@@ -132,15 +132,25 @@ export function answerScope(graph: Graph, file: Source, at: number): Scope | und
   return { locals: [...visible.values()], prefix };
 }
 
-type IndexedLemma = Lemma & { until: number; exported: boolean };
-const helpers = new WeakMap<Source, IndexedLemma[]>();
+type IndexedLemma = Lemma & { until: number };
+type HelperIndex = {
+  local: IndexedLemma[];
+  published: Map<string, IndexedLemma[]>;
+  duplicates: Set<string>;
+};
+const helpers = new WeakMap<Source, HelperIndex>();
 
 function signatures(file: Source) {
   const cached = helpers.get(file);
   if (cached) return cached;
-  const result: IndexedLemma[] = [];
+  const local: IndexedLemma[] = [];
+  const published = new Map<string, IndexedLemma[]>();
+  const seen = new Set<string>();
+  const duplicates = new Set<string>();
   for (let i = file.symbols.length - 1; i >= 0; i--) {
     const { name, kind, selectionRange: range, range: line } = file.symbols[i];
+    if (seen.has(name)) duplicates.add(name);
+    seen.add(name);
     if (
       kind !== SymbolKind.Function ||
       !isName(name) ||
@@ -150,7 +160,8 @@ function signatures(file: Source) {
     const start = file.doc.offsetAt(range.start);
     const next = file.symbols[i + 1];
     const end = next ? file.doc.offsetAt({ line: next.selectionRange.start.line, character: 0 }) : file.text.length;
-    const source = file.text.slice(start + name.length, end);
+    const source = file.text.slice(start + name.length, end)
+      .split(/\n(?=(?:(?:pub|unfoldable|instance|private)[ \t]+)*(?:from|use)\s)/, 1)[0];
     const signature = /^[ \t]*(?:\{[^}\n]*\}[ \t]*)?:[ \t]*(?:\r?\n[ \t]+)?([^\n]+(?:\n[ \t]+[^\n]+)*)/.exec(
       source,
     );
@@ -162,11 +173,16 @@ function signatures(file: Source) {
     const equations = rest.split(/\n(?=\S)/);
     if (equations.some(line => !line.startsWith(name + ' ') || !/^[^=\n]*=\s*\S/.test(line))) continue;
     const template = lemmaTemplate(name, type);
-    if (template) result.push({
-      label: name, type, ...template, uri: file.doc.uri, range, until: end,
-      exported: /^(?:(?:abbrev|unfoldable|instance)\s+)*pub\s+/.test(file.symbols[i].detail),
-    });
+    if (!template) continue;
+    const item = { label: name, type, ...template, uri: file.doc.uri, range, until: end };
+    local.push(item);
+    if (/^(?:(?:abbrev|unfoldable|instance)\s+)*pub\s+/.test(file.symbols[i].detail)) {
+      const entries = published.get(name) ?? [];
+      entries.push(item);
+      published.set(name, entries);
+    }
   }
+  const result = { local, published, duplicates };
   helpers.set(file, result);
   return result;
 }
@@ -176,35 +192,49 @@ function signatures(file: Source) {
 export function visibleLemmas(graph: Graph, file: Source, at: number, scope: Scope, crate?: string) {
   const { names, modules, incomplete, bindings } = proofImports(file, crate, at);
   const skipped = new Set(scope.locals.map(local => local.name));
-  const seen = new Set<string>();
-  const ambiguous = new Set<string>();
-  for (const { name } of file.symbols) {
-    if (seen.has(name) || names.has(name) || modules.has(name)) ambiguous.add(name);
-    seen.add(name);
-  }
+  const { local, duplicates } = signatures(file);
   const visible = (name: string) => !skipped.has(name) && name.startsWith(scope.prefix);
-  const candidates: Lemma[] = signatures(file).filter(item => item.until < at && visible(item.label));
+  const eligible: Lemma[] = [];
+  const inspect: (Location & { label: string; detail: string })[] = [];
+  function ambiguous(item: Lemma, label: string, origin?: string) {
+    if (inspect.length >= 24) return;
+    inspect.push({
+      uri: item.uri, range: item.range, label,
+      detail: 'Ambiguous scope · ' + (origin ? origin + ':' : 'line ') + (item.range.start.line + 1),
+    });
+  }
+  for (const item of local) {
+    const name = item.label;
+    if (item.until >= at || !visible(name)) continue;
+    if (incomplete || duplicates.has(name) || names.has(name) || modules.has(name))
+      ambiguous(item, name);
+    else eligible.push(item);
+  }
+  if (!bindings.length) return { eligible, inspect };
   const root = file.doc.uri.slice(0, file.doc.uri.lastIndexOf('/proofs/'));
+  const files = new Map(graph.files.map(f => [f.doc.uri, f]));
+  const declared = new Set(file.symbols.map(s => s.name));
   for (const { alias, name, path } of bindings) {
     if (!isName(alias) || !visible(alias) || modules.has(alias)) continue;
-    if (!names.get(alias)?.path) ambiguous.add(alias);
-    const source = graph.files.find(f => f.doc.uri === root + path);
+    const source = files.get(root + path);
     if (!source || source === file) continue;
-    const defs = source.symbols.filter(s => s.name === name);
-    if (defs.length > 1) ambiguous.add(alias);
-    for (const item of signatures(source)) {
-      if (item.label !== name || !item.exported) continue;
-      candidates.push({ ...item, label: alias, origin: path.slice(1),
-        application: alias + item.application.slice(name.length) });
+    const index = signatures(source);
+    const entries = index.published.get(name);
+    if (!entries) continue;
+    if (incomplete || declared.has(alias) || !names.get(alias)?.path || index.duplicates.has(name)) {
+      for (const item of entries) {
+        if (inspect.length >= 24) break;
+        ambiguous(item, alias, path.slice(1));
+      }
+      continue;
     }
+    const item = entries[0];
+    eligible.push({
+      ...item, label: alias, origin: path.slice(1),
+      application: alias + item.application.slice(name.length),
+    });
   }
-  return {
-    eligible: incomplete ? [] : candidates.filter(c => !ambiguous.has(c.label)),
-    inspect: candidates.filter(c => incomplete || ambiguous.has(c.label)).slice(0, 24).map(c => ({
-      uri: c.uri, range: c.range, label: c.label,
-      detail: 'Ambiguous scope · ' + (c.origin ? c.origin + ':' : 'line ') + (c.range.start.line + 1),
-    })),
-  };
+  return { eligible, inspect };
 }
 
 export function answerLemmas(graph: Graph, file: Source, at: number): Lemma[] {
