@@ -94,7 +94,8 @@ const runner = path.join(__dirname, '../tools/run-trial-worker.sh');
 
 // `toolchainId` covers the release and the opt-in worker build.
 export type Trial = {
-  root: string; toolchain: string; toolchainId: string; data: Map<string, string>; args: string[]; signal: AbortSignal; live?: boolean;
+  root: string; toolchain: string; toolchainId: string; data: Map<string, string>; args: string[]; signal: AbortSignal;
+  startup?: 'wait' | 'overlap' | 'foreground';
 };
 
 // A single file and fixed hole lines. Any other difference needs a fresh trial.
@@ -388,14 +389,12 @@ export class HeldTrial {
       await this.drop();
       return cold();
     }
+    const startup = trial.startup ?? 'wait';
     const suits = this.session?.suits(build, trial);
     if (this.session && suits === 'other') await this.drop();
     if (this.session && suits === 'yes') {
       const session = this.session;
-      // Live editing must not block on a lengthy cold bootstrap. The ordinary
-      // checker owns its own private snapshot and cancellation signal. A user
-      // request or benchmark can still wait explicitly for the first frame.
-      if (trial.live && session.booting) return cold();
+      if (session.booting && startup !== 'wait') return cold();
       await started(session.ready, trial.signal);
       let reply: HeldReply | undefined;
       try {
@@ -412,7 +411,8 @@ export class HeldTrial {
     }
     const control = cold();
     if (this.session || trial.signal.aborted) return control;
-    const predicted = hint(trial.data);
+    // Keep the editor's first ordinary diagnostic clear of speculative compiler work.
+    const predicted = startup === 'foreground' ? undefined : hint(trial.data);
     let file: string | undefined;
     if (predicted && supports(build, predicted.count)) file = predicted.file;
     else {

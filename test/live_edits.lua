@@ -9,7 +9,7 @@ local function run()
   assert(vim.wait(10000, function() return vim.fn.exists(':RattleGoals') == 2 end))
   local info = require('sidefang.info')
   local last = 0
-  local function inspect(binder, check, automatic)
+  local function inspect(binder, automatic)
     local row, n = disk[70]:gsub('λ known%. .*;', 'λ ' .. binder .. '. ?answer;')
     assert(n == 1)
     api.nvim_buf_set_lines(buf, 69, 70, true, { row })
@@ -34,13 +34,23 @@ local function run()
     end, 5)
     assert(ok, vim.inspect(result and { result.status, result.worker, result.revision }))
     last = result.revision
-    assert(not result.reused and (result.held and result.held.check) == check, vim.inspect(result))
+    assert(not result.reused, vim.inspect(result))
+    local check = result.held and result.held.check
     assert(#api.nvim_buf_get_extmarks(buf, api.nvim_create_namespace('sidefang.theorem'), 0, -1, {}) == 0)
     print(('Sidefang %s revision %d worker %s %.1f ms'):format(binder, last, check or 'cold', (now() - start) / 1e6))
+    return result
   end
-  inspect('known')
-  inspect('prior', 2)
-  for i = 1, tonumber(vim.env.SIDEFANG_LIVE_SAMPLES or '3') do inspect('π' .. i, i + 2, true) end
+  assert(not inspect('known').held)
+  local second = inspect('prior')
+  if not second.held then
+    dofile('test/worker_ready.lua')(second)
+    second = inspect('primed')
+  end
+  assert(second.held and second.held.check == 2, vim.inspect(second.held))
+  for i = 1, tonumber(vim.env.SIDEFANG_LIVE_SAMPLES or '3') do
+    local edited = inspect('π' .. i, true)
+    assert(edited.held and edited.held.check == i + 2, vim.inspect(edited.held))
+  end
   assert(vim.deep_equal(disk, vim.fn.readfile(path)))
 end
 local ok, err = xpcall(run, debug.traceback)

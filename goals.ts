@@ -292,7 +292,8 @@ export class ProofGoals {
         if (mode !== 'remaining' || detached)
           return this.held.booting ? this.held.yield().then(cold) : cold();
         const toolchainId = toolchainIdentity(toolchain);
-        return this.held.run({ root, toolchain, toolchainId, data: trialData, args: options, signal, live }, cold);
+        const startup = panel !== undefined ? 'foreground' : live ? 'overlap' : 'wait';
+        return this.held.run({ root, toolchain, toolchainId, data: trialData, args: options, signal, startup }, cold);
       });
       void trial.catch(() => {
         if (this.cache.get(key) === trial) this.cache.delete(key);

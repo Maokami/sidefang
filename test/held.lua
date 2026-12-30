@@ -35,6 +35,7 @@ local function check()
     print('Sidefang', binder, 'revision', last, 'worker', check_number or 'fresh')
   end
   inspect('known')
+  dofile('test/worker_ready.lua')(info.panel().result)
   inspect('prior', 2)
   inspect('π', 3)
   assert(vim.deep_equal(disk, vim.fn.readfile(file)))

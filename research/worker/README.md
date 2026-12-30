@@ -3,7 +3,7 @@
 This experimental checker is specific to [Rattle 3237c1496](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56).
 It reports up to eight open answers in the selected trial. See [ADR 0011](../../docs/adr/0011-held-trial.md) for when to fall back to an ordinary trial.
 
-[ADR 0017](../../docs/adr/0017-grouped-trials.md) describes startup and the admission rule. For one likely module the first ordinary trial and worker can run at the same time. Allow memory for both. Only an exact comparison with the ordinary diagnostics can enable reuse. The editor can return the ordinary result before the worker is ready.
+[ADR 0017](../../docs/adr/0017-grouped-trials.md) describes startup and the admission rule. A Neovim panel waits for the first ordinary trial to confirm eligible holes before starting the worker. A later edit can run alongside startup. Other clients may overlap the first trial with worker startup. Allow memory for both. Only an exact comparison with the ordinary diagnostics can enable reuse. The editor can return the ordinary result before the worker is ready.
 
 ## Build and compare
 
@@ -45,7 +45,7 @@ goals and diagnostics, and verifies the absence of a theorem sign.
 
 With a configured worker and the pinned suite environment, run `node dist/tools/bench-held.js --live`. Add `vec/app` or `separate/c` to select one project. The benchmark sends five distinct texts through ordinary trials and repeats them in one editor session. It compares the complete published diagnostics and returned issues for each text. These are LSP timings and exclude editor debounce and rendering.
 
-- The first open hole starts the private worker after an ordinary trial.
+- This LSP benchmark omits the panel ID, so the first open hole can start the private worker alongside the ordinary trial.
 - A binder edit during startup takes the ordinary path in its own private snapshot. It can still take seconds. The two processes may overlap during startup, so budget for both containers.
 - The benchmark polls the cached result every 250 ms until the worker is ready. `readyObservedMs` measures from the first ordinary diagnostic to observed readiness, including the intervening edit. It can exceed the actual bootstrap time.
 - A Unicode edit takes the warm path. Parenthesizing the hole requires a fresh trial. Restoring a supported shape uses the same worker with a consecutive sequence number.
@@ -56,7 +56,7 @@ For the longer single-hole comparison run `node dist/tools/bench-held.js 30` sep
 
 ### Editor protocol
 
-In a `proofline/goals` request with `remaining: true`, use `live: true` for an automatic proof edit. A cursor-only request with `cachedOnly: true` may join the selected owner's pending check or read its completed result. A cache miss has `cachedMiss: true` and cannot start a checker or driver. The `worker` field describes availability (`disabled`, `starting`, `ready`, `unavailable`, `unsupported`). Only `held` identifies results produced by the worker. Explicit verification and candidate checks use a separate, fresh snapshot.
+For `proofline/goals` with `remaining: true`, a numeric `panel` ID gives manual and automatic checks priority over worker startup. Without a panel, set `live: true` to use an ordinary check during startup. Omit both to wait for a starting worker on the next compatible edit. A cursor-only request with `cachedOnly: true` may join the selected owner's pending check or read its completed result. A cache miss has `cachedMiss: true` and cannot start a checker or driver. The `worker` field describes availability (`disabled`, `starting`, `ready`, `unavailable`, `unsupported`). Only `held` identifies results produced by the worker. Explicit verification and candidate checks use a separate, fresh snapshot.
 
 A trial selected with `--only` replaces that owner's diagnostics. The server keeps up to eight owners within the same strict revision. Identical diagnostics from different owners appear once. Overlapping claims block candidate application. An input change expires all reports. The limit on owner reports is independent of the number of holes in a retained trial.
 

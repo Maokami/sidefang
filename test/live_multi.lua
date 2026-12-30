@@ -58,6 +58,7 @@ local function run()
   end
   edit(2, 'known')
   inspect(1, 'known')
+  dofile('test/worker_ready.lua')(info.panel().result)
   inspect(2, 'prior', 2)
   for i = 1, tonumber(vim.env.SIDEFANG_LIVE_SAMPLES or '3') do inspect(2 - i % 2, 'π' .. i, i + 2, true) end
   assert(vim.bo[buf].modified and vim.deep_equal(disk, vim.fn.readfile(path)))
