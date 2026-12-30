@@ -6,6 +6,14 @@ Start at a Rattle operation. Read its contract and the obligation the compiler g
 
 ## Current work
 
+[Time to verified change](https://github.com/Maokami/sidefang/issues/124) follows one edit through diagnosis, correction, review, saved verification and independent replay. Include tool startup, failed attempts and human help. Keep every stale result out of the current view.
+
+- [First use](https://github.com/Maokami/sidefang/milestone/15) starts with a [local setup check](first-check.md). Reproduce a first proof on macOS and Linux. Test compiler compatibility in parallel. Keep VS Code distribution behind the onboarding checks.
+- [Measured changes](https://github.com/Maokami/sidefang/milestone/16) cover editor feedback, an [interactive paired pilot](../research/agent-bench/engine-pilot.md) and a protected Rattle function body.
+- [Proof repair](https://github.com/Maokami/sidefang/milestone/17) extends to AnTT declarations, lemma arguments and repairing a proof after its contract changes.
+
+## Foundations and milestones
+
 [The first matched restoration experiment](../research/agent-bench/study.md) tested whether supplied facts help a solver answer one hole. [Saved edit measurements](research/saved-startup.md) track how long the first diagnostic and later checks take. Both are part of [the self-development cycle](https://github.com/Maokami/sidefang/issues/106).
 
 | Milestone | Work and acceptance criteria |
