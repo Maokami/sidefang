@@ -98,6 +98,16 @@ stale-review s t allowed = grind_qf
 pub wrong-scope : (r t : Bool) → ¬ (CurrentReview r false t)
 wrong-scope r t allowed = grind_qf
 
+-- Only a complete scan with a single compatible binding may supply a name.
+abbrev pub UniqueArgument : ℕ → Bool → Type 0
+UniqueArgument count uncertain = (count ≡ 1) × (uncertain ≡ false)
+
+pub uncertain-argument : (count : ℕ) → ¬ (UniqueArgument count true)
+uncertain-argument count available = grind_qf available.1
+
+pub ambiguous-argument : (count : ℕ) (u : Bool) → 1 < count → ¬ (UniqueArgument count u)
+ambiguous-argument count u many available = omega available.0
+
 abbrev pub lemma_rank : Bool → Bool → Bool → ℕ
 lemma_rank shape head argument =
   cond shape (cond argument 5 4) (cond head (cond argument 3 2) (cond argument 1 0))

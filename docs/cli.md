@@ -1,5 +1,7 @@
 # Sidefang CLI preview
 
+[Check your first saved proof](first-check.md) · [한국어로 따라 하기](first-check.ko.md)
+
 Use one process per request from a terminal or an agent. No service, account, model, or editor session is required. The CLI reads **saved files**. Save your editor changes before comparing results. It cannot apply an edit.
 
 Build from a Sidefang checkout with Node 20 or later. Install [the local compiler tools](guide.md#compiler-goals) and [a matching driver](design.md#compiler-session) for operations. Set `SIDEFANG_TOOLCHAIN`, `SIDEFANG_WORKSPACE` and `SIDEFANG_DRIVER` in the shell. On macOS also set `SIDEFANG_LINUX_BINARY` and start Docker. Use an absolute workspace root containing your crate and its dependencies, and trust only local executables you installed. The CLI never installs tools or pulls images.
@@ -31,6 +33,7 @@ Every analysis invocation prints one [versioned JSON object](../schema/cli-v1.js
 | Command | Result and limits |
 | --- | --- |
 | `doctor` | Reports local tool files and availability of a Docker client. Driver fields are optional. The optional held trial and local application checkers show `disabled`, `incomplete` or `manifest-present`. Presence does not establish compatibility or a running worker. It does not start a container or test image availability. |
+| `doctor --crate DIR` | Read-only [preflight](first-check.md). Checks the workspace, literal BUILD and saved receipt inputs against the pinned toolchain. Inspect `blockers` on exit 2. Exit 0 means compatible local inputs only. No compiler or Docker process runs. |
 | `dashboard` | Inventories saved `proofs/` sources without running a checker. Counts include all possible holes, unresolved links and answer declarations. The first 500 rows include relative paths, UTF-16 ranges and a one-based `cursor` for the next command. The CLI has no live hole reports. An empty inventory does not certify a crate. |
 | `goals` | Reports obligations on the line or for one answer, including unlocated goals when returned by the trial. `focus` contains names selected by the cursor. A line can contain more goals than the selected operation. |
 | `context` | Restricts output to the focused observations. Includes the claim, compiler facts, givens and hints. A single call can have two goals. `--goal NAME` filters in the current request only. Compare `filter.before` and `filter.matched` when reading a filtered result. |

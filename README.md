@@ -50,6 +50,8 @@ npm run demo
 2. Press `Ctrl-O` to return. Use `\?` for shortcuts or `\` then Space for actions.
 3. Quit with `:qa`. To use Sidefang in your own setup, follow the [installation guide](docs/guide.md#install).
 
+To check Sidefang’s own engine from a terminal, follow [your first saved verification](docs/first-check.md) or [한국어 안내](docs/first-check.ko.md). On main, `bin/sidefang doctor --crate engine` checks the saved inputs and local setup without starting a compiler.
+
 ## Review a proof with an agent
 
 Suppose an agent changes a proof and verification passes. Did the proof improve, or did the contract get weaker? [Configure the CLI](docs/cli.md), then compare two saved crate directories and inspect the changed assumptions and answer fields. The comparison can report gaps in coverage. Read the source diff as well.

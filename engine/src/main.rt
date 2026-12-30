@@ -208,6 +208,25 @@ pub fn review_matches(revision: bool, scope: bool, tool: bool) -> bool
     revision && scope && tool
 }
 
+// Count compatible locals. An unreadable alternative prevents a unique choice.
+#[total]
+pub fn argument_choice(count: usize, uncertain: bool) -> u8
+    ensures missing { result ≡ 0 ↔ (count ≡ 0) × (uncertain ≡ false) }
+    ensures unique { result ≡ 1 ↔ specs.UniqueArgument count uncertain }
+    ensures ambiguous { result ≡ 2 ↔ 1 < count }
+    ensures incomplete { result ≡ 3 ↔ (count ≤ 1) × (uncertain ≡ true) }
+    ensures bounded { result ≤ 3 }
+{
+    if count > 1 { return 2; }
+    if uncertain { return 3; }
+    if count == 1 { 1 } else { 0 }
+}
+
+fn argument(text: &str) -> Option<u8> {
+    let (count, uncertain) = text.split_once('\t')?;
+    Some(argument_choice(count.parse::<usize>().ok()?, flag(uncertain)?))
+}
+
 // Only orders source hints. No rank confers evidence of a successful check.
 #[total]
 pub fn lemma_rank(shape: bool, head: bool, argument: bool) -> u8
@@ -566,6 +585,10 @@ fn answer(line: &str) {
         if line == "@bundle" { println!("fresh"); } else { println!("0"); }
         return;
     };
+    if query == "@argument" {
+        if let Some(state) = argument(candidates) { println!("{state}"); } else { println!("invalid"); }
+        return;
+    }
     if query == "@bundle" {
         if let Some(true) = bundle(candidates) { println!("reuse"); } else { println!("fresh"); }
         return;

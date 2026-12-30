@@ -19,6 +19,18 @@ For example, a helper with type `(bytes : List ℕ) → length bytes ≤ 0 → b
 
 The host sends three Boolean features to [Rattle](../../engine/src/main.rt). A matching conclusion shape ranks above a shared head, which ranks above an unrelated declaration. A matching available argument breaks ties in each group. Within a tie the menu keeps source order starting from the nearest earlier local declaration. [AnTT](../../engine/specs/Lib.antt) checks the rank rule and the two preference properties. [Parity](../../tools/parity.ts) exercises all eight combinations in native code and Wasm. These checks cover ordering given the supplied features. Parsing, name resolution, data freshness and the usefulness of a suggestion require separate evidence.
 
+### Why an argument is blank
+
+A goal such as `Box T` can determine the implicit `A` in `{A : Type 0} → A → Box A`. A sole visible `h : T` then supplies the explicit argument. A missing or duplicate type for a second possible binding leaves the slot open. Bindings from a closed scope are excluded.
+
+| Detail | Meaning |
+| --- | --- |
+| `no match` | None of the classified locals matches this parameter. |
+| `ambiguous` | At least two locals match. Further evidence cannot make the choice unique. |
+| `incomplete` | A relevant type could not be classified and at most one known local matches. |
+
+The [Rattle rule](../../engine/src/main.rt#L211) accepts a unique choice exactly when the count is one and uncertainty is false. The host stops at the second match and loads the six possible decisions from Wasm in one batch. Types, binder visibility and capture consistency are observations of the host. The checker determines whether the whole application works. [Two builders](../../research/agent-bench/engine-pilot.md) implemented this rule independently.
+
 ## Three masked expressions
 
 This small retrieval test extends [#109](https://github.com/Maokami/sidefang/issues/109). It uses different upstream projects from the worked examples and the [agent study](../../research/agent-bench/study.md). Each full proof contains a call to a helper. The harness replaces the selected subexpression with one hole, obtains its real diagnostic and ranks the available declarations. The gold label is the helper the upstream author used. It need not be the only suitable helper. There are no model calls.
@@ -42,6 +54,10 @@ The harness also submitted each of the first three templates per case, or all of
 | Loop | `is_empty _ _` | Rejected | `is_empty now.bytes.now omega` |
 
 This distinction matters when reading a menu or consuming `proofline/suggestions`. The field `evidence: "source"` describes an inferred hint. A high rank cannot authorize a replacement, provide a missing argument or establish a theorem.
+
+### Argument-choice regression run
+
+A run with the [new choice rule](https://github.com/Maokami/sidefang/issues/126) on the same three cases reproduced the three first-place results and 1/8 accepted templates. All three reference applications still passed. Warm p95 across 100 searches per case was 1.23 ms for arithmetic, 2.87 ms for recursion and 0.70 ms for the loop. First diagnostics took 10.00, 8.21 and 7.85 seconds respectively. Host load varied. The added implicit-type and ambiguity cases are [unit tests](../../test/lemmaHints.test.ts). The three compiler examples give no evidence that more templates pass as written.
 
 ### Reproduce
 

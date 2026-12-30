@@ -104,6 +104,24 @@ export function reviewMatches(sameRevision: boolean, sameScope: boolean, sameToo
   return batch([['@review', ...flags]])[0] === 'allow';
 }
 
+const argumentStates = ['missing', 'unique', 'ambiguous', 'incomplete'] as const;
+
+type ArgumentState = typeof argumentStates[number];
+let argumentTable: ArgumentState[] | undefined;
+
+// The search stops at the second match. Load all six decisions from the
+// bundled engine in one call, including scans with incomplete evidence.
+export function argumentChoice(count: number, uncertain: boolean): ArgumentState {
+  if (!Number.isInteger(count) || count < 0 || count > 2 || typeof uncertain !== 'boolean')
+    throw Error('Invalid argument evidence');
+  argumentTable ??= batch(['0', '1', '2'].flatMap(n =>
+    [['@argument', n, '0'], ['@argument', n, '1']])).map(raw => {
+      if (!/^[0-3]$/.test(raw)) throw Error('Invalid argument choice');
+      return argumentStates[Number(raw)];
+    });
+  return argumentTable[2 * count + Number(uncertain)];
+}
+
 export function lemmaRanks(rows: { shape: boolean; head: boolean; argument: boolean }[]) {
   return batch(rows.map(({ shape, head, argument }) =>
     ['@rank', ...[shape, head, argument].map(value => value === true ? '1' : '0')])).map(raw => {

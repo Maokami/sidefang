@@ -1,6 +1,6 @@
 # Can an agent repair a proof without changing the contract?
 
-[Issue #109](https://github.com/Maokami/sidefang/issues/109) · [Held-out trials](https://github.com/Maokami/sidefang/issues/110) · [Evidence boundaries](../../docs/adr/0019-shared-review.md)
+[Interactive engine pilot](engine-pilot.md) · [Issue #109](https://github.com/Maokami/sidefang/issues/109) · [Held-out trials](https://github.com/Maokami/sidefang/issues/110) · [Evidence boundaries](../../docs/adr/0019-shared-review.md)
 
 This local harness exports one public restoration task and independently scores saved submissions. It runs no model. The public task tests the measurement procedure. A success on it says nothing about acceleration or generalization.
 

@@ -1,7 +1,7 @@
 import { SymbolKind, type Location } from 'vscode-languageserver/node';
 import type { Graph } from './navigation';
 import type { Binding, Lemma } from './answerScope';
-import { lemmaRanks } from './engine/host';
+import { argumentChoice, lemmaRanks } from './engine/host';
 
 type Candidate = Location & { label: string; detail: string };
 type Term = { head: string; args: Term[] };
@@ -23,7 +23,7 @@ const precedence = new Map(
 
 // Parse a bounded fragment of written AnTT types. Unknown notation stays as application tokens.
 function parse(text: string): Term | undefined {
-  const parts = text.match(/[^\s(){}⦃⦄\[\]⟦⟧]+|[(){}⦃⦄\[\]⟦⟧]/gu) ?? [];
+  const parts = text.match(/[^\s,(){}⦃⦄\[\]⟦⟧]+|[,(){}⦃⦄\[\]⟦⟧]/gu) ?? [];
   if (!parts.length || parts.length > 256) return;
   let i = 0;
   function expression(depth: number, min = 0): Term | undefined {
@@ -126,10 +126,13 @@ function localTypes(diagnostic: string, locals: Binding[]) {
     const row = /^(\S+) (?:≔ .*? )?: (.+)$/u.exec(line);
     if (row) types.set(row[1], types.has(row[1]) ? undefined : row[2]);
   }
-  return locals.flatMap(({ name, type }) => {
+  function unresolved(term: Term): boolean {
+    return term.head === '_' || term.head.startsWith('?') || term.args.some(unresolved);
+  }
+  return locals.map(({ name, type }) => {
     const value = types.has(name) ? types.get(name) : type;
-    const term = value && parse(value);
-    return term ? [{ name, term }] : [];
+    const term = value ? parse(value) : undefined;
+    return { name, term: term && !unresolved(term) ? term : undefined };
   });
 }
 
@@ -140,24 +143,40 @@ export function rankLemmas(lemmas: Lemma[], locals: Binding[], diagnostic: strin
   const facts = localTypes(diagnostic, locals);
   const rows = lemmas.map(lemma => {
     const { args, conclusion } = lemma.shape;
-    const captures = new Map<string, string>();
+    let captures = new Map<string, string>();
     const head = key(conclusion) !== undefined && key(conclusion) === key(target);
     const shape = head && !!target && matches(conclusion, target, captures);
     if (!shape) captures.clear();
     const reasons: string[] = [];
     if (shape) reasons.push('conclusion shape');
     else if (head) reasons.push('same head ' + key(conclusion));
-    const filled = args.map(({ name, type }) => {
-      if (!key(type)) return '_';
-      const choices = facts.flatMap(fact => {
-        const next = new Map(captures);
-        if (name && name !== '_' && !matches({ head: '?' + name, args: [] }, { head: fact.name, args: [] }, next))
-          return [];
-        return matches(type, fact.term, next) ? [{ fact, next }] : [];
-      });
-      if (choices.length !== 1) return '_';
-      for (const [k, v] of choices[0].next) captures.set(k, v);
-      return choices[0].fact.name;
+    const filled = args.map(({ name, type }, i) => {
+      const known = !!key(type) || captures.has(type.head);
+      let uncertain = !known;
+      let count = 0;
+      let choice: { name: string; captures: Map<string, string> } | undefined;
+      if (known) {
+        for (const fact of facts) {
+          const next = new Map(captures);
+          if (name && name !== '_' && !matches({ head: '?' + name, args: [] }, { head: fact.name, args: [] }, next))
+            continue;
+          if (!fact.term) {
+            uncertain = true;
+            continue;
+          }
+          if (!matches(type, fact.term, next)) continue;
+          if (++count === 2) break;
+          choice = { name: fact.name, captures: next };
+        }
+      }
+      const decision = argumentChoice(count, uncertain);
+      if (decision === 'unique' && choice) {
+        captures = choice.captures;
+        return choice.name;
+      }
+      const label = name && name !== '_' ? ' (' + name + ')' : '';
+      reasons.push('arg ' + (i + 1) + label + ': ' + (decision === 'missing' ? 'no match' : decision));
+      return '_';
     });
     const support = [...new Set(filled.filter(arg => arg !== '_'))];
     if (support.length) reasons.push('argument type matches ' + support.join(', '));

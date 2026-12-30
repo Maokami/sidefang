@@ -30,11 +30,20 @@ export function receiptInputs(root: string, files: Source[]): Receipt {
     crate, sources: revision, ...checkerIdentity(dir) };
 }
 
-export function checkerIdentity(dir: string) {
-  const bytes = (name: string) => sha256(fs.readFileSync(path.join(__dirname, '..', name)));
-  return { toolchain: toolchainDigest(dir),
+export function localCheckerIdentity() {
+  function bytes(name: string) {
+    const file = path.join(__dirname, '..', name);
+    if (!fs.statSync(file).isFile()) throw Error('Expected a regular checker input');
+    return sha256(fs.readFileSync(file));
+  }
+  return {
     engine: bytes('engine/sidefang.wasm'), sidefang: require('../package.json').version,
-    checker: sha256(JSON.stringify(['tools/proof-trial.sh', 'tools/run-proof-trial.sh'].map(bytes))) };
+    checker: sha256(JSON.stringify(['tools/proof-trial.sh', 'tools/run-proof-trial.sh'].map(bytes))),
+  };
+}
+
+export function checkerIdentity(dir: string) {
+  return { toolchain: toolchainDigest(dir), ...localCheckerIdentity() };
 }
 
 // A previous report can constrain a new check. Only this run may supply its result.

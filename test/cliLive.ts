@@ -25,6 +25,11 @@ try {
   const linked = 'vec/src/lib.rt';
   fs.cpSync(vec, root, { recursive: true, filter: src => src !== path.join(vec, linked) });
   fs.copyFileSync(path.join(vec, linked), path.join(root, linked));
+  const preflight = check(0, 'doctor', '--crate', '.');
+  assert.equal(preflight.scope, 'saved-inputs');
+  assert.equal(preflight.status, 'configured');
+  assert.deepEqual(preflight.blockers, []);
+  assert.equal(preflight.verified, undefined);
   const context = check(0, 'context', 'src/main.rt:47:20');
   assert.deepEqual(context.focus, ['overflow_add-total']);
   assert.equal(context.goals[0].proof.range.start.line, 69);
@@ -54,6 +59,11 @@ try {
   const live = check(0, 'verify', '--receipt');
   assert.equal(live.receipt.schema, 'sidefang.receipt.v1');
   assert.equal(live.replayed, false);
+  assert.equal(preflight.target.crate, live.receipt.crate);
+  assert.equal(preflight.target.sources, live.receipt.sources);
+  assert.equal(preflight.toolchain.observed, live.receipt.toolchain);
+  for (const key of ['engine', 'checker', 'sidefang'])
+    assert.equal(preflight.adapter[key], live.receipt[key]);
   const record = path.join(tmp, 'record.json');
   fs.writeFileSync(record, JSON.stringify(live));
   const replay = check(0, 'replay', record);

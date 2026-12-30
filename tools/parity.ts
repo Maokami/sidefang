@@ -153,6 +153,12 @@ cases.set('@receipt\t1\t2\t1', 'invalid');
 cases.set('@receipt\t1\t2\t1\t5\t1', 'invalid');
 cases.set('@receipt\t1\t2\tx\t5', 'invalid');
 
+// Rows index the count (0, 1, 2+) and columns say whether any evidence is uncertain.
+for (const [count, row] of [[0, '03'], [1, '13'], [2, '22'], [7, '22'], [65536, '22']] as const)
+  for (const flag of [0, 1]) cases.set(['@argument', count, flag].join('\t'), row[flag]);
+for (const bad of ['1', '1\t1\t0', '1\t2', 'x\t1', '-1\t0', '1\t'])
+  cases.set('@argument\t' + bad, 'invalid');
+
 // Attached, passed, error at the candidate. Only 110 and 101 are decisive.
 for (let row = 0; row < 8; row++) {
   const flags = row.toString(2).padStart(3, '0');

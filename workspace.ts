@@ -151,6 +151,11 @@ export function checkReportCrate(root: string, crate?: string) {
   throw Error('A named origin report requires a crate definition');
 }
 
+// The pinned theorem arguments pass these contracts to every local crate.
+export function pinnedLibrary(name: string) {
+  return /^(core|os|std|heap|global|access|alloc)$/.test(name);
+}
+
 // Literal workspace labels and the pinned Rattle libraries only. Never evaluate Starlark.
 export function dependencies(
   root: string,
@@ -261,7 +266,7 @@ export function dependencies(
       const local = external ? label.replace('"@rattle//', '"//') : label;
       const match = local.match(/^"\/\/([\w-]+(?:\/[\w-]+)*)(?::(\w+))?"$/);
       if (!match) throw Error('Unsupported dependency ' + label);
-      if (/^library\/(core|os|std|heap|global|access|alloc)$/.test(match[1])) {
+      if (match[1].startsWith('library/') && pinnedLibrary(match[1].slice('library/'.length))) {
         if (external !== externalRules || (trial && match[2] && match[2] !== path.basename(match[1])))
           throw Error('Unsupported pinned dependency ' + label);
         continue;

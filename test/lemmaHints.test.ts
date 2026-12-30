@@ -138,3 +138,46 @@ test('duplicate exports stay inspection-only across many aliases, even with one 
     assert(inspect.every(item => !('application' in item)));
   }
 });
+
+test('a visible local with incomplete evidence blocks an otherwise unique argument', () => {
+  const prior = ['make : T → Done', 'make x = witness x'];
+  for (const incomplete of ['', '\nb : T\nb : Q', '\nb : (', '\nb : _', '\nb : P ?x']) {
+    const { items } = probe(prior, 'Done\na : T' + incomplete, 'λ a b. ?answer');
+    assert.equal(items[0].application, 'make _');
+    assert.match(items[0].detail, /arg 1: incomplete/);
+    assert.equal(items[0].missing, 1);
+  }
+  const closed = probe(prior, 'Done\na : T', 'λ a. (λ b. b, ?answer)');
+  assert.equal(closed.items[0].application, 'make a');
+});
+
+test('distinguish a missing argument from ambiguity, even with an unreadable alternative', () => {
+  const prior = ['choose : (x : T) → U → Done', 'choose x y = witness x y'];
+  const absent = probe(prior, 'Done\na : Q', 'λ a. ?answer').items[0];
+  assert.match(absent.detail, /arg 1 \(x\): no match/);
+  assert.match(absent.detail, /arg 2: no match/);
+  const uncertain = probe(prior, 'Done\na : T\nb : T', 'λ a b c. ?answer').items[0];
+  assert.equal(uncertain.application, 'choose _ _');
+  assert.match(uncertain.detail, /arg 1 \(x\): ambiguous/);
+  assert.match(uncertain.detail, /arg 2: incomplete/);
+  assert.equal(uncertain.evidence, 'source');
+});
+
+test('a conclusion can determine an implicit type for the next explicit argument', () => {
+  const prior = ['box : {A : Type 0} → A → Box A', 'box x = wrap x'];
+  assert.equal(probe(prior, 'Box T\nh : T').items[0].application, 'box h');
+  assert.equal(probe(prior, 'Box T\nh : U').items[0].application, 'box _');
+  assert.equal(probe(prior, 'Box T\nh : T\nk : T', 'λ h k. ?answer').items[0].application, 'box _');
+  assert.equal(probe(prior, 'Other\nh : T').items[0].application, 'box _');
+});
+
+test('tuple spacing and a hole beside a comma never hide a competing local', () => {
+  for (const [type, target] of [['P (x, y) → Done', 'Done'], ['{A : Type 0} → A → Box A', 'Box (P (x, y))']]) {
+    const prior = ['mk : ' + type, 'mk p = witness p'];
+    for (const tuple of ['(x,y)', '(x , y)', '(_, y)', '(x,_)', '(x,?v)']) {
+      const { items } = probe(prior, target + '\na : P (x, y)\nb : P ' + tuple, 'λ a b. ?answer');
+      assert.equal(items[0].application, 'mk _', tuple);
+      assert.match(items[0].detail, /[_?]/.test(tuple) ? /arg 1: incomplete/ : /arg 1: ambiguous/);
+    }
+  }
+});
