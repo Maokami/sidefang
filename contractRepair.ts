@@ -114,7 +114,7 @@ function postcondition(owner: Owner) {
   const { file, fn } = owner;
   if (owner.path !== fn.name || file.diagnostics.length) return;
   const header = file.text.slice(fn.at, fn.body);
-  const signature = /\bfn\s+\w+\s*\(\s*(\w+)\s*:\s*(\w+)\s*\)\s*->\s*(\w+)\b/.exec(header);
+  const signature = /\bfn\s+\w+\s*\(\s*(\w+)\s*:\s*(\w+)\s*\)\s*->\s*(\w+)(?=\s+(?:requires|ensures)\b)/.exec(header);
   const clauses = [...header.matchAll(/\bensures\s*\{/g)].filter(m => !file.inProof(fn.at + m.index));
   if (!signature || clauses.length !== 1) return;
   const start = fn.at + clauses[0].index;

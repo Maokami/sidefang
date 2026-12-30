@@ -471,5 +471,12 @@ test('one changed postcondition can point to comparable return proofs without cl
   initialize(answers);
   write(head, 'src/lib.rt', [next.replace('x < 8', 'x < 4'), related, other].join('\n\n'));
   assert.equal(await inspect(), undefined);
+  for (const [left, right] of [['Vec<u8>', 'Vec<u16>'], ['foo::A', 'foo::B']]) {
+    for (const dir of [head, base]) {
+      const source = (dir === head ? next : code).replace('-> u8', '-> ' + left);
+      write(dir, 'src/lib.rt', [source, related.replace('-> u8', '-> ' + right)].join('\n\n'));
+    }
+    assert.equal(await inspect(), undefined);
+  }
   assert.equal(verify.mock.callCount(), 0);
 });
