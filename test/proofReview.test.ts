@@ -308,6 +308,25 @@ test('repair replaces only direct uses of one renamed label and never writes or 
   assert.equal(verify.mock.callCount(), 1);
 });
 
+test('repair a direct caller field, preserving the helper and unrelated field names', async t => {
+  const { head, base } = fixture(t);
+  const source = code + '\nfn caller() -> u8 { lookup(1) }';
+  const answer = proof.replace('?answer', 'known.requires.limit') +
+    '\npub caller : caller-needs\ncaller = record { lookup-requires-clause-limit = λ _. limit; other = λ _. limit; }';
+  for (const dir of [head, base]) {
+    write(dir, 'src/lib.rt', source);
+    write(dir, 'proofs/Lib.antt', answer);
+  }
+  write(head, 'src/lib.rt', source.replace('limit', 'below'));
+  const verify = t.mock.method(ProofGoals.prototype, 'verify', async (_a: unknown, _b: unknown, _c: unknown,
+    candidate: { text: string }) => {
+    assert.equal(candidate.text, answer.replace('.limit', '.below').replace('clause-limit', 'clause-below'));
+    return { passed: true, detached: false, status: 'temporary' };
+  });
+  assert.equal((await repairContract(base, head)).body.status, 'repair');
+  assert.equal(verify.mock.callCount(), 1);
+});
+
 test('do not rewrite a projection after an undelimited answer equation', async t => {
   const { head, base } = fixture(t);
   const equations = 'pub lookup-returns : Type\nlookup-returns known = known.requires.limit\nunrelated known = known.requires.limit';

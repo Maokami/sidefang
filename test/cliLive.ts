@@ -78,7 +78,9 @@ try {
   const repair = check(0, 'repair', '--base', before, '--crate', after);
   assert.equal(repair.status, 'repair');
   assert.equal(repair.proofState, 'preview');
-  assert.equal(repair.edits.length, 2);
+  assert.equal(repair.edits.length, 4);
+  assert.deepEqual(repair.edits.map((e: { range: { start: { line: number } } }) => e.range.start.line),
+    [62, 51, 29, 27]);
   assert.equal(repair.verified, undefined);
   assert.equal(fs.readFileSync(proofFile, 'utf8'), unchanged);
 } finally {

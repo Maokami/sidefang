@@ -73,6 +73,27 @@ function suggest(head: Snapshot, { owner, name, next }: NonNullable<ReturnType<t
       replacements.push({ file, offset, field: field.name });
     }
   }
+  // The compiler also names caller obligations after the precondition.
+  // Limit these edits to unqualified calls to one local free function.
+  const callee = owner.fn.name;
+  if (owner.path === callee && /^[A-Za-z_]\w*$/.test(callee) &&
+      head.graph.functions.filter(f => f.fn.name === callee).length === 1) {
+    const target = callee + '-requires-clause-' + name;
+    const call = new RegExp('(?<![\\w.:])' + callee + '\\s*\\(', 'g');
+    for (const caller of head.graph.functions) {
+      const { fn, file } = caller;
+      const sites = [...file.text.slice(fn.body, fn.until).matchAll(call)].filter(m =>
+        !file.inProof(fn.body + m.index) && !file.inNestedBody(fn.body + m.index));
+      if (sites.length !== 1) continue;
+      const matches = caller.answers.filter(a => a.kind === 2)
+        .flatMap(a => answerFields(a)).filter(field => field.name === target);
+      if (matches.length > 1) return;
+      if (matches.length) {
+        const { file, start } = matches[0];
+        replacements.push({ file, offset: start + target.length - name.length, field: target });
+      }
+    }
+  }
   if (!replacements.length || replacements.length > 64) return;
   const input = replacements[0].file;
   const proof = relative(head.root, input.doc.uri);
