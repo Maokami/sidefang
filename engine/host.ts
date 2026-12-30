@@ -75,6 +75,17 @@ export function evidence(
   return states[Number(raw)];
 }
 
+const receiptStates = ['new', 'checking', 'recorded', 'retired'] as const;
+export function receiptState(
+  prior: typeof receiptStates[number], event: 'begin' | 'complete', same: boolean, verdict?: unknown,
+) {
+  const verdictCode = states.findIndex(state => state === verdict);
+  const [raw] = batch([['@receipt', String(receiptStates.indexOf(prior)), event === 'begin' ? '1' : '2',
+    same === true ? '1' : '0', String(Math.max(0, verdictCode))]]);
+  if (!/^[1-3]$/.test(raw)) throw Error('Invalid receipt decision');
+  return receiptStates[Number(raw)];
+}
+
 // Preserve the order established by the ordinary trial. Sorting could hide
 // a worker that returned diagnostics for a different sequence of answers.
 export function admitTrial(

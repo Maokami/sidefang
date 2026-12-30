@@ -38,6 +38,28 @@ focus-end-excluded point left right first last past hit = omega hit.3
 pub absent-focus : (point left right : ℕ) → ¬ (FocusHit point left right 0 0)
 absent-focus point left right hit = omega hit.3
 
+-- 0 new, 1 checking, 2 recorded, 3 retired. Only a fresh crate result is recordable.
+abbrev pub receipt_state : ℕ → ℕ → ℕ → ℕ → ℕ
+receipt_state prior event same verdict =
+  cond (eqb same 1)
+    (cond (eqb prior 0)
+      (cond (eqb event 1) 1 3)
+      (cond (eqb prior 1)
+        (cond (eqb event 2) (cond (eqb verdict 5) 2 3) 3)
+        3))
+    3
+
+pub receipt-once : (prior event same verdict : ℕ)
+  → receipt_state prior event same verdict ≡ 2
+  → (prior ≡ 1) × (event ≡ 2) × (same ≡ 1) × (verdict ≡ 5)
+receipt-once prior event same verdict allowed = grind
+
+pub receipt-expired : (prior event verdict : ℕ) → receipt_state prior event 0 verdict ≡ 3
+receipt-expired prior event verdict = refl
+
+pub preview-cannot-record : (prior event same : ℕ) → receipt_state prior event same 7 ≢ 2
+preview-cannot-record prior event same allowed = grind
+
 abbrev pub TrialFrame : ℕ → ℕ → ℕ → ℕ → ℕ → Type 0
 TrialFrame expected received count positions source =
   (0 < expected) × (expected ≤ 64) × (received ≡ expected)
