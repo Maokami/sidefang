@@ -498,7 +498,7 @@
         "properties": {
           "helpers": { "items": { "properties": {
             "compositionTrial": false,
-            "arguments": { "items": { "properties": { "reason": { "not": { "const": "generated equality" } } } } }
+            "arguments": { "items": { "properties": { "reason": { "not": { "enum": ["generated equality", "let projection"] } } } } }
           } } }
         }
       }
@@ -519,7 +519,7 @@
             "properties": {
               "index": { "type": "integer", "minimum": 1, "maximum": 8 },
               "name": { "type": "string" }, "value": { "type": "string" },
-              "reason": { "enum": ["local type", "goal projection", "generated equality", "no match", "ambiguous", "incomplete"] }
+              "reason": { "enum": ["local type", "goal projection", "generated equality", "let projection", "no match", "ambiguous", "incomplete"] }
             }
           }
         }

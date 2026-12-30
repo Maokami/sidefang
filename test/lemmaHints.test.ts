@@ -268,3 +268,40 @@ test('do not guess arithmetic under incomplete scope, implicit binders or unrela
     '(n : X) → length n < 0 → Small n', '(n : ℕ) → n < unknown → Small n',
   ]) assert.equal(trial(type), undefined, type);
 });
+
+test('a repeated function in a computed goal breaks only the lowest source ties', () => {
+  const prior = [
+    'first {ℓ} : Start (build {ℓ} checks)', 'first = proof',
+    'second : (n : ℕ) → Later (build checks) n', 'second n = next n',
+    'near : Other', 'near = proof',
+    'useful : X → Another', 'useful x = wrap x',
+    'product : Tag × Tag', 'product = pair',
+  ];
+  const goal = 'Box (checks empty) × ((item : T) → Box (checks (add item)))';
+  const { items } = probe(prior, goal + '\nh : X');
+  assert.deepEqual(items.map(item => item.application), ['product', 'useful h', 'second _', 'first', 'near']);
+  assert.deepEqual(items.map(item => item.rank), [2, 1, 0, 0, 0]);
+  for (const item of items.slice(2, 4)) {
+    assert.match(item.detail, /repeated function checks/);
+    assert.equal(item.evidence, 'source');
+  }
+});
+
+test('only a fixed argument and distinct visible calls can break a source tie', () => {
+  const prior = [
+    'rule : Goal (wrap pred)', 'rule = proof',
+    'shadow : (pred : T) → Goal (wrap pred)', 'shadow p = proof',
+    'premise : Goal pred → Other', 'premise p = proof',
+    'near : Unrelated', 'near = proof',
+  ];
+  const target = 'pred a × pred b';
+  assert.deepEqual(probe(prior, target).items.map(i => i.label), ['rule', 'near', 'premise', 'shadow']);
+  for (const goal of ['pred a × pred a', 'pred a × other b', 'pred × pred', 'other.pred a × other.pred b',
+    '(pred : T) → pred a × pred b', 'pred a × pred ?b', 'pred a × pred _', '@']) {
+    assert.equal(probe(prior, goal).items[0].label, 'near', goal);
+  }
+  assert.equal(probe(prior, target, 'λ pred. ?answer').items[0].label, 'near');
+  const imported = probe(['from Rattle.demo.crate.proofs.F use lift', 'near : Other', 'near = proof'],
+    target, 'λ h. ?answer', { F: 'pub lift : Goal (wrap pred)\nlift = proof' });
+  assert.deepEqual(imported.items.map(item => item.label), ['near', 'lift']);
+});

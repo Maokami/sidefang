@@ -6,22 +6,26 @@ import type { Source } from './language';
 import { focus, type Graph } from './navigation';
 import { shadowed } from './proofContext';
 import { fieldAt } from './proofRefs';
+import { letContext } from './letProjection';
 import { rankLemmas } from './proofSearch';
 
 type Generated = { name: string; proof?: Location; facts?: string[] };
 
 // Facts belong to the outer answer. The goal to be solved always comes from the
 // reported hole, even inside a larger expression such as sym (?answer).
-function generatedScope(graph: Graph, file: Source, at: number, locals: Binding[], goal?: Generated) {
-  if (!goal?.facts || locals.length !== 1 || locals[0].kind !== 'lambda') return;
+function generatedScope(graph: Graph, file: Source, at: number, locals: Binding[], diagnostic: string, goal?: Generated) {
+  if (!goal?.facts || !locals.length) return;
   const owner = focus(graph, file, at);
   const field = owner && fieldAt(owner, file, at);
-  if (!field?.binder || field.name !== goal.name || !isDeepStrictEqual(field.loc, goal.proof) ||
-      field.binder !== locals[0].name || field.bound !== field.binder || field.outer.length || field.expression > at ||
+  if (!owner || !field?.binder || field.name !== goal.name || !isDeepStrictEqual(field.loc, goal.proof) ||
+      field.expression > at ||
       shadowed(file.text.slice(field.expression, at), field.binder)) return;
 
+  const alias = locals.length > 1 ? letContext(owner, field, locals, at, diagnostic) : undefined;
+  if (!alias && (locals.length !== 1 || locals[0].kind !== 'lambda' ||
+      field.binder !== locals[0].name || field.bound !== field.binder || field.outer.length)) return;
   const names = new Map<string, string>();
-  const blocked = new Set([field.binder, ...file.symbols.map(s => s.name)]);
+  const blocked = new Set([...locals.map(l => l.name), ...file.symbols.map(s => s.name)]);
   let ap = false;
   for (const entry of imports(file.text.slice(0, at))) {
     if (entry.name === '*' || entry.original === '..') return;
@@ -31,7 +35,7 @@ function generatedScope(graph: Graph, file: Source, at: number, locals: Binding[
   }
   for (const name of blocked) names.delete(name);
   if (!ap) names.delete('ap');
-  return { binder: field.binder, imports: names, facts: goal.facts };
+  return { binder: field.binder, imports: names, facts: goal.facts, alias };
 }
 
 export function suggestionsAt(
@@ -43,7 +47,7 @@ export function suggestionsAt(
     application: name, detail: 'Local ' + kind + (type ? ' · ' + type : ''),
   }));
   const { eligible, inspect } = visibleLemmas(graph, file, at, scope, crate);
-  const context = crate ? generatedScope(graph, file, at, scope.locals, generatedGoal) : undefined;
+  const context = crate ? generatedScope(graph, file, at, scope.locals, diagnostic, generatedGoal) : undefined;
   const helpers = rankLemmas(eligible, scope.locals, diagnostic, context);
   return { items: [...locals, ...helpers], inspect, helpers };
 }

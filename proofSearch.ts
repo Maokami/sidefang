@@ -3,6 +3,7 @@ import { SymbolKind, type Location } from 'vscode-languageserver/node';
 import type { Graph } from './navigation';
 import type { Binding, Lemma } from './answerScope';
 import { equalityContext, equalityProjection, projectionDetail } from './proofContext';
+import { letArguments, type letContext } from './letProjection';
 import { admitPreview, argumentChoice, lemmaRanks } from './engine/host';
 
 type Candidate = Location & { label: string; detail: string };
@@ -170,7 +171,7 @@ function arithmeticPremise({ type, shape: { args } }: Lemma) {
   return linked;
 }
 
-type GeneratedScope = { binder: string; imports: Map<string, string>; facts: string[] };
+type GeneratedScope = { alias?: ReturnType<typeof letContext>; binder: string; imports: Map<string, string>; facts: string[] };
 type Trial = { kind: 'compositionTrial' | 'arithmeticTrial'; values: string[]; reason: string };
 
 function generatedEqualities(scope: GeneratedScope) {
@@ -279,12 +280,49 @@ function compositions(lemma: Lemma, goal: ReturnType<typeof mappedEquality>): Tr
   }));
 }
 
+// A computed goal may have lost the outer predicate but still apply a
+// function passed to it. Name overlap can break a tie, never bind a slot.
+const opaqueCalls = /[λ↦=?"…]|\b(?:let|elim|where|_)\b/u;
+
+function repeatedFunctions(target: Term, locals: Binding[]) {
+  const blocked = new Set(['Type', ...locals.map(local => local.name)]);
+  const first = new Map<string, Term>(), repeated = new Set<string>();
+  function visit(term: Term) {
+    const [f] = term.args;
+    if (term.head === ':') {
+      for (const name of f.head === '@' ? f.args : [f]) blocked.add(name.head);
+      visit(term.args[1]);
+      return;
+    }
+    if (term.head === '@' && f && !f.args.length && /^[\p{L}][\p{L}\p{M}\p{N}_'-]*$/u.test(f.head)) {
+      const prior = first.get(f.head);
+      if (!prior) first.set(f.head, term);
+      else if (!isDeepStrictEqual(prior, term)) repeated.add(f.head);
+    }
+    term.args.forEach(visit);
+  }
+  visit(target);
+  for (const name of blocked) repeated.delete(name);
+  return repeated;
+}
+
+function sharedArgument(term: Term, names: Set<string>): string | undefined {
+  if (term.head !== '@') return;
+  for (const arg of term.args.slice(1)) {
+    if (!arg.args.length && names.has(arg.head)) return arg.head;
+    const nested = sharedArgument(arg, names);
+    if (nested) return nested;
+  }
+}
+
 export function rankLemmas(lemmas: Lemma[], locals: Binding[], diagnostic: string, scope?: GeneratedScope) {
   const claim = /^this hole needs `(.+)`$/m.exec(diagnostic)?.[1]
     .split(/  \((?:unfolded:|normal form not shown:|`.+` computes no further:)/)[0];
   const target = claim ? parse(claim) : undefined;
-  const facts = localTypes(diagnostic, locals);
-  const equalities = scope && target && generatedEqualities(scope);
+  const repeated = target && claim && !opaqueCalls.test(claim)
+    ? repeatedFunctions(target, locals) : undefined;
+  const facts = localTypes(scope?.alias?.diagnostic ?? diagnostic, locals);
+  const equalities = scope && !scope.alias && target ? generatedEqualities(scope) : undefined;
   const mapped = mappedEquality(target, facts, equalities);
   const rows = lemmas.map(lemma => {
     const { args, conclusion } = lemma.shape;
@@ -323,7 +361,6 @@ export function rankLemmas(lemmas: Lemma[], locals: Binding[], diagnostic: strin
         ? equalityArgument(lemma, equalities, facts, goal) : undefined;
       const decision = argumentChoice(paths?.length ?? count, uncertain);
       if (decision === 'unique' && paths?.length) {
-        reasons.push('arg ' + (i + 1) + ': generated equality ' + paths[0]);
         return { ...slot, value: paths[0], reason: 'generated equality' };
       }
       if (decision === 'unique' && choice) {
@@ -331,23 +368,36 @@ export function rankLemmas(lemmas: Lemma[], locals: Binding[], diagnostic: strin
         support.add(choice.name);
         return { ...slot, value: choice.name, reason: 'local type' };
       }
-      const label = name && name !== '_' ? ' (' + name + ')' : '';
       if (decision === 'missing' && name && goal) {
         const projection = goalProjection(goal.get('?' + name), facts);
         if (projection) {
-          reasons.push('arg ' + (i + 1) + label + ': goal projection ' + projection);
           return { ...slot, value: projection, reason: 'goal projection' };
         }
       }
       if (goal && decision === 'missing' && i === args.length - 1 && arithmeticPremise(lemma) &&
           facts.every(f => f.reported && f.term && f.name !== 'omega' && f.name !== 'length')) tryArithmetic = true;
       const reason = decision === 'missing' ? 'no match' : decision;
-      reasons.push('arg ' + (i + 1) + label + ': ' + reason);
       return { ...slot, value: '_', reason };
     });
+    const projected = scope?.alias && goal && facts.every(f => f.reported && f.term) &&
+        parameters.every(arg => arg.reason === 'no match')
+      ? letArguments(lemma, goal, scope) : undefined;
+    if (projected) {
+      parameters[0] = { ...parameters[0], value: projected.witness, reason: 'let projection' };
+      parameters[2] = { ...parameters[2], value: projected.branch, reason: 'generated equality' };
+    }
+    for (const { index, name, reason, value } of parameters) {
+      if (reason === 'local type') continue;
+      const label = name && name !== '_' ? ' (' + name + ')' : '';
+      reasons.push('arg ' + index + label + ': ' + reason + (value === '_' ? '' : ' ' + value));
+    }
     const filled = parameters.map(arg => arg.value);
     const missing = filled.filter(arg => arg === '_').length;
     const trials = missing === 2 ? compositions(lemma, mapped) : [];
+    if (projected?.preview) trials.push({
+      kind: 'compositionTrial', values: projected.preview,
+      reason: 'trial: product equality ' + projected.preview[1] + ' and earlier selector ' + projected.preview[3],
+    });
     if (tryArithmetic && missing === 1) trials.push({
       kind: 'arithmeticTrial', values: [...filled.slice(0, -1), 'omega'], reason: 'trial for final natural bound',
     });
@@ -355,8 +405,11 @@ export function rankLemmas(lemmas: Lemma[], locals: Binding[], diagnostic: strin
     const preview = trials.length && admitPreview(missing, supplied, trials.length) ? trials[0] : undefined;
     if (preview) reasons.push(preview.reason);
     if (support.size) reasons.push('argument type matches ' + [...support].join(', '));
+    const shared = !head && !support.size && !lemma.origin && repeated?.size && !opaqueCalls.test(lemma.type)
+      ? sharedArgument(conclusion, repeated) : undefined;
+    if (shared) reasons.push('repeated function ' + shared);
     return {
-      shape, head, argument: !!support.size,
+      shape, head, argument: !!support.size, shared: !!shared,
       hint: {
         uri: lemma.uri, range: lemma.range, label: lemma.label, evidence: 'source' as const,
         application: [lemma.label, ...filled].join(' '), missing,
@@ -369,8 +422,9 @@ export function rankLemmas(lemmas: Lemma[], locals: Binding[], diagnostic: strin
     };
   });
   const ranks = lemmaRanks(rows);
-  return rows.map(({ hint }, i) => ({ ...hint, rank: ranks[i] }))
-    .sort((a, b) => b.rank - a.rank).slice(0, 24);
+  return rows.map(({ hint, shared }, i) => ({ hint, shared, rank: ranks[i] }))
+    .sort((a, b) => b.rank - a.rank || Number(b.shared) - Number(a.shared))
+    .slice(0, 24).map(({ hint, rank }) => ({ ...hint, rank }));
 }
 
 function catalog(graph: Graph) {

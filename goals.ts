@@ -8,7 +8,7 @@ import type { Source } from './language';
 import { snapshot } from './compiler';
 import { project, sameSnapshot } from './workspace';
 import { candidateEvidence, isRejection, replacementRange, trialIssues, type TrialIssue } from './trialIssues';
-import { toolchainIdentity, TrialSession } from './trialSession';
+import { type StagedBundle, toolchainIdentity, TrialSession } from './trialSession';
 import { printTrace } from './fieldTrace';
 import { observeOrigin } from './compilerOrigin';
 import type { Observation } from './observations';
@@ -155,22 +155,24 @@ async function run(
   file: string,
   prefix: string,
   signal: AbortSignal,
-  interruptedBuild?: () => void,
+  interruptedBuild?: (staged?: StagedBundle) => void,
 ): Promise<Report> {
   const verify = args[2] === 'verify';
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'proofline-'));
   try {
     writeSnapshot(dir, data);
-    const { collect, validate } = session.prepare(toolchain, data, args, dir);
+    const plan = session.prepare(toolchain, data, args, dir, interruptedBuild && signal);
+    const { collect, validate } = plan;
     const { error, stdout, stderr } = await runChecker(
       path.join(__dirname, '../tools/run-proof-trial.sh'), [toolchain, dir, ...args], dir, signal,
       {
         timeout: verify ? 300000 : 120000,
         maxBuffer: (collect ? 25 : 8) * 1024 * 1024,
         env: { PROOFLINE_EXPORT: collect ? '1' : '0' },
+        onStdout: plan.onStdout,
       },
     ).finally(() => {
-      if (collect && signal.reason === 'edit') interruptedBuild?.();
+      if (collect && signal.reason === 'edit') interruptedBuild?.(plan.staged);
     });
     if (signal.aborted) throw Error('Trial superseded');
     validate?.();
@@ -199,7 +201,7 @@ function identity(root: string, checkerId: string, args: string[], detached: boo
 export class ProofGoals {
   private readonly queue = new TrialQueue();
   private preparing?: AbortController;
-  private interrupted?: { root: string; panel: number };
+  private interrupted?: { root: string; panel: number; staged?: StagedBundle };
   private snapshot?: { id: string; data: Map<string, string>; controller: AbortController };
   private generated?: { id: string; data: Map<string, string> };
   private completedGenerated = new WeakSet<Promise<Report>>();
@@ -233,7 +235,7 @@ export class ProofGoals {
 
   // A user can prepare saved dependencies before editing a proof. App edits
   // leave that work useful. Only trial requests can consume the resulting bundle.
-  async prepare(root: string, files: Source[], attempt?: AbortSignal) {
+  async prepare(root: string, files: Source[], attempt?: AbortSignal, staged?: StagedBundle) {
     const failed = (status: string) => ({ prepared: false, reused: false, status });
     if (this.queue.running || this.held?.booting) return failed('Checker busy');
     const controller = new AbortController();
@@ -247,7 +249,7 @@ export class ProofGoals {
       if (!toolchain || !path.isAbsolute(toolchain) || !fs.existsSync(path.join(toolchain, 'goal-reader')))
         return failed('Run tools/install-goals.sh and set SIDEFANG_TOOLCHAIN');
       const id = identity(root, toolchainIdentity(toolchain), args, detached);
-      const collect = session.preload(toolchain, data, crate, deps);
+      const collect = session.preload(toolchain, data, crate, deps, staged);
       return await this.queue.run(controller.signal, attempt, async signal => {
         if (collect) {
           const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sidefang-prepare-'));
@@ -299,10 +301,10 @@ export class ProofGoals {
     if (!cachedOnly && this.interrupted) {
       const prior = this.interrupted;
       this.interrupted = undefined;
-      // Only after typing interrupted a cold panel. Queue one dependency-only
-      // build before taking the new snapshot so later edits can share the work.
+      // Admit a completed dependency export or queue a dependency-only build
+      // before taking the new snapshot. Neither path publishes the old report.
       if (live && mode === 'remaining' && panel === prior.panel && root === prior.root && !detached && args.length > 1)
-        void this.prepare(root, files);
+        void this.prepare(root, files, undefined, prior.staged);
     }
     const toolchainId = session.checkerId(toolchain);
     const id = identity(root, toolchainId, args, detached);
@@ -351,9 +353,9 @@ export class ProofGoals {
           throw Error('Trial superseded');
         const cold = () => {
           if (signal.aborted) throw Error('Trial superseded');
-          return this.trial(toolchain, trialData, options, file, prefix, signal, () => {
-            if (panel !== undefined && mode === 'remaining') this.interrupted = { root, panel };
-          });
+          const interruptedBuild = panel !== undefined && mode === 'remaining' && !detached
+            ? (staged?: StagedBundle) => { this.interrupted = { root, panel, staged }; } : undefined;
+          return this.trial(toolchain, trialData, options, file, prefix, signal, interruptedBuild);
         };
         if (!this.held) return cold();
         if (mode !== 'remaining' || detached)

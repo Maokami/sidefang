@@ -40,13 +40,69 @@ export function toolchainIdentity(toolchain: string) {
   return hash.digest('hex');
 }
 
-type Plan = { collect?: (stdout: string) => string; validate?: () => void };
+type Bundle = { key: BundleKey; files: Map<string, Buffer>; stamp?: string };
+export type StagedBundle = Bundle & { stamp: string };
+type Plan = {
+  collect?: (stdout: string) => string;
+  validate?: () => void;
+  onStdout?: (chunk: string) => void;
+  staged?: StagedBundle;
+};
+
+const exportLimit = 17 * 1024 * 1024;
+
+function artifact(file: string, row: string) {
+  const tag = 'artifact\t' + file + '\t';
+  if (!row.startsWith(tag)) return;
+  const text = row.slice(tag.length);
+  const bytes = Buffer.from(text, 'base64');
+  if (bytes.length && bytes.toString('base64') === text) return bytes;
+}
+
+// The adapter finishes exporting the dependencies before starting the theorem.
+// Decode one row at a time. Never stage a partial export or any of the report.
+function observeExport(
+  plan: Plan, toolchain: string, key: BundleKey, names: string[], signal: AbortSignal, priorStamp?: string,
+) {
+  let stamp: string;
+  try { stamp = priorStamp ?? preparedInputStamp(toolchain); } catch { return; }
+  const files = new Map<string, Buffer>();
+  let size = 0, decoded = 0;
+  let parts: string[] = [];
+  let done = false;
+  plan.onStdout = chunk => {
+    if (signal.aborted) return;
+    if (done) { plan.staged = undefined; return; }
+    size += Buffer.byteLength(chunk);
+    if (size > exportLimit) { done = true; return; }
+    let start = 0;
+    while (start < chunk.length) {
+      const end = chunk.indexOf('\n', start);
+      if (end < 0) { parts.push(chunk.slice(start)); return; }
+      const name = names[files.size];
+      const bytes = artifact(name, parts.join('') + chunk.slice(start, end));
+      if (!bytes || (decoded += bytes.length) > 12 * 1024 * 1024) { done = true; return; }
+      parts = [];
+      files.set(name, bytes);
+      start = end + 1;
+      if (files.size === names.length) {
+        done = true;
+        if (start !== chunk.length) return;
+        try {
+          if (toolchainIdentity(toolchain) === key[0] && preparedInputStamp(toolchain) === stamp)
+            plan.staged = { key, files, stamp };
+        } catch { /* A changing installation cannot supply a staged export. */ }
+        return;
+      }
+    }
+  };
+}
 
 // One private in-memory bundle per server. The container can write only to
 // tmpfs. On a hit the artifacts travel back inside the read-only snapshot.
 export class TrialSession {
   private preparedToolchain?: string;
-  private bundle?: { key: BundleKey; files: Map<string, Buffer>; stamp?: string };
+  private bundle?: Bundle;
 
   // A completed report or retained worker can bypass the bundle lookup entirely.
   checkerId(toolchain: string) {
@@ -54,21 +110,22 @@ export class TrialSession {
     return this.preparedToolchain === toolchain ? id + ':' + preparedInputStamp(toolchain) : id;
   }
 
-  preload(toolchain: string, data: Map<string, string>, crate: string, deps: string[]) {
-    const { collect } = this.plan(toolchain, data, crate, 'remaining', deps);
+  preload(toolchain: string, data: Map<string, string>, crate: string, deps: string[], staged?: StagedBundle) {
+    const { collect } = this.plan(toolchain, data, crate, 'remaining', deps, { staged });
     // A panel waiting in the queue must capture the same identity as the completed bundle.
     this.preparedToolchain = toolchain;
     return collect;
   }
 
-  prepare(toolchain: string, data: Map<string, string>, args: string[], dir: string): Plan {
+  prepare(toolchain: string, data: Map<string, string>, args: string[], dir: string, panel?: AbortSignal): Plan {
     const [crate, , mode, ...deps] = args;
     if (!deps.length || (mode !== 'generated' && mode !== 'remaining')) return {};
-    return this.plan(toolchain, data, crate, mode, deps, dir);
+    return this.plan(toolchain, data, crate, mode, deps, { dir, panel });
   }
 
   private plan(toolchain: string, data: Map<string, string>, crate: string,
-    mode: 'generated' | 'remaining', deps: string[], dir?: string): Plan {
+    mode: 'generated' | 'remaining', deps: string[], options: { dir?: string; panel?: AbortSignal; staged?: StagedBundle }): Plan {
+    const { dir, staged, panel } = options;
     const hash = createHash('sha256');
     for (const [name, source] of data) {
       if (name.startsWith('deps/') || name.startsWith('graph/'))
@@ -79,43 +136,42 @@ export class TrialSession {
       createHash('sha256').update(JSON.stringify([crate, deps])).digest('hex'),
       hash.digest('hex'),
     ];
-    const cached = this.bundle && reuseBundle(mode, this.bundle.key, key) ? this.bundle : undefined;
-    // Only explicit preparation and trials using those artifacts scan the nested logic trees.
+    const cached = [staged, this.bundle].find(item => item && reuseBundle(mode, item.key, key));
     const stamp = !dir || this.preparedToolchain === toolchain || cached?.stamp ? preparedInputStamp(toolchain) : undefined;
     const validate = stamp === undefined ? undefined : () => {
       if (preparedInputStamp(toolchain) !== stamp) throw Error('Prepared theorem inputs changed, retry');
     };
     if (cached && cached.stamp === stamp) {
-      if (!dir) return {};
+      if (!dir) {
+        this.bundle = cached;
+        return {};
+      }
       fs.mkdirSync(path.join(dir, 'artifacts'));
       for (const [name, bytes] of cached.files)
         fs.writeFileSync(path.join(dir, 'artifacts', name), bytes);
       return { validate };
     }
 
+    if (!deps.every(name => /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(name))) throw Error('Invalid dependency name');
+    const names = deps.flatMap(name => [name + '.rti', name + '.contracts', name + '.contracts.below']);
     const collect = (stdout: string) => {
       const files = new Map<string, Buffer>();
       let offset = 0;
-      for (const name of deps) {
-        if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(name)) return stdout;
-        for (const suffix of ['.rti', '.contracts', '.contracts.below']) {
-          const file = name + suffix;
-          const tag = 'artifact\t' + file + '\t';
-          if (!stdout.startsWith(tag, offset)) return stdout;
-          const end = stdout.indexOf('\n', offset);
-          if (end < 0 || end > 17 * 1024 * 1024) return stdout;
-          const text = stdout.slice(offset + tag.length, end);
-          const bytes = Buffer.from(text, 'base64');
-          if (!bytes.length || bytes.toString('base64') !== text) return stdout;
-          files.set(file, bytes);
-          offset = end + 1;
-        }
+      for (const file of names) {
+        const end = stdout.indexOf('\n', offset);
+        if (end < 0 || end > exportLimit) return stdout;
+        const bytes = artifact(file, stdout.slice(offset, end));
+        if (!bytes) return stdout;
+        files.set(file, bytes);
+        offset = end + 1;
       }
       if (!dir && offset !== stdout.length) return stdout;
       validate?.();
       this.bundle = { key, files, stamp };
       return stdout.slice(offset);
     };
-    return { collect };
+    const plan: Plan = { collect };
+    if (panel && mode === 'remaining') observeExport(plan, toolchain, key, names, panel, stamp);
+    return plan;
   }
 }

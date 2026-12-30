@@ -12,7 +12,7 @@ const closing = new Set(pairs.values());
 
 // A printed record type has colon fields. Nested records and values in a
 // "where" substitution own their semicolons and must not introduce siblings.
-function splitFields(text: string) {
+export function splitFields(text: string, delimiter = ';') {
   const fields: string[] = [];
   const stack: string[] = [];
   let from = 0;
@@ -22,7 +22,7 @@ function splitFields(text: string) {
     if (close) stack.push(close);
     else if (closing.has(ch)) {
       if (stack.pop() !== ch) return;
-    } else if (!stack.length && ch === ';') {
+    } else if (!stack.length && ch === delimiter) {
       fields.push(text.slice(from, i).trim());
       from = i + 1;
     }
@@ -51,7 +51,7 @@ function fields(rows: string[]) {
   return result;
 }
 
-function children(type: string, complete = false) {
+export function children(type: string, complete = false) {
   if (!type.startsWith('{') || !type.endsWith('}')) return;
   const parts = splitFields(type.slice(1, -1));
   if (!parts || parts.some((part) => /^[^\s:]+\s*=/.test(part))) return;
