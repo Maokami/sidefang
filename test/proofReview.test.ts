@@ -5,6 +5,9 @@ import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { ProofGoals } from '../goals';
 import { crateDigest, toolchainDigest } from '../proofIdentity';
+import { readReceipt } from '../receipt';
+import { proposals, compareCandidates } from '../proofCandidates';
+import { SavedQueries, result } from '../savedQueries';
 import { reviewProofs } from '../proofReview';
 
 const code = [
@@ -220,3 +223,50 @@ if (process.env.SIDEFANG_REVIEW_FIXTURES === '1') {
     }
   });
 }
+
+test('isolated candidate lanes preserve author order and start no edit or theorem verdict', async t => {
+  const { head } = fixture(t);
+  const choices = [{ id: 'a', term: 'first' }, { id: 'b', term: 'second' }];
+  for (const bad of [[], [choices[0], choices[0]], [ { ...choices[0], apply: true } ],
+    Array.from({ length: 9 }, (_, i) => ({ id: String(i), term: 'too-many' }))])
+    assert.throws(() => proposals(bad));
+  await assert.rejects(compareCandidates(head, 'proof', choices, 3));
+  const owners = new Set<SavedQueries>();
+  t.mock.method(SavedQueries.prototype, 'check', async function(this: SavedQueries, input: { command: string; term: string }) {
+    assert.equal(input.command, 'try');
+    owners.add(this);
+    if (input.term === 'first') await new Promise(resolve => setImmediate(resolve));
+    return result(0, input.term === 'first' ? 'rejected' : 'passed', { scope: 'temporary' });
+  });
+  const comparison = await compareCandidates(head, 'proof', choices, 2);
+  assert.equal(owners.size, 2);
+  assert.deepEqual(comparison.body.passed, ['b']);
+  assert.equal(comparison.body.verified, undefined);
+  assert.deepEqual((comparison.body.results as { id: string }[]).map(x => x.id), ['a', 'b']);
+});
+
+test('changing the dependency during exploration discards the entire comparison', async t => {
+  const { head } = fixture(t);
+  t.mock.method(SavedQueries.prototype, 'check', async () => {
+    write(head, '../common/src/lib.rt', 'fn replacement() {}');
+    return result(0, 'passed', { scope: 'temporary' });
+  });
+  const r = await compareCandidates(head, 'proof', [{ id: 'a', term: 'foo' }]);
+  assert.equal(r.body.status, 'stale');
+  assert.equal(r.body.results, undefined);
+});
+
+test('receipt replay actually calls the checker, input drift refuses it before dispatch', async t => {
+  const { head } = fixture(t);
+  const checked = t.mock.method(ProofGoals.prototype, 'verify', async () => ({
+    status: 'ok', detached: false, passed: true,
+  }));
+  const session = new SavedQueries(head);
+  t.after(() => session.dispose());
+  const first = await session.check({ command: 'verify', receipt: true });
+  const receipt = readReceipt(first.body);
+  assert.equal((await session.check({ command: 'verify', replay: receipt })).body.replayed, true);
+  write(head, '../common/src/lib.rt', 'fn replacement() {}');
+  assert.equal((await session.check({ command: 'verify', replay: receipt })).body.status, 'stale');
+  assert.equal(checked.mock.callCount(), 2);
+});

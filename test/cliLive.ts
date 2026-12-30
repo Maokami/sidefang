@@ -44,6 +44,12 @@ try {
     assert.equal(preview.verified, undefined);
     assert.equal(fs.readFileSync(file, 'utf8'), edited);
   }
+  const from = path.join(tmp, 'proposals.json');
+  fs.writeFileSync(from, JSON.stringify([{ id: 'a', term: 'known.requires' }, { id: 'b', term }]));
+  const comparison = check(0, 'candidates', cursor, '--from', from);
+  assert.deepEqual(comparison.passed, ['b']);
+  assert.deepEqual(comparison.results.map((r: { result: { status: string } }) => r.result.status), ['rejected', 'passed']);
+  assert.equal(fs.readFileSync(file, 'utf8'), edited);
   fs.writeFileSync(file, original);
   const live = check(0, 'verify', '--receipt');
   assert.equal(live.receipt.schema, 'sidefang.receipt.v1');
