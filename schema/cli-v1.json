@@ -9,7 +9,7 @@
       "enum": [
         "configured", "incomplete", "inventory", "reported", "none", "unresolved", "ambiguous",
         "passed", "rejected", "inconclusive", "candidates", "repair", "review", "verified", "failed", "detached",
-        "task", "submitted", "proposals", "function-review", "cancelled",
+        "task", "submitted", "proposals", "function-review", "declaration-review", "cancelled",
         "imported", "focus", "span", "missing-digest", "stale", "unavailable", "error"
       ]
     },
@@ -22,6 +22,7 @@
     "replayed": { "type": "boolean" },
     "focus": { "$ref": "#/$defs/strings" },
     "goals": { "type": "array" },
+    "guidance": { "$ref": "#/$defs/repairGuidance" },
     "owner": { "type": "string" },
     "detached": { "type": "boolean" },
     "diagnostics": { "type": "array" }
@@ -30,8 +31,9 @@
   "dependentSchemas": {
     "receipt": { "properties": { "status": { "const": "verified" } } },
     "verification": { "properties": { "status": { "const": "review" } } },
+    "guidance": { "properties": { "status": { "const": "unresolved" } } },
     "task": { "properties": { "status": { "const": "task" } } },
-    "patch": { "properties": { "status": { "const": "function-review" } } },
+    "patch": { "properties": { "status": { "enum": ["function-review", "declaration-review"] } } },
     "submission": { "properties": { "status": { "const": "submitted" } } },
     "proposals": { "properties": { "status": { "const": "proposals" } } },
     "results": { "properties": { "status": { "const": "candidates" } } },
@@ -43,14 +45,14 @@
       "if": { "properties": { "status": { "const": "task" } } },
       "then": {
         "required": ["task", "inputDigest"],
-        "properties": { "task": { "oneOf": [{ "$ref": "#/$defs/task" }, { "$ref": "#/$defs/functionTask" }] }, "inputDigest": { "$ref": "#/$defs/digest" } }
+        "properties": { "task": { "oneOf": [{ "$ref": "#/$defs/task" }, { "$ref": "#/$defs/functionTask" }, { "$ref": "#/$defs/declarationTask" }] }, "inputDigest": { "$ref": "#/$defs/digest" } }
       }
     },
     {
       "if": { "properties": { "status": { "const": "submitted" } } },
       "then": {
         "required": ["submission"],
-        "properties": { "submission": { "oneOf": [{ "$ref": "#/$defs/submission" }, { "$ref": "#/$defs/functionSubmission" }] } }
+        "properties": { "submission": { "oneOf": [{ "$ref": "#/$defs/submission" }, { "$ref": "#/$defs/functionSubmission" }, { "$ref": "#/$defs/declarationSubmission" }] } }
       }
     },
     {
@@ -60,6 +62,16 @@
         "properties": {
           "inputDigest": { "$ref": "#/$defs/digest" }, "bodyDigest": { "$ref": "#/$defs/digest" },
           "target": { "$ref": "#/$defs/functionTarget" }, "patch": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "status": { "const": "declaration-review" } } },
+      "then": {
+        "required": ["inputDigest", "bodyDigest", "target", "patch"],
+        "properties": {
+          "inputDigest": { "$ref": "#/$defs/digest" }, "bodyDigest": { "$ref": "#/$defs/digest" },
+          "target": { "$ref": "#/$defs/declarationTarget" }, "patch": { "type": "string", "minLength": 1 }
         }
       }
     },
@@ -322,6 +334,25 @@
     "label": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
     "candidateId": { "type": "string", "pattern": "^[A-Za-z0-9_.-]{1,64}$" },
     "term": { "type": "string", "minLength": 1, "maxLength": 8192 },
+    "repairGuidance": {
+      "type": "object", "additionalProperties": false,
+      "required": ["evidence", "base", "head", "owner", "field", "source", "before", "after", "examples"],
+      "properties": {
+        "evidence": { "const": "source" }, "base": { "$ref": "#/$defs/digest" }, "head": { "$ref": "#/$defs/digest" },
+        "owner": { "type": "string" }, "field": { "const": "returns" }, "source": { "type": "string" },
+        "before": { "type": "string" }, "after": { "type": "string" },
+        "examples": {
+          "type": "array", "minItems": 1, "maxItems": 3,
+          "items": {
+            "type": "object", "required": ["owner", "file", "line", "term"], "additionalProperties": false,
+            "properties": {
+              "owner": { "type": "string" }, "file": { "type": "string" },
+              "line": { "type": "integer", "minimum": 1 }, "term": { "type": "string", "minLength": 1 }
+            }
+          }
+        }
+      }
+    },
     "functionTarget": {
       "type": "object", "additionalProperties": false,
       "required": ["commit", "tree", "environment", "file", "name", "original", "toolchain", "reviewer"],
@@ -348,6 +379,36 @@
         "schema": { "const": "sidefang.function-result.v1" }, "taskId": { "type": "string", "format": "uuid" },
         "inputDigest": { "$ref": "#/$defs/digest" }, "bodyDigest": { "$ref": "#/$defs/digest" },
         "body": { "type": "string", "minLength": 1, "maxLength": 8192, "pattern": "^[ -~\\t\\n]+$" }
+      }
+    },
+    "declarationTarget": {
+      "type": "object", "additionalProperties": false,
+      "required": ["commit", "tree", "environment", "file", "name", "original", "toolchain", "reviewer", "statement"],
+      "properties": {
+        "commit": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+        "file": { "enum": ["engine/specs/Lib.antt", "engine/proofs/Lib.antt"] },
+        "name": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,127}$" },
+        "statement": { "type": "string", "minLength": 1, "maxLength": 8192 },
+        "tree": { "$ref": "#/$defs/digest" }, "environment": { "$ref": "#/$defs/digest" },
+        "original": { "$ref": "#/$defs/digest" }, "toolchain": { "$ref": "#/$defs/digest" },
+        "reviewer": { "$ref": "#/$defs/digest" }
+      }
+    },
+    "declarationTask": {
+      "type": "object", "additionalProperties": false, "required": ["schema", "kind", "id", "agent", "target"],
+      "properties": {
+        "schema": { "const": "sidefang.declaration-task.v1" }, "kind": { "const": "declaration" },
+        "id": { "type": "string", "format": "uuid" }, "agent": { "$ref": "#/$defs/candidateId" },
+        "target": { "$ref": "#/$defs/declarationTarget" }
+      }
+    },
+    "declarationSubmission": {
+      "type": "object", "additionalProperties": false,
+      "required": ["schema", "taskId", "inputDigest", "body", "bodyDigest"],
+      "properties": {
+        "schema": { "const": "sidefang.declaration-result.v1" }, "taskId": { "type": "string", "format": "uuid" },
+        "inputDigest": { "$ref": "#/$defs/digest" }, "bodyDigest": { "$ref": "#/$defs/digest" },
+        "body": { "type": "string", "minLength": 1, "maxLength": 8192, "pattern": "^[!-~](?:[ -~]*[!-~])?$" }
       }
     },
     "task": {

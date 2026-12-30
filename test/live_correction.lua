@@ -12,6 +12,7 @@ local function run()
   vim.cmd.edit(vim.fn.fnameescape(path))
   local win, buf = api.nvim_get_current_win(), api.nvim_get_current_buf()
   assert(vim.wait(10000, function() return vim.fn.exists(':RattleGoals') == 2 end))
+  if vim.env.SIDEFANG_LIVE_PREPARE == '1' then dofile('test/prepare.lua')(buf) end
   local info = require('sidefang.info')
   local last, transient = 0, false
   api.nvim_create_autocmd('DiagnosticChanged', { buffer = buf, callback = function(event)

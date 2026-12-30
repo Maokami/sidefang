@@ -1,0 +1,15 @@
+#[total]
+pub fn slot(x: u8) -> u8
+    requires { x < 32 }
+    ensures { result < 32 }
+{
+    x
+}
+
+#[total]
+pub fn lane(y: u8) -> u8
+    requires { y < 16 }
+    ensures { (result < 16) × (result ≡ y) }
+{
+    y
+}

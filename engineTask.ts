@@ -6,32 +6,43 @@ import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { crateIndex } from './analysis';
-import { entry, frozenBase } from './functionBase';
+import { declarationFiles, frozenBase, mainFile } from './engineBase';
+import { replaceDeclarationBody, selectDeclarationBody } from './declarationBody';
 import { replaceFunctionBody, selectFunctionBody } from './functionBody';
 import { crateInputs, pinnedTheoremInputs, sha256 } from './proofIdentity';
 import { localCheckerIdentity, readReceipt, receiptInputs } from './receipt';
 import { result, SavedQueries } from './savedQueries';
 
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
-const target = z.strictObject({
+const functionTarget = z.strictObject({
   commit: z.string().regex(/^[0-9a-f]{40}$/), tree: digest, environment: digest,
-  file: z.literal(entry), name: z.string().regex(/^[a-zA-Z_]\w{0,127}$/),
+  file: z.literal(mainFile), name: z.string().regex(/^[a-zA-Z_]\w{0,127}$/),
   original: digest, toolchain: digest, reviewer: digest,
 });
-const assignment = z.strictObject({
-  schema: z.literal('sidefang.function-task.v1'), kind: z.literal('function'), id: z.uuid(),
-  agent: z.string().regex(/^[a-zA-Z0-9_.-]{1,64}$/), target,
+const declarationTarget = functionTarget.extend({
+  file: z.enum(declarationFiles), name: z.string().regex(/^[a-zA-Z_][\w-]{0,127}$/),
+  statement: z.string().min(1).max(8192),
 });
+const identity = { id: z.uuid(), agent: z.string().regex(/^[a-zA-Z0-9_.-]{1,64}$/) };
+const assignment = z.discriminatedUnion('kind', [
+  z.strictObject({ schema: z.literal('sidefang.function-task.v1'), kind: z.literal('function'),
+    ...identity, target: functionTarget }),
+  z.strictObject({ schema: z.literal('sidefang.declaration-task.v1'), kind: z.literal('declaration'),
+    ...identity, target: declarationTarget }),
+]);
+type Kind = z.infer<typeof assignment>['kind'];
 const taskFile = z.strictObject({
   schema: z.literal('sidefang.cli.v1'), status: z.literal('task'), task: assignment, inputDigest: digest,
 });
-const bodyText = z.string().min(1).max(8192).refine(s => Buffer.byteLength(s) <= 8192 && !/[^ -~\t\n]/.test(s));
+const bodyText = z.string().min(1).max(8192).regex(/^[ -~\t\n]+$/);
+const proofText = z.string().min(1).max(8192).regex(/^[!-~](?:[ -~]*[!-~])?$/);
+const submission = { taskId: z.uuid(), inputDigest: digest, bodyDigest: digest };
 const replyFile = z.strictObject({
   schema: z.literal('sidefang.cli.v1'), status: z.literal('submitted'),
-  submission: z.strictObject({
-    schema: z.literal('sidefang.function-result.v1'), taskId: z.uuid(), inputDigest: digest,
-    body: bodyText, bodyDigest: digest,
-  }),
+  submission: z.discriminatedUnion('schema', [
+    z.strictObject({ schema: z.literal('sidefang.function-result.v1'), ...submission, body: bodyText }),
+    z.strictObject({ schema: z.literal('sidefang.declaration-result.v1'), ...submission, body: proofText }),
+  ]),
 });
 
 function reviewer() {
@@ -52,15 +63,29 @@ function identify(root: string, base: Base, name: string) {
   const inputs = crateInputs(root, process.env.PROOFLINE_WORKSPACE, [...crateIndex().files(root, undefined, true)]);
   if (inputs.crate !== 'proofline' || [...inputs.files.keys()].filter(f => /^app\/src\/.*\.rt$/.test(f)).length !== 1)
     throw Error('Expected the single-source Sidefang engine crate');
-  return target.parse({ commit: base.commit, tree: base.tree, environment: inputs.environment,
-    file: entry, name, original: sha256(base.source), toolchain: pinnedTheoremInputs.expected, reviewer: reviewer() });
+  const file = base.entry;
+  const common = { commit: base.commit, tree: base.tree, environment: inputs.environment,
+    file, name, original: sha256(base.source), toolchain: pinnedTheoremInputs.expected, reviewer: reviewer() };
+  if (file === mainFile) return functionTarget.parse(common);
+  const { statement } = selectDeclarationBody(base.source, name);
+  return declarationTarget.parse({ ...common, statement });
 }
 
-export function createFunctionTask(root: string, name: string, agent: string) {
-  const base = frozenBase(root);
-  if (!base.matches(base.source)) throw Error('Expected a clean reviewer checkout. Keep exchange files outside it.');
-  selectFunctionBody(base.source, name);
-  const task = assignment.parse({ schema: 'sidefang.function-task.v1', kind: 'function', id: randomUUID(),
+function owner(kind: Kind, id: string) {
+  if (kind === 'function') return { file: mainFile, name: id } as const;
+  const [module, name, ...extra] = id.split(':');
+  const file = declarationFiles.find(f => f === 'engine/' + module);
+  if (!file || !name || extra.length) throw Error('Expected specs/Lib.antt:NAME or proofs/Lib.antt:NAME');
+  return { file, name };
+}
+
+export function createBodyTask(root: string, kind: Kind, id: string, agent: string) {
+  const { file, name } = owner(kind, id);
+  const base = frozenBase(root, file);
+  if (!base.source.endsWith('\n') || base.source.includes('\r')) throw Error('Expected engine sources with LF line endings');
+  if (!base.matches(base.source)) throw Error('Use a clean reviewer worktree. Keep exchange files and local state outside it.');
+  if (kind === 'function') selectFunctionBody(base.source, name);
+  const task = assignment.parse({ schema: 'sidefang.' + kind + '-task.v1', kind, id: randomUUID(),
     agent, target: identify(root, base, name) });
   return result(0, 'task', { task, inputDigest: sha256(JSON.stringify(task)) });
 }
@@ -68,38 +93,42 @@ export function createFunctionTask(root: string, name: string, agent: string) {
 function readTask(input: unknown) {
   const parsed = taskFile.safeParse(input);
   if (!parsed.success || sha256(JSON.stringify(parsed.data.task)) !== parsed.data.inputDigest)
-    throw Error('Invalid function task or digest');
+    throw Error('Invalid engine task or digest');
   return parsed.data;
 }
 
 // Offline transport has no workspace or checker authority.
 export function submitBody(input: unknown, body: string) {
   const { task, inputDigest } = readTask(input);
-  if (!bodyText.safeParse(body).success) throw Error('Expected 1–8192 ASCII bytes with LF line endings');
-  return result(0, 'submitted', { submission: { schema: 'sidefang.function-result.v1', taskId: task.id,
+  if (task.kind === 'declaration') {
+    body = body.replace(/\n$/, '');
+    if (!proofText.safeParse(body).success) throw Error('Expected one unpadded ASCII proof expression');
+  } else if (!bodyText.safeParse(body).success) throw Error('Expected 1–8192 ASCII bytes with LF line endings');
+  return result(0, 'submitted', { submission: { schema: 'sidefang.' + task.kind + '-result.v1', taskId: task.id,
     inputDigest, body, bodyDigest: sha256(body) } });
 }
 
 function plan(root: string, input: unknown, response: unknown, saved: boolean) {
   const { task, inputDigest } = readTask(input);
   const parsed = replyFile.safeParse(response);
-  if (!parsed.success || parsed.data.submission.bodyDigest !== sha256(parsed.data.submission.body))
-    throw Error('Invalid function submission or body digest');
+  if (!parsed.success || parsed.data.submission.schema !== 'sidefang.' + task.kind + '-result.v1' ||
+      parsed.data.submission.bodyDigest !== sha256(parsed.data.submission.body))
+    throw Error('Invalid engine submission or body digest');
   const s = parsed.data.submission;
   if (s.taskId !== task.id || s.inputDigest !== inputDigest) return;
-  const base = frozenBase(root);
   const t = task.target;
+  const base = frozenBase(root, t.file);
   if (base.commit !== t.commit || base.tree !== t.tree || sha256(base.source) !== t.original) return;
-  const edited = replaceFunctionBody(base.source, t.name, s.body);
-  if (edited === base.source) throw Error('Expected a changed function body');
+  const replace = task.kind === 'function' ? replaceFunctionBody : replaceDeclarationBody;
+  const edited = replace(base.source, t.name, s.body);
+  if (edited === base.source) throw Error('Expected a changed body');
   const current = () => base.matches(saved ? edited : base.source) &&
     isDeepStrictEqual(identify(root, base, t.name), t);
   if (!current()) return;
   return { base, edited, current, t, inputDigest, bodyDigest: s.bodyDigest };
 }
 
-function patch(before: string, after: string) {
-  if (!before.endsWith('\n') || before.includes('\r')) throw Error('Expected engine sources with LF line endings');
+function patch(entry: string, before: string, after: string) {
   const a = before.split('\n'), b = after.split('\n');
   let start = 0, suffix = 0;
   while (start < a.length && a[start] === b[start]) start++;
@@ -115,14 +144,15 @@ function patch(before: string, after: string) {
 
 const stale = () => result(2, 'stale', { proofState: 'invalidated' });
 
-export function reviewFunction(root: string, input: unknown, response: unknown) {
+export function reviewBody(root: string, input: unknown, response: unknown) {
   const change = plan(root, input, response, false);
   if (!change) return stale();
   const { base, edited, t, inputDigest, bodyDigest } = change;
-  return result(0, 'function-review', { inputDigest, bodyDigest, target: t, patch: patch(base.source, edited) });
+  return result(0, base.entry === mainFile ? 'function-review' : 'declaration-review',
+    { inputDigest, bodyDigest, target: t, patch: patch(base.entry, base.source, edited) });
 }
 
-export async function gradeFunction(root: string, input: unknown, response: unknown) {
+export async function gradeBody(root: string, input: unknown, response: unknown) {
   const change = plan(root, input, response, true);
   if (!change) return stale();
   const { base, edited, current, t, inputDigest, bodyDigest } = change;

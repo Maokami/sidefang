@@ -1,6 +1,6 @@
-# Hand a proof hole or a Rattle function to an agent
+# Assign a proof hole, a Rattle function or an AnTT declaration
 
-For an engine implementation change, [hand off one Rattle function](#hand-off-a-rattle-function). The walkthrough below covers a proof expression.
+To keep an engine theorem fixed while changing its proof, [assign one AnTT declaration](#hand-off-one-antt-declaration). For an engine implementation change, [hand off one Rattle function](#hand-off-a-rattle-function). The walkthrough below covers a proof expression.
 
 Use a [plain proposal file](cli.md#compare-proposals-for-one-hole) for a quick exchange at the same desk. Use a task when an agent works in another checkout, when several assignments name the same hole or when a saved edit might make a reply obsolete.
 
@@ -126,3 +126,43 @@ git apply "$out/review.patch"
 Grading needs the [pinned theorem tools](first-check.md). Use the same reviewer build and Node version throughout. If the base, inputs or grader change, start again. A successful result has `status: "verified"`, `verified: true`, `replayed: true` and a receipt. The checker verified the saved crate and repeated the check in a temporary reconstruction from Git. Dependencies are assumed by contract. Check the executable and Wasm separately before delivery.
 
 Assignments and receipts are unsigned. A hash cannot authenticate a builder. Keep generated directories (`dist/`, `node_modules/` at the root and under `editors/vscode/`, and `doc/tags`) under reviewer control. They are excluded from the untracked file check. See [ADR 0022](adr/0022-function-tasks.md) for scope and limitations.
+
+## Hand off one AnTT declaration
+
+Suppose you want another proof of `trial-no-replay`. The builder may change only the term after `=`. Read `task.target.statement` to see the public signature and equation binders the reviewer will keep fixed.
+
+Start at the root of a built Sidefang checkout with the [theorem tools](first-check.md) configured. Keep the built CLI and exchange files outside a new, clean reviewer worktree. Continue only after each command succeeds.
+
+```sh
+sf="$PWD/bin/sidefang"
+out="$(mktemp -d)"
+git worktree add --detach "$out/reviewer" HEAD
+export SIDEFANG_WORKSPACE="$out/reviewer"
+cd "$SIDEFANG_WORKSPACE"
+"$sf" task specs/Lib.antt:trial-no-replay --kind declaration --crate engine --agent alpha > "$out/task.json"
+```
+
+A builder can respond offline with just the assignment and a term. For this local walkthrough, use an alternative proof that names both facts explicitly.
+
+```sh
+printf '%s\n' 'omega only (newer, accepted.2)' > "$out/term.antt"
+"$sf" submit "$out/task.json" --from "$out/term.antt" > "$out/reply.json"
+```
+
+Use the original task to review the reply. Check that the patch changes only the proof and that the fixed statement is the one you intended.
+
+```sh
+"$sf" proposals "$out/task.json" --from "$out/reply.json" --crate engine
+"$sf" proposals "$out/task.json" --from "$out/reply.json" --crate engine --raw > "$out/review.patch"
+git apply --check "$out/review.patch"
+cat "$out/review.patch"
+```
+
+If you accept the change, apply it and leave it unstaged. Grading checks the saved engine and repeats the check on a reconstruction from the original commit. Look for both `verified: true` and `replayed: true`. Keep the reviewer worktree until you have saved any patch you want to keep.
+
+```sh
+git apply "$out/review.patch"
+"$sf" grade "$out/task.json" --from "$out/reply.json" --crate engine
+```
+
+This works for a [small subset](../declarationBody.ts) of `specs/Lib.antt:NAME` and `proofs/Lib.antt:NAME` in the engine. Use LF, one public top-level signature and a single unindented equation on one line. The original body must fit the grammar or name a hole. Submit a different term of 1–8,192 printable ASCII bytes without padding, optionally followed by one LF. Examples include `refl`, a bound fact, a supported imported helper applied to facts, or `omega` with an explicit list. An ambiguous definition, new declaration, change to the statement or competing save blocks the handoff. See [ADR 0023](adr/0023-declaration-tasks.md).

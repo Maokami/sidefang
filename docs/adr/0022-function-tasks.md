@@ -14,9 +14,9 @@ A builder changing `admit_trial` could accidentally weaken the condition on whic
 
 The reviewer keeps the original assignment, a trusted installation and an isolated Git checkout. The builder receives a copy of the assignment and returns the interior of one function as data. It has no write access to the reviewer's inputs. Digests detect mismatches. They provide no authentication.
 
-1. [Read the baseline](../../functionBase.ts) from Git blobs, pin the commit and tree and compare the index, file modes and working bytes. Require the single-source Sidefang engine. Pin its dependency inputs, the expected theorem toolchain and the local reviewer identity.
+1. [Read the baseline](../../engineBase.ts) from Git blobs, pin the commit and tree and compare the index, file modes and working bytes. Require the single-source Sidefang engine. Pin its dependency inputs, the expected theorem toolchain and the local reviewer identity.
 2. [Select a unique function](../../functionBody.ts) with a totality attribute, scalar signature and explicit postcondition. Admit only a small grammar of expressions, branches and returns. Require the original and replacement to fit. Keep the braces, signature and every byte outside them fixed.
-3. [Render a patch](../../functionTask.ts) locally. The reviewer decides whether to apply it. Grade only the exact saved result with an unchanged index. Recheck identities around verification and replay the resulting receipt in a new workspace reconstructed from the pinned blobs and proposed body.
+3. [Render a patch](../../engineTask.ts) locally. The reviewer decides whether to apply it. Grade only the exact saved result with an unchanged index. Recheck identities around verification and replay the resulting receipt in a new workspace reconstructed from the pinned blobs and proposed body.
 4. Report a crate theorem under dependency contracts only after both checks succeed. A proposal, patch or failed replay cannot authorize a verdict. Keep [the delivery build](../../.github/workflows/engine.yml) responsible for executable tests and Wasm parity.
 
 ## Consequences

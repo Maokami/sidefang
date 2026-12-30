@@ -59,6 +59,12 @@ This distinction matters when reading a menu or consuming `proofline/suggestions
 
 A run with the [new choice rule](https://github.com/Maokami/sidefang/issues/126) on the same three cases reproduced the three first-place results and 1/8 accepted templates. All three reference applications still passed. Warm p95 across 100 searches per case was 1.23 ms for arithmetic, 2.87 ms for recursion and 0.70 ms for the loop. First diagnostics took 10.00, 8.21 and 7.85 seconds respectively. Host load varied. The added implicit-type and ambiguity cases are [unit tests](../../test/lemmaHints.test.ts). The three compiler examples give no evidence that more templates pass as written.
 
+### A separate arithmetic preview
+
+When the goal identifies a projection from a uniquely scoped fact, the menu can now show `is_empty now.bytes.now _` and explain the projection. The final underscore records a missing proof. A separate `arithmeticTrial` offers `is_empty now.bytes.now omega` for preview. This option requires one remaining final premise, an explicit natural-number comparison tied to a supplied natural or list length, and no ambiguity in the local context. Choosing the suggestion opens the usual editable preview. It never applies an edit by itself.
+
+On a rerun of these three cases, retrieval stayed at 3/3 and the regular templates still passed 1/8. The one additional arithmetic preview passed the temporary check. It coincided with the complete loop reference, so the harness ran that expression once and recorded both roles. The recursive template still has two blanks. Inferring a composition such as `ap keys known.in-None.is` remains open. These are the same small examples, with no evidence of a general success rate.
+
 ### Reproduce
 
 Apple M4, Node 26.0.0, Docker Linux amd64, Rattle `3237c1496`, 2026-12-30. Run from the Sidefang checkout after setting `RATTLE_ROOT` to a checkout containing the pinned upstream commit and configuring the [saved checker](../cli.md). The harness reads Git objects and uses a temporary workspace. Any unavailable check invalidates the run.

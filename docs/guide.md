@@ -42,6 +42,8 @@ Press `\L` at the first hole. The menu lists visible bindings and earlier helper
 
 ### Edit a proof with live feedback
 
+If the crate has local dependencies, you can run `:RattlePrepare` in a trusted, configured workspace while you read the proof. Wait for **Dependencies ready for trials** before timing the first query. This moves work earlier. It builds saved dependency interfaces and contracts only. It skips the active crate and the private worker and gives no proof verdict. Verification always rebuilds from fresh inputs.
+
 Open a crate proof under `proofs/` and run `:RattleGoals!` at a hole. Keep the panel open and type in the proof buffer. The header shows **editing** while old links expire, then **checking** during the current trial. A new edit supersedes an older request. The panel also follows edits in a paired workbench or a generated-goals panel. The checker reads the edited proof for remaining goals. In a generated view, if the trial reports no holes and no goal at the answer, the panel can recover the generated goal and its trace from the same revision while keeping current diagnostics. Open **Check details** to see which trial supplied the **Generated goal** and which checked the **Current answer**. Use `:RattleGoals` to inspect generated goals again.
 
 - Put the cursor on a hole to see its expected type and context first. In Insert mode the caret just after a hole also selects it if the match is unique. This display hint leaves jump and edit ranges unchanged.
@@ -81,6 +83,7 @@ Open [vec/app/src/main.rt](https://github.com/anthropics/rattle/blob/3237c1496bb
 | --- | --- |
 | `:RattleInfo` / `:RattlePeek` | Follow the cursor in a side panel or inspect once in a floating preview. Press Enter on a link, `p` to pin, or `q` to close the panel. |
 | `:RattleOrigins {report-file} {producer-sha256} [function goal]` | Inspect [draft Foundation origins](foundation.md#inspecting-a-draft-in-neovim) at the cursor or jump to a unique pair in the current Rattle file. Requires a separately supplied digest. |
+| `:RattlePrepare` | Explicitly prepare saved local dependencies for proof trials in this session. |
 | `:RattleGoals` / `:RattleGoals!` | Inspect [compiler goals](#compiler-goals) and assumptions on the current line, before or after loading proof answers. |
 | `:RattleNextHole` / `:RattlePrevHole` | Visit holes from the current remaining-goals report. |
 | `:RattleSuggest` / `:RattleSuggest!` | [Rank helper declarations](research/lemma-search.md) at a reported hole. Fill in missing arguments for a temporary trial, or jump to a declaration with `!`. |

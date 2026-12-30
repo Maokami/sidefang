@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
-import { createFunctionTask, reviewFunction, submitBody } from '../functionTask';
+import { createBodyTask, gradeBody, reviewBody, submitBody } from '../engineTask';
 
 function fixture(t: TestContext) {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sidefang-body-')));
@@ -25,7 +25,7 @@ function fixture(t: TestContext) {
   git('add', '.');
   git('-c', 'user.email=test@example.org', '-c', 'user.name=Test', 'commit', '-qm', 'seed');
   const source = path.join(root, 'src/main.rt');
-  const task = createFunctionTask(root, 'lemma_rank', 'builder').body;
+  const task = createBodyTask(root, 'function', 'lemma_rank', 'builder').body;
   const body = '\n    if shape { 5 } else { 0 }\n';
   const reply = submitBody(task, body).body;
   return { dir, workspace, root, source, git, task, reply, body };
@@ -34,7 +34,7 @@ function fixture(t: TestContext) {
 test('offline function exchange yields a reviewable patch, never a saved verdict or implicit edit', t => {
   const { root, workspace, source, task, reply, body } = fixture(t);
   const before = fs.readFileSync(source, 'utf8');
-  const view = reviewFunction(root, task, reply);
+  const view = reviewBody(root, task, reply);
   assert.equal(view.body.status, 'function-review');
   assert.equal(view.body.verified, undefined);
   assert.equal(fs.readFileSync(source, 'utf8'), before);
@@ -43,16 +43,16 @@ test('offline function exchange yields a reviewable patch, never a saved verdict
   execFileSync('git', ['apply', '-'], { cwd: workspace, input: patch });
   const after = fs.readFileSync(source, 'utf8');
   assert.ok(after.includes(body));
-  assert.equal(reviewFunction(root, task, reply).body.status, 'stale');
+  assert.equal(reviewBody(root, task, reply).body.status, 'stale');
   assert.throws(() => submitBody(task, 'x'.repeat(8193)));
-  assert.throws(() => reviewFunction(root, task, { ...reply, verified: true }));
-  assert.throws(() => reviewFunction(root, task, { ...reply, submission: { ...reply.submission as object, body: '0' } }));
-  assert.throws(() => reviewFunction(root, { ...task, inputDigest: '0'.repeat(64) }, reply));
+  assert.throws(() => reviewBody(root, task, { ...reply, verified: true }));
+  assert.throws(() => reviewBody(root, task, { ...reply, submission: { ...reply.submission as object, body: '0' } }));
+  assert.throws(() => reviewBody(root, { ...task, inputDigest: '0'.repeat(64) }, reply));
 });
 
 test('review rejects unrelated, staged, untracked and linked input changes even if Git hides them', t => {
   const { workspace, git, root, task, reply } = fixture(t);
-  const stale = () => assert.equal(reviewFunction(root, task, reply).body.status, 'stale');
+  const stale = () => assert.equal(reviewBody(root, task, reply).body.status, 'stale');
   for (const name of ['engine/specs/Lib.antt', 'engine/proofs/Lib.antt', 'engine/src/main.rt', 'engine/BUILD.bazel',
     'test/cli.test.ts', 'tools/parity.ts', 'tools/build-engine.sh', 'package-lock.json']) {
     const file = path.join(workspace, name), before = fs.readFileSync(file);
@@ -103,6 +103,67 @@ test('function CLI requires an explicit task kind, offline body file and local r
   const grade = ['grade', 'task', '--from', 'reply', '--crate', root];
   run([...grade, '--checks'], 2);
   assert.equal(JSON.parse(run(grade, 2)).status, 'stale');
+  const decl = 'specs/Lib.antt:trial-no-replay';
+  const issued = run(['task', decl, '--kind', 'declaration', '--crate', root, '--agent', 'alpha'], 0);
+  fs.writeFileSync(path.join(dir, 'declaration'), issued);
+  for (const size of [8192, 8193]) {
+    fs.writeFileSync(path.join(dir, 'body'), 'x'.repeat(size) + '\n');
+    run(['submit', 'declaration', '--from', 'body'], size === 8192 ? 0 : 2);
+  }
   fs.appendFileSync(path.join(root, 'proofs/Lib.antt'), '\n');
   assert.equal(JSON.parse(run([...review, '--crate', root, '--raw'], 2)).status, 'stale');
+});
+
+test('only the RHS of the named AnTT declaration can change, binding its statement to review', async t => {
+  const { root, workspace, source, reply: foreign } = fixture(t);
+  const target = 'specs/Lib.antt:trial-no-replay';
+  const name = path.join(root, 'specs/Lib.antt');
+  const before = fs.readFileSync(name, 'utf8');
+  const request = createBodyTask(root, 'declaration', target, 'alpha').body;
+  const task = request.task as { target: { statement: string; file: string } };
+  assert.equal(task.target.file, 'engine/specs/Lib.antt');
+  assert.match(task.target.statement, /^pub trial-no-replay : [\s\S]*old < next[\s\S]*newer accepted =$/);
+  assert.ok(before.includes(task.target.statement));
+  const proposal = 'omega only (newer, accepted.2)';
+  const reply = submitBody(request, proposal + '\n').body;
+  assert.deepEqual(reply, submitBody(request, proposal).body);
+  assert.throws(() => submitBody(request, 'refl\naxiom pub fake : ⊥\n'));
+  assert.throws(() => reviewBody(root, request, { ...reply, verified: true }));
+  assert.throws(() => reviewBody(root, request, submitBody(request, 'axiom').body));
+  assert.throws(() => reviewBody(root, request, foreign));
+  const review = () => reviewBody(root, request, reply);
+  const preview = review();
+  assert.equal(preview.body.status, 'declaration-review');
+  assert.deepEqual(preview.body.target, task.target);
+  assert.equal(preview.body.verified, undefined);
+  assert.equal(fs.readFileSync(name, 'utf8'), before);
+  assert.equal((await gradeBody(root, request, reply)).body.status, 'stale');
+  for (const edit of [before.replace('old < next', 'old ≤ next'), 'axiom pub fake : ⊥\n' + before,
+    before.replace('pub trial-no-replay', 'abbrev trial-no-replay')]) {
+    assert.notEqual(edit, before);
+    fs.writeFileSync(name, edit);
+    assert.equal(review().body.status, 'stale');
+    fs.writeFileSync(name, before);
+  }
+  execFileSync('git', ['apply', '-'], { cwd: workspace, input: String(preview.body.patch) });
+  assert.equal(fs.readFileSync(name, 'utf8'), before.replace('omega accepted.2', proposal));
+  fs.appendFileSync(source, '\n');
+  assert.equal((await gradeBody(root, request, reply)).body.status, 'stale');
+});
+
+test('engine proof tasks require a unique root module, a stable statement and a matching result kind', t => {
+  const { root } = fixture(t);
+  const issue = (id: string) => createBodyTask(root, 'declaration', id, 'alpha').body;
+  for (const id of ['trial-no-replay', '../specs/Lib.antt:trial-no-replay', 'specs/Lib.antt:TrialFrame',
+    'proofs/Lib.antt:trial-no-replay', 'specs/Lib.antt:trial-no-replay:1', 'specs/Unimported.antt:lemma']) {
+    assert.throws(() => issue(id));
+  }
+  const req = issue('proofs/Lib.antt:checked_context');
+  const alt = issue('specs/Lib.antt:trial-no-replay');
+  const reply = submitBody(req, 'refl').body;
+  const sub = reply.submission as object;
+  assert.equal(reviewBody(root, alt, reply).body.status, 'stale');
+  const view = reviewBody(root, req, reply).body;
+  assert.match(String(view.patch), /^--- a\/engine\/proofs\/Lib.antt\n/);
+  assert.throws(() => reviewBody(root, req, { ...reply, submission: { ...sub, schema: 'sidefang.function-result.v1' } }));
 });

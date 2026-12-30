@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { agentConfig } from './agentConfig';
 import { createTask, extractProposals, submitTask } from './agentTask';
-import { createFunctionTask, gradeFunction, reviewFunction, submitBody } from './functionTask';
+import { createBodyTask, gradeBody, reviewBody, submitBody } from './engineTask';
 import { repairContract } from './contractRepair';
 import { reviewProofs } from './proofReview';
 import { compareCandidates } from './proofCandidates';
@@ -22,8 +22,9 @@ const usage = [
   'sidefang candidates FILE:LINE:COLUMN --from PROPOSALS.json [--jobs 1|2]',
   'sidefang task FILE:LINE:COLUMN --crate DIR --agent ID [--attempts N] [--jobs 1|2] [--timeout-ms N]',
   'sidefang task NAME --kind function --crate engine --agent ID',
-  'sidefang submit FUNCTION_TASK.json --from BODY.rt',
-  'sidefang grade FUNCTION_TASK.json --from RESULT.json --crate engine',
+  'sidefang task MODULE.antt:NAME --kind declaration --crate engine --agent ID',
+  'sidefang submit ENGINE_TASK.json --from BODY',
+  'sidefang grade ENGINE_TASK.json --from RESULT.json --crate engine',
   'sidefang submit TASK.json --crate DIR --from PROPOSALS.json [--checks]',
   'sidefang proposals TASK.json --crate DIR --from RESULT.json [--raw]',
   'sidefang review --base BASE --crate HEAD [--verify]',
@@ -133,8 +134,8 @@ async function run(input: ReturnType<typeof options>) {
     if (!input.crate || !input.agent || [input.attempts, input.jobs, input['timeout-ms']].some(
       n => n !== undefined && !/^[1-9]\d*$/.test(n))) throw Error(usage);
     if (input.kind !== undefined) {
-      if (input.kind !== 'function' || input.attempts || input.jobs || input['timeout-ms']) throw Error(usage);
-      return createFunctionTask(root, input.file, input.agent);
+      if ((input.kind !== 'function' && input.kind !== 'declaration') || input.attempts || input.jobs || input['timeout-ms']) throw Error(usage);
+      return createBodyTask(root, input.kind, input.file, input.agent);
     }
     return createTask(root, input.file, input.agent, {
       attempts: Number(input.attempts ?? 2), jobs: Number(input.jobs ?? 1), timeoutMs: Number(input['timeout-ms'] ?? 180_000),
@@ -143,14 +144,14 @@ async function run(input: ReturnType<typeof options>) {
   if (command === 'submit' || command === 'proposals' || command === 'grade') {
     if (!input.from) throw Error(usage);
     const task = readJson(input.file, 64 * 1024);
-    if (task?.task?.kind === 'function') {
+    if (task?.task?.kind === 'function' || task?.task?.kind === 'declaration') {
       if (command === 'submit') {
         if (input.crate || input.checks) throw Error(usage);
-        return submitBody(task, new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(read(input.from, 8192)));
+        return submitBody(task, new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(read(input.from, task.task.kind === 'declaration' ? 8193 : 8192)));
       }
       if (!input.crate) throw Error(usage);
       const reply = readJson(input.from, 64 * 1024);
-      return command === 'grade' ? gradeFunction(root, task, reply) : reviewFunction(root, task, reply);
+      return command === 'grade' ? gradeBody(root, task, reply) : reviewBody(root, task, reply);
     }
     if (!input.crate || command === 'grade') throw Error(usage);
     if (command === 'proposals') return extractProposals(root, task, readJson(input.from, 512 * 1024));
@@ -202,7 +203,7 @@ export async function main(args = process.argv.slice(2)) {
     }
     const { body, code } = await run(input);
     process.exitCode = code;
-    if (input.raw && body.status === 'function-review') {
+    if (input.raw && (body.status === 'function-review' || body.status === 'declaration-review')) {
       process.stdout.write(String(body.patch));
       return;
     }

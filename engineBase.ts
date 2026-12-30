@@ -3,9 +3,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { sha256 } from './proofIdentity';
 
-export const entry = 'engine/src/main.rt';
+export const mainFile = 'engine/src/main.rt';
+export const declarationFiles = ['engine/specs/Lib.antt', 'engine/proofs/Lib.antt'] as const;
+type BodyFile = typeof mainFile | (typeof declarationFiles)[number];
 const generated = ['dist/', 'node_modules/', 'editors/vscode/dist/', 'editors/vscode/node_modules/', 'doc/tags'];
-const required = [entry, 'engine/BUILD.bazel', 'engine/specs/Lib.antt', 'engine/proofs/Lib.antt',
+const required = [mainFile, 'engine/BUILD.bazel', ...declarationFiles,
   'tools/parity.ts', 'tools/build-engine.sh', 'package-lock.json'];
 const maxTree = 16 * 1024 * 1024;
 
@@ -17,7 +19,7 @@ function git(dir: string, args: string[], input = '') {
 
 // The reviewer chooses a trusted local Git repository. Never check out a tree,
 // invoke a diff driver or interpret paths supplied by the remote proposal.
-export function frozenBase(root: string) {
+export function frozenBase(root: string, entry: BodyFile) {
   const dir = path.dirname(root);
   if (!process.env.PROOFLINE_WORKSPACE || fs.realpathSync(process.env.PROOFLINE_WORKSPACE) !== dir ||
       root !== path.join(dir, 'engine') || git(dir, ['rev-parse', '--show-toplevel']).toString().trim() !== dir)
@@ -69,5 +71,5 @@ export function frozenBase(root: string) {
       fs.writeFileSync(f, name === entry ? bodyEdit : bytes, { flag: 'wx', mode: 0o600 });
     }
   }
-  return { commit, tree: sha256(tree), source, matches, rebuild };
+  return { entry, commit, tree: sha256(tree), source, matches, rebuild };
 }

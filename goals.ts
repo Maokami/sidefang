@@ -99,13 +99,18 @@ export function readGoals(text: string, prefix: string, file: string) {
   return goals;
 }
 
-function inputs(root: string, files: Source[]) {
+function dependencyInputs(root: string, files: Source[]) {
   const src = snapshot(root, files);
   const meta = project(root, src);
   const data = meta.deps;
   const deps = [...new Set([...data.keys()].map((k) => k.split('/')[1]))];
   for (const [name, direct] of meta.graph)
     data.set('graph/' + name, direct.map((dep) => dep + '\n').join(''));
+  return { data, args: [meta.crate, ...deps], detached: meta.detached, src };
+}
+
+function inputs(root: string, files: Source[]) {
+  const { data, args, detached, src } = dependencyInputs(root, files);
   for (const [name, text] of src) data.set('app/' + name, text);
   for (const file of files) {
     const uri = URI.parse(file.doc.uri);
@@ -113,7 +118,7 @@ function inputs(root: string, files: Source[]) {
     if (uri.scheme === 'file' && /^(proofs|specs|lemmas)\/.+\.antt$/.test(name))
       data.set('app/' + name, file.doc.getText().replaceAll('\r\n', '\n'));
   }
-  return { data, args: [meta.crate, ...deps], detached: meta.detached };
+  return { data, args, detached };
 }
 
 // Mirror collect_specs and generated --antt selection in tools/proof-trial.sh.
@@ -155,7 +160,7 @@ async function run(
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'proofline-'));
   try {
     writeSnapshot(dir, data);
-    const collect = session.prepare(toolchain, data, args, dir);
+    const { collect, validate } = session.prepare(toolchain, data, args, dir);
     const { error, stdout, stderr } = await runChecker(
       path.join(__dirname, '../tools/run-proof-trial.sh'), [toolchain, dir, ...args], dir, signal,
       {
@@ -164,6 +169,7 @@ async function run(
         env: { PROOFLINE_EXPORT: collect ? '1' : '0' },
       },
     );
+    validate?.();
     if (verify) {
       if (error?.code === 1 && !error.killed && !stdout) return { all: [], failure: stderr };
       if (error || stdout.trim() !== 'crate-theorem')
@@ -182,12 +188,13 @@ async function run(
   }
 }
 
-function identity(root: string, toolchain: string, args: string[], detached: boolean) {
-  return JSON.stringify([root, toolchainIdentity(toolchain), detached, ...args]);
+function identity(root: string, checkerId: string, args: string[], detached: boolean) {
+  return JSON.stringify([root, checkerId, detached, ...args]);
 }
 
 export class ProofGoals {
   private readonly queue = new TrialQueue();
+  private preparing?: AbortController;
   private snapshot?: { id: string; data: Map<string, string>; controller: AbortController };
   private generated?: { id: string; data: Map<string, string> };
   private completedGenerated = new WeakSet<Promise<Report>>();
@@ -203,6 +210,7 @@ export class ProofGoals {
   }
 
   stop() {
+    this.preparing?.abort();
     this.invalidate();
     this.held?.stop();
     return this.queue.running;
@@ -218,6 +226,47 @@ export class ProofGoals {
     this.waiting.clear();
   }
 
+  // A user can prepare saved dependencies before editing a proof. App edits
+  // leave that work useful. Only trial requests can consume the resulting bundle.
+  async prepare(root: string, files: Source[], attempt?: AbortSignal) {
+    const failed = (status: string) => ({ prepared: false, reused: false, status });
+    if (this.queue.running || this.held?.booting) return failed('Checker busy');
+    const controller = new AbortController();
+    this.preparing = controller;
+    try {
+      const { args, data, detached } = dependencyInputs(root, files);
+      const [crate, ...deps] = args;
+      if (detached) return failed('Open a configured Rattle workspace');
+      if (!deps.length) return failed('No local dependencies to prepare');
+      const toolchain = process.env.PROOFLINE_TOOLCHAIN;
+      if (!toolchain || !path.isAbsolute(toolchain) || !fs.existsSync(path.join(toolchain, 'goal-reader')))
+        return failed('Run tools/install-goals.sh and set SIDEFANG_TOOLCHAIN');
+      const id = identity(root, toolchainIdentity(toolchain), args, detached);
+      const collect = session.preload(toolchain, data, crate, deps);
+      return await this.queue.run(controller.signal, attempt, async signal => {
+        if (collect) {
+          const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sidefang-prepare-'));
+          try {
+            writeSnapshot(dir, data);
+            const { error, stdout, stderr } = await runChecker(
+              path.join(__dirname, '../tools/run-proof-trial.sh'),
+              [toolchain, dir, crate, 'dependencies', 'prepare', ...deps], dir, signal,
+              { timeout: 120000, maxBuffer: 17 * 1024 * 1024, env: { PROOFLINE_EXPORT: '1' } });
+            if (error) return failed('Preparation failed · ' + (stderr.trim() || error.message).slice(0, 800));
+            const latest = dependencyInputs(root, files);
+            if (signal.aborted || id !== identity(root, toolchainIdentity(toolchain), latest.args, latest.detached)
+              || !sameSnapshot(data, latest.data)) return failed('Dependency inputs changed, retry');
+            if (!stdout || collect(stdout)) return failed('Incomplete or oversized dependency export');
+          } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+        }
+        return { prepared: true, reused: !collect, dependencies: deps.length,
+          status: 'Dependencies ready for trials · no proof verdict' };
+      });
+    } catch (error) {
+      return failed(String(error));
+    } finally { this.preparing = undefined; }
+  }
+
   private async execute(
     root: string,
     files: Source[],
@@ -228,6 +277,7 @@ export class ProofGoals {
     const { mode } = request;
     const candidate = request.mode === 'verify' ? request.candidate : undefined;
     if (candidate?.signal?.aborted) throw Error('Trial superseded');
+    if (mode === 'verify') this.preparing?.abort();
     const { selection, panel, cachedOnly, live } = request.mode === 'verify' ? {} : request;
     const toolchain = process.env.PROOFLINE_TOOLCHAIN;
     if (
@@ -239,7 +289,8 @@ export class ProofGoals {
       throw Error('Run tools/install-goals.sh and set SIDEFANG_TOOLCHAIN');
     }
     const { data, args, detached } = inputs(root, files);
-    const id = identity(root, toolchain, args, detached);
+    const toolchainId = session.checkerId(toolchain);
+    const id = identity(root, toolchainId, args, detached);
     if (!this.snapshot || this.snapshot.id !== id || !sameSnapshot(this.snapshot.data, data)) {
       const selected = generatedInputs(data);
       this.invalidate(this.generated?.id === id && sameSnapshot(this.generated.data, selected));
@@ -291,7 +342,6 @@ export class ProofGoals {
         if (!this.held) return cold();
         if (mode !== 'remaining' || detached)
           return this.held.booting ? this.held.yield().then(cold) : cold();
-        const toolchainId = toolchainIdentity(toolchain);
         const startup = panel !== undefined ? 'foreground' : live ? 'overlap' : 'wait';
         return this.held.run({ root, toolchain, toolchainId, data: trialData, args: options, signal, startup }, cold);
       });
@@ -312,7 +362,7 @@ export class ProofGoals {
     const latest = inputs(root, files);
     if (
       !sameSnapshot(snapshot.data, latest.data) ||
-      id !== identity(root, toolchain, latest.args, latest.detached)
+      id !== identity(root, session.checkerId(toolchain), latest.args, latest.detached)
     ) {
       this.invalidate();
       throw Error('Trial inputs changed, retry');
@@ -338,7 +388,7 @@ export class ProofGoals {
     const current = () => {
       if (snapshot !== this.snapshot) return;
       const { args, data, detached } = inputs(root, files);
-      if (!detached && identity(root, toolchain, args, detached) === snapshot.id &&
+      if (!detached && identity(root, session.checkerId(toolchain), args, detached) === snapshot.id &&
           sameSnapshot(snapshot.data, data)) return args;
     };
     return this.queue.run(snapshot.controller.signal, attempt, async (signal) => {

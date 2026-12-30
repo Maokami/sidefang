@@ -185,7 +185,17 @@ function M.run(buf, opts)
         return vim.notify('Sidefang · ' .. (err and err.message or reply and reply.status or 'No local candidates'))
       end
       params.revision = reply.revision
-      vim.ui.select(reply.items, {
+      local choices = {}
+      for _, item in ipairs(reply.items) do
+        choices[#choices + 1] = item
+        if type(item.arithmeticTrial) == 'string' then
+          choices[#choices + 1] = {
+            application = item.arithmeticTrial,
+            detail = 'arithmetic trial · unchecked',
+          }
+        end
+      end
+      vim.ui.select(choices, {
         prompt = 'AnTT · source candidates · unchecked',
         format_item = function(item)
           local missing = item.missing or 0

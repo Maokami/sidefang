@@ -1,0 +1,15 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+use Rattle.window.crate.needs as needs
+from std.Path use refl
+
+pub slot {𝓁} : needs.slot-needs {𝓁}
+slot = record {
+  returns = λ known. known.requires;
+}
+
+pub lane {𝓁} : needs.lane-needs {𝓁}
+lane = record {
+  returns = λ known. (known.requires, refl);
+}

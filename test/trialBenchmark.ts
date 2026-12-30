@@ -31,9 +31,9 @@ async function benchmark(workspace: string) {
   let state = '';
   const prepare = TrialSession.prototype.prepare;
   TrialSession.prototype.prepare = function (tool, data, args, dir) {
-    const collect = prepare.call(this, tool, data, args, dir);
-    state = fs.existsSync(path.join(dir, 'artifacts')) ? 'hit' : collect ? 'miss' : 'fresh';
-    return collect;
+    const plan = prepare.call(this, tool, data, args, dir);
+    state = fs.existsSync(path.join(dir, 'artifacts')) ? 'hit' : plan.collect ? 'miss' : 'fresh';
+    return plan;
   };
 
   async function check(example: string, expected: string) {

@@ -110,9 +110,16 @@ async function main() {
       assert.notEqual(mounted, root);
       writeFileSync(lib, mounted);
       ask = async (asked) => {
-        writeFileSync(join(dir, 'app', asked.file), asked.text);
-        return observeApplication(resolve(tool), PROOFLINE_TOOLCHAIN, dir, [crate, ...deps], owner, asked,
-          new AbortController().signal);
+        // Each observation owns its Docker container ID, just like ProofGoals.inspect.
+        const snapshot = mkdtempSync(join(tmpdir(), 'sidefang-observe-'));
+        try {
+          cpSync(dir, snapshot, { recursive: true });
+          writeFileSync(join(snapshot, 'app', asked.file), asked.text);
+          return await observeApplication(resolve(tool), PROOFLINE_TOOLCHAIN, snapshot, [crate, ...deps], owner,
+            asked, new AbortController().signal);
+        } finally {
+          rmSync(snapshot, { recursive: true, force: true });
+        }
       };
     }
     let wrong = 0;

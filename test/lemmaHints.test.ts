@@ -181,3 +181,90 @@ test('tuple spacing and a hole beside a comma never hide a competing local', () 
     }
   }
 });
+
+test('copy an in-scope projection from the selected goal and keep its premise open', () => {
+  const prior = ['empty : (xs : List ℕ) → length xs ≤ 0 → xs ≡ []', 'empty xs h = proof'];
+  const claim = 'row.bytes.now ≡ []  (unfolded: outer.loop.bytes.now ≡ [])';
+  const facts = '\nrow ≔ outer.loop : record {bytes : Bytes; state : T}\nouter : Context';
+  const item = probe(prior, claim + facts, 'λ outer. let row = outer.loop in ?answer').items[0];
+  assert.equal(item.application, 'empty row.bytes.now _');
+  assert.equal(item.arithmeticTrial, 'empty row.bytes.now omega');
+  assert.equal(item.missing, 1);
+  assert.equal(item.evidence, 'source');
+  assert.equal(item.rank, 4);
+  assert.match(item.detail, /arg 1 \(xs\): goal projection row.bytes.now/);
+  assert.match(item.detail, /arg 2: no match/);
+  assert.doesNotMatch(item.detail, /argument type matches/);
+});
+
+test('a matched projection may constrain a later local without resolving competing proofs', () => {
+  const prior = ['rule : (x : X) → P x → Pair x x', 'rule x p = make x p'];
+  const target = 'Pair h.part.0 h.part.0\nh : Container\np : P h.part.0';
+  const unique = probe(prior, target, 'λ h p. ?answer').items[0];
+  assert.equal(unique.application, 'rule h.part.0 p');
+  assert.match(unique.detail, /argument type matches p/);
+  const duplicate = probe(prior, target + '\nq : P h.part.0', 'λ h p q. ?answer').items[0];
+  assert.equal(duplicate.application, 'rule h.part.0 _');
+  assert.match(duplicate.detail, /arg 2: ambiguous/);
+  const near = probe(prior, target.replace('0 h.part.0', '0 h.part.1'), 'λ h p. ?answer').items[0];
+  assert.doesNotMatch(near.application, /h\.part/);
+});
+
+test('do not project from invisible, ambiguous, malformed or composite goal expressions', () => {
+  const prior = ['rule : (x : X) → Box x', 'rule x = proof'];
+  const unresolved = (claim: string, body = 'λ h. ?answer') => {
+    const item = probe(prior, claim, body).items[0];
+    assert.equal(item.application, 'rule _', claim);
+    assert.doesNotMatch(item.detail, /goal projection/);
+  };
+  unresolved('Box h.field\nh : Record', 'λ outer. (λ h. h, ?answer)');
+  unresolved('Box h.field\nh : Outer\nh : Inner', 'λ h. (λ h. ?answer)');
+  unresolved('Box h.field', 'λ (h : Record). ?answer');
+  for (const type of ['_', 'Unknown ?a', '(']) unresolved('Box h.field\nh : ' + type);
+  for (const path of ['other.field', 'h..field', 'h._', 'h.x--tail', '(f h.field)', 'h' + '.part'.repeat(9)]) {
+    unresolved('Box ' + path + '\nh : Record');
+  }
+});
+
+test('never infer a projection from an argument match or a shadowed helper parameter', () => {
+  const prior = ['link : (x : X) → P x → Done', 'link x f = proof'];
+  const hidden = ['rule : (x : X) → {x : Y} → Box x', 'rule x = proof'];
+  assert.equal(probe(hidden, 'Box h.part\nh : Record').items.length, 0);
+  const local = probe(prior, 'Done\nh : Record\np : P h.part', 'λ h p. ?answer');
+  assert.equal(local.items[0].application, 'link _ p');
+});
+
+test('offer a separate arithmetic trial only for one final bound on a traced argument', () => {
+  const prior = ['small : (n : ℕ) → n < 16 → Small n', 'small n proof = witness n proof'];
+  const projected = probe(prior, 'Small h.n\nh : Record').items[0];
+  assert.equal(projected.application, 'small h.n _');
+  assert.equal(projected.arithmeticTrial, 'small h.n omega');
+  assert.equal(projected.missing, 1);
+  assert.equal(projected.evidence, 'source');
+  const local = probe(prior, 'Small h\nh : ℕ').items[0];
+  assert.equal(local.arithmeticTrial, 'small h omega');
+  const proved = probe(prior, 'Small h\nh : ℕ\nf : h < 16', 'λ h f. ?answer').items[0];
+  assert.equal(proved.application, 'small h f');
+  assert.equal(proved.arithmeticTrial, undefined);
+  const ambiguous = probe(prior, 'Small h\nh : ℕ\nf : h < 16\ng : h < 16', 'λ h f g. ?answer').items[0];
+  assert.equal(ambiguous.application, 'small h _');
+  assert.equal(ambiguous.arithmeticTrial, undefined);
+});
+
+test('do not guess arithmetic under incomplete scope, implicit binders or unrelated premises', () => {
+  const trial = (type: string, target = 'Small h.n\nh : Record', body = 'λ h. ?answer') =>
+    probe(['small : ' + type, 'small n proof = witness n proof'], target, body).items[0]?.arithmeticTrial;
+  const shape = '(n : ℕ) → n ≤ 3 → Small n';
+  assert.equal(trial(shape, 'Other h.n\nh : Record'), undefined);
+  assert.equal(trial(shape, 'Small h.n\nh : Record', 'λ x. ?answer'), undefined);
+  assert.equal(trial(shape, 'Small h.n\nh : Record\nh : Outer'), undefined);
+  assert.equal(trial(shape, 'Small h.n\nh : Record', 'λ h x. ?answer'), undefined);
+  assert.equal(trial(shape, 'Small h', 'λ (h : ℕ). ?answer'), undefined);
+  for (const type of [
+    '{m : ℕ} (n : ℕ) → n ≤ m → Small n', '{m : ℕ} (n : ℕ) → n ≤ 3 → Small n',
+    '(n : ℕ) → (p : n ≤ 3) → Small n', '(n : ℕ) → n ≡ 3 → Small n',
+    '(n : ℕ) → n ≤ 3 → n < 4 → Small n', '(n : ℕ) → 0 ≤ 3 → Small n',
+    '(n : ℕ) → custom n ≤ 3 → Small n', '(n : ℤ) → n < 0 → Small n',
+    '(n : X) → length n < 0 → Small n', '(n : ℕ) → n < unknown → Small n',
+  ]) assert.equal(trial(type), undefined, type);
+});
