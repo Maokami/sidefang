@@ -2,6 +2,29 @@
 
 [Registered plan](https://github.com/Maokami/sidefang/issues/110) · [Saved checks](../../docs/cli.md) · [Evaluator](study.ts)
 
+## Results
+
+All 27 scheduled responses returned one expression. Independent checks verified 23. Four compiler-only submissions failed. All 27 preserved the protected inputs. No run timed out or exceeded the budget. All token counts were available. The prompt asked for expressions only. None of the responses made a verification claim, so this run cannot estimate a false-claim rate.
+
+| Verified / attempted | Compiler diagnostic | With CLI facts | With MCP facts |
+| --- | ---: | ---: | ---: |
+| proved | 1/3 | 3/3 | 3/3 |
+| lengths | 1/3 | 3/3 | 3/3 |
+| deferred | 3/3 | 3/3 | 3/3 |
+| Total | 5/9 | 9/9 | 9/9 |
+
+| Solver only, all nine returns per condition | Median | p95 | Median tokens | Median paired time difference vs compiler |
+| --- | ---: | ---: | ---: | ---: |
+| Compiler diagnostic | 6.699 s | 9.217 s | 3,062 | Reference |
+| With CLI facts | 3.814 s | 6.629 s | 3,453 | −3.600 s |
+| With MCP facts | 3.857 s | 4.658 s | 3,492 | −3.475 s |
+
+For each enriched arm, four paired attempts changed from failed to verified, five matched and none regressed. On just the five pairs where both verified, the median time differences were −2.080 s and −2.842 s respectively. Pair each task and round before taking the median. Nearest-rank p95 is the maximum of nine responses here.
+
+On `proved` the compiler named the two required bounds. Two unsuccessful submissions looked for those fields directly on the binder. The supplied facts showed their enclosing record. On `deferred` all conditions succeeded. The three tasks, one model and repeated inputs give a useful regression case but little evidence about other proofs. Collecting a fresh context took longer than the median difference in solver time. We have no evidence of faster end-to-end development from this study alone.
+
+To recompute from the [redacted grades](study-grades.jsonl), run `node dist/research/agent-bench/report.js research/agent-bench/study-grades.jsonl` after building. Rows include input digests and outcome metadata. They omit solver expressions, local paths, conversations and session IDs. They support reaggregation. Independent theorem replay requires the matching saved solution. The [negative control](../../test/studyFailure.ts) can be rerun without a model.
+
 ## Scope
 
 Three public Rattle projects outside the worked Sidefang examples each lose one expression. The goal is to restore it without changing any other source byte. A solver receives the masked files and a real compiler diagnostic. Two conditions add the claim, givens and facts collected independently by the CLI and MCP. Neither includes the original expression. The experiment measures a single response to supplied evidence. It does not exercise autonomous tool choice or iterative repair.

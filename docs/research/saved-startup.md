@@ -76,6 +76,22 @@ Apple M4, Node 26.0.0, Linux amd64 Docker, Rattle `3237c1496`. One fresh session
 
 Both first diagnostics missed the 10 s target. Each included the compiler's hole claim. At this host load the next edit returned before worker readiness in both projects. The [earlier measurement](https://github.com/Maokami/sidefang/issues/111) observed 35.77 s and 50.30 s for that edit. Startup costs varied too, so this comparison cannot isolate a speedup factor. The measurements exclude rendering. Each peak covers the retained worker, not both processes or the whole Docker VM. Keep the worker optional pending [#37](https://github.com/Maokami/sidefang/issues/37).
 
+## One-shot CLI and concurrent checks
+
+A single CLI invocation cannot reuse its worker on the next command. It now skips worker startup. With the same private profile configured, one `goals --remaining` call on a saved hole took 22.93 s on `6dfa88b` and 18.31 s after this change for `vec/app`. The corresponding `separate/c` calls took 25.42 s and 15.55 s. Both pairs returned the identical hole diagnostic and exit code 2. These are single observations in order, including process startup. Host load and caches were uncontrolled.
+
+To check contention separately, run the two replay processes together in the same Docker VM. Each exports its own sources and starts its own checker. Check **both** exit codes before using any summary. The [issue](https://github.com/Maokami/sidefang/issues/111) tracks the concurrent run separately from the table above.
+
+```sh
+node dist/test/savedEditsLive.js vec/app 30 > vec.jsonl & vec=$!
+node dist/test/savedEditsLive.js separate/c 30 > separate.jsonl & separate=$!
+v=0
+s=0
+wait "$vec" || v=$?
+wait "$separate" || s=$?
+test "$v" = 0 && test "$s" = 0
+```
+
 ## Earlier measurements with blocking startup
 
 On an Apple M4 Mac running Linux amd64 Docker under translation, the private v2 worker and the release checker both used Rattle `3237c1496`. Each project had three matching ordinary diagnostics. The worker returned checks 2 and 3 after the first result. The table records one replay per project. Host load varied during the runs.

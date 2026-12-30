@@ -6,6 +6,8 @@ Start at a Rattle operation. Read its contract and the obligation the compiler g
 
 ## Current work
 
+[The first matched restoration experiment](../research/agent-bench/study.md) tested whether supplied facts help a solver answer one hole. [Saved edit measurements](research/saved-startup.md) track how long the first diagnostic and later checks take. Both are part of [the self-development cycle](https://github.com/Maokami/sidefang/issues/106).
+
 | Milestone | Work and acceptance criteria |
 | --- | --- |
 | [Can Sidefang help build itself?](https://github.com/Maokami/sidefang/milestone/13) | [Use Sidefang on the engine](self-development.md), review proposed proofs in Neovim, measure startup and [evaluate agents on controlled tasks](../research/agent-bench/README.md). |

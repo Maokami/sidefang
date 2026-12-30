@@ -43,6 +43,10 @@ In a checks-enabled session, pass `receipt: true` alongside the current `revisio
 
 To compare several proposed terms, inspect a contract diff or request a narrow repair, use the [CLI](cli.md#compare-proposals-for-one-hole). The MCP server exposes single-candidate checks.
 
+## Progress during slower requests
+
+A host can supply a request progress token for `sidefang_query`, `sidefang_try` and `sidefang_verify`. After one second the server reports elapsed seconds, then updates roughly every five seconds while waiting. There is no estimated total or verdict in a notification. Fast requests and hosts that omit the token stay silent. Cancellation and completion stop further updates. Notification delivery failures leave the proof result unchanged.
+
 ## While the optional checker starts
 
 For saved edits on main, a remaining-goal query can return an ordinary diagnostic while the private checker starts. A later edit may reuse the ready process. Wait for the result and match its revision before using it. [Timings and limits](research/saved-startup.md) distinguish a cached lookup from a fresh check.
