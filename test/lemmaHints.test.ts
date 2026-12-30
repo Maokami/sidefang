@@ -170,3 +170,14 @@ test('a conclusion can determine an implicit type for the next explicit argument
   assert.equal(probe(prior, 'Box T\nh : T\nk : T', 'λ h k. ?answer').items[0].application, 'box _');
   assert.equal(probe(prior, 'Other\nh : T').items[0].application, 'box _');
 });
+
+test('tuple spacing and a hole beside a comma never hide a competing local', () => {
+  for (const [type, target] of [['P (x, y) → Done', 'Done'], ['{A : Type 0} → A → Box A', 'Box (P (x, y))']]) {
+    const prior = ['mk : ' + type, 'mk p = witness p'];
+    for (const tuple of ['(x,y)', '(x , y)', '(_, y)', '(x,_)', '(x,?v)']) {
+      const { items } = probe(prior, target + '\na : P (x, y)\nb : P ' + tuple, 'λ a b. ?answer');
+      assert.equal(items[0].application, 'mk _', tuple);
+      assert.match(items[0].detail, /[_?]/.test(tuple) ? /arg 1: incomplete/ : /arg 1: ambiguous/);
+    }
+  }
+});
