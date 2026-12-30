@@ -63,6 +63,33 @@ For [the pinned parity tests](../test/foundationOrigins.test.ts), set `RATTLE_RO
 
 The CLI and editor adapter compare five positions in vec/app and four in [blocks](https://github.com/rattle-foundation/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/tests/programs/blocks/src/main.rt#L27-L33). In blocks the `+` on line 32 lies inside both spans. It selects `overflow_add-result` in `main-closure-1-async-block`. The `async` on line 27 selects `async-block-requires` in `main`. The editor checks the reverse links using the [owner names confirmed upstream](https://github.com/rattle-foundation/rattle/issues/820#issuecomment-8160079418). This tests how Sidefang consumes a draft. The live driver still declines the nested addition without an origin report.
 
+## Comparing a producer with both operation corpora
+
+The [offline comparison tool](../tools/report-origins.ts) checks [19 v1 labels](research/operation-links.md) and [11 v2 labels](research/operation-links-v2.md) separately. **The supplied tests use handwritten reports.** A compiler-generated sample and a review of the differences are still needed for [#63](https://github.com/Maokami/sidefang/issues/63). Automatic selection stays off.
+
+1. Use the [reference checkout](https://github.com/rattle-foundation/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56) for the input programs. Record the exact producer commit separately. Save each raw format 1 report in a trusted directory as `PROGRAM.json`. Use `vec/app`, `separate/a`, `macros`, [`probe`](../test/corpus/operation-links-v1), `local`, `blocks` or `cancel`. Keep the slash in names like `vec/app.json`.
+2. Write `manifest.json` in that directory as shown below, with one entry per report. Replace the placeholders with the producer's full lowercase Git SHA and the SHA-256 of the **report file bytes**. Each report must also name its crate and the SHA-256 of the **source file bytes** in `files`. Use `handwritten` for both producer arguments when testing a manual sample. The producer ID is a caller assertion. Record where each original report came from.
+3. Run the tool from a Sidefang checkout. Missing programs appear as `unreported`. A digest mismatch, conflicting crate, unsupported input or a retained link after an edit stops the comparison with exit code 2.
+
+```json
+{
+  "version": 1,
+  "producer": "<40 hex digits>",
+  "reports": [{"program": "blocks", "sha256": "<64 hex digits>"}]
+}
+```
+
+```sh
+npm run build
+export RATTLE_ROOT=/path/to/reference-checkout
+node --test dist/test/reportOrigins.test.js
+node dist/tools/report-origins.js /path/to/reports "$PRODUCER_COMMIT" > comparison.json
+```
+
+Inspect `corpora` and the rows under `results`. Each row records the selected keys at the cursor and the reverse lookup for one owner and goal. The tool repeats both lookups after inserting a Unicode comment and CRLF in memory. Both must return `stale` with no links. For v2 it also checks the pinned corpus digest over sources, specs, lemmas and proofs.
+
+A `matched` row requires the exact operation span, focus token and complete expected selection, including goals that share a focus. The labels measure these particular cursor positions. A span-only match inside a multiline call or a function-level `returns` can be useful even when it misses that strict criterion. Examine coarse, ambiguous and unknown rows alongside the raw ranges. The nested `blocks` reference uses the handwritten async owner where the ordinary client declines a link. A successful run means the comparison completed. It establishes neither producer parity nor proof validity.
+
 ## Checking a proof while editing
 
 The [Foundation proof server](https://github.com/rattle-foundation/rattle/pull/658) provides hover, definitions and diagnostics for handwritten proofs. It needs a **matching Linux compiler and proof kit** with `--antt-lsp`. Preview 4 and a standalone AnTT installation lack the generated crate context. See the [upstream setup and limitations](https://github.com/rattle-foundation/rattle/blob/8678c364afbace73d228b4a33c83af240708dfe7/stack/cargo-rattle/README.md#L445-L479). If the package uses URL dependencies, run `cargo rattle build` once first. Pass the same `--target-dir` to both commands if you set one.

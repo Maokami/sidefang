@@ -4,8 +4,8 @@
 <text x="212" y="91" fill="#bec9c9" font-family="Menlo,monospace" font-size="25" font-weight="450" letter-spacing="0">/</text>
 <text x="249" y="91" fill="#ff8841" font-family="Menlo,monospace" font-size="25" font-weight="650" letter-spacing="2.4">ANTT</text>
 <text x="339" y="91" fill="#bec9c9" font-family="Menlo,monospace" font-size="25" font-weight="450" letter-spacing="0">/</text>
-<text x="377" y="91" fill="#ff8841" font-family="Menlo,monospace" font-size="25" font-weight="650" letter-spacing="2.4">NEOVIM</text>
+<text x="377" y="91" fill="#ff8841" font-family="Menlo,monospace" font-size="25" font-weight="650" letter-spacing="2.4">LSP + MCP</text>
 <text x="70" y="254" fill="#fff4da" font-family="Avenir Next,Helvetica" font-size="161" font-weight="850" letter-spacing="-9">Sidefang</text>
-<text x="82" y="376" fill="#fff4da" font-family="Avenir Next,Helvetica" font-size="54" font-weight="550" letter-spacing="-1.65">Code and proof,<tspan fill="#ff964e" dx="0.23em">side by side.</tspan></text>
+<text x="82" y="320" fill="#fff4da" font-family="Avenir Next,Helvetica" font-size="46" font-weight="550" letter-spacing="-1">A proof workbench<tspan x="82" dy="1.17em" fill="#ff964e">for humans and AI agents.</tspan></text>
 <image x="868" y="-13" width="440" height="440" xlink:href="sidefang.png"/>
 </svg>

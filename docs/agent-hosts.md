@@ -2,6 +2,8 @@
 
 Connect an agent to **one trusted, saved Rattle crate** over MCP. This gives the agent access to proof queries. Editor selections, unsaved buffers and the Neovim panel stay local to the editor.
 
+For goals at the cursor and unsaved editor text, install the [VS Code extension](vscode.md) separately. The extension and this MCP server can run independently.
+
 ## Generate a server entry
 
 Build Sidefang and [configure the compiler tools](cli.md) on the machine running the agent. From the Sidefang checkout, choose a crate and print its configuration.

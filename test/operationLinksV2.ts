@@ -165,4 +165,6 @@ async function run() {
   console.log(JSON.stringify({ corpus: 'operation-links-v2', pinned, summary, rows }, null, 2));
 }
 
+export { corpus, load as loadCorpus, pinned };
+
 if (require.main === module) void run();

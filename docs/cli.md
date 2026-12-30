@@ -1,6 +1,6 @@
 # Sidefang CLI preview
 
-Use one process per request from a terminal or an agent. No service, account, model, or editor session is required. The CLI reads **saved files**. Save your Neovim changes before comparing results. It cannot apply an edit.
+Use one process per request from a terminal or an agent. No service, account, model, or editor session is required. The CLI reads **saved files**. Save your editor changes before comparing results. It cannot apply an edit.
 
 Build from a Sidefang checkout with Node 20 or later. Install [the local compiler tools](guide.md#compiler-goals) and [a matching driver](design.md#compiler-session) for operations. Set `SIDEFANG_TOOLCHAIN`, `SIDEFANG_WORKSPACE` and `SIDEFANG_DRIVER` in the shell. On macOS also set `SIDEFANG_LINUX_BINARY` and start Docker. Use an absolute workspace root containing your crate and its dependencies, and trust only local executables you installed. The CLI never installs tools or pulls images.
 
@@ -36,6 +36,10 @@ Every analysis invocation prints one [versioned JSON object](../schema/cli-v1.js
 | `context` | Restricts output to the focused observations. Includes the claim, compiler facts, givens and hints. A single call can have two goals. `--goal NAME` filters in the current request only. Compare `filter.before` and `filter.matched` when reading a filtered result. |
 | `locate` | Searches in either direction. A successful link requires a written field and a typed anchor. A missing anchor produces `unresolved`. Never promote a line or spelling hint to an operation. |
 | `try` | Recheck one reported proof hole in an attached crate with a temporary replacement. See below. |
+| `review` | Compare two saved roots. Exit 0 means the report is available. Inspect `comparison`, `unknowns` and any requested `verification` separately. |
+| `repair` | Request a temporary checked change for one named precondition. Exit 0 supplies suggested edits. |
+| `candidates` | Check up to eight expressions for one reported hole. Only temporary passes count toward the exit code. |
+| `replay` | Validate a saved verification record, compare inputs, then run `verify` again. |
 | `verify` | Run a fresh theorem step for the unique crate entry. Only exit 0 with `status: "verified"`, `verified: true` and `proofState: "crate"` is a current success. It covers compiler-selected obligations under dependency contracts. It gives no verdict on the executable or the quality of the specification. |
 | `prove-report` and `origins` | Read [Foundation data](foundation.md) offline. Neither command issues a current theorem verdict. |
 
@@ -54,6 +58,41 @@ At an actual named hole reported by the checker, pass the position of the questi
 The compiler rejects that term for the overflow goal. A complete diagnostic overlapping the replacement yields `rejected`. A successful temporary theorem gives `passed` with `scope: "temporary"`. Unrelated errors, other holes or an incomplete report can leave the candidate `inconclusive`. Diagnostic ranges in the candidate evidence refer to the temporary text. Review the proposed change, apply and save it yourself, then run `verify`. The [live test](../test/cliLive.ts) exercises both candidates and checks that the file stays unchanged.
 
 For a multiline expression, replace `--term EXPRESSION` with `--term-file PATH`. Use a regular UTF-8 file of at most 24,576 bytes. The same 8,192 UTF-16 unit limit applies before CRLF normalization. Use LF or CRLF. Saved previews accept balanced `()`, `{}` and `⦃⦄` and refuse top-level commas and semicolons, double quotes, `«»`, `--` and `{-`. These conservative restrictions also apply over MCP. A temporary pass gives no guarantee of unchanged surrounding semantics. Review the diff before applying.
+
+## Compare proposals for one hole
+
+Two agents can suggest different expressions for the same saved hole. Give each suggestion a distinct ID of 1–64 ASCII letters, digits, dots, underscores or hyphens. Prepare a UTF-8 JSON file of at most 256 KiB. The example below uses the same disposable copy as above.
+
+```json
+[
+  {"id":"direct","term":"known.requires"},
+  {"id":"arithmetic","term":"omega only (with_this_child known.at-sum-requires, known.requires, known.sum.ensures.value)"}
+]
+```
+
+```sh
+"$sf" candidates proofs/Nodes.antt:70:33 --from proposals.json --jobs 2
+```
+
+By default one checker lane tries the proposals in sequence. `--jobs 2` allows up to two independent sessions and can double the checker resource cost. Each expression starts from the same saved program. `results` preserves input order and includes the ID, term digest and individual `try` response. Compare the listed `passed` IDs yourself. Exit 0 means at least one temporary pass, 1 means all were rejected, and 2 means no decision or invalid input. Discard a `stale` batch. Sidefang does not choose a winner or save a term.
+
+## Review a change and request a repair
+
+[Compare two trusted saved crate roots](proof-review.md) with `"$sf" review --base "$BASE" --crate "$HEAD"`. Add `--verify` to check the head separately. In the special case where only one named `requires` label changed, run the following command.
+
+```sh
+"$sf" repair --base "$BASE" --crate "$HEAD"
+```
+
+For instance, rename `halves` to `halves_input` in the pinned [steps example](https://github.com/rattle-foundation/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/tests/programs/steps). Sidefang looks for direct uses like `known.requires.halves` and the generated field name `twice-requires-clause-halves` at a direct call site. All edits must fit one unchanged proof file. It declines ambiguous owners, complex bindings and edits across multiple files. Only a successful attached check of a temporary copy returns `edits` in descending order with the original and proposed file digests. `unresolved` gives no usable proposal. Review the ranges against the original file, save your own changes, and verify the resulting crate.
+
+## Record and replay a saved check
+
+```sh
+"$sf" verify --receipt > check.json && "$sf" replay check.json
+```
+
+Keep the full successful JSON response. A receipt records the crate and content identities for saved inputs, the local theorem toolchain, Sidefang version, adapter scripts and resolver Wasm. It is unsigned. It cannot authenticate a sender, attest the entire machine, or replace a check. Do not run code from an untrusted checkout. A changed identity returns `stale`. With matching inputs, replay runs the theorem checker afresh, using the same verdict rules as `verify`. Only a successful replay returns `replayed: true` and a receipt. The record is independent of any MCP session token.
 
 ## Importing a report
 

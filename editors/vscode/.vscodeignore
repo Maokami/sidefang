@@ -1,0 +1,11 @@
+src/**
+test/**
+tsconfig.json
+**/*.map
+**/*.d.ts
+*.vsix
+dist/test/**
+
+package.sh
+dist/*.log
+dist/*.vsix

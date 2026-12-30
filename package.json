@@ -1,7 +1,7 @@
 {
   "name": "sidefang",
-  "version": "0.8.0-beta.8",
-  "description": "Sidefang • Navigate Rattle contracts and AnTT proofs in Neovim",
+  "version": "0.8.0-beta.9",
+  "description": "A proof workbench for humans and AI agents working with Rattle and AnTT",
   "scripts": {
     "test": "npm run build && node --test dist/test/*.test.js && node dist/tools/parity.js engine/sidefang.wasm",
     "build": "tsc -p tsconfig.json",

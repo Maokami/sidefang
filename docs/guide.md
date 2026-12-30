@@ -2,6 +2,8 @@
 
 [Overview](../README.md) · [Install](#install) · [Proof tools](#compiler-goals) · [Shortcuts](#keyboard-shortcuts) · [Limits](#limits) · [Upgrading](migration.md) · [한국어](neovim.ko.md)
 
+This guide covers Neovim. For the same example in other clients, see [VS Code](vscode.md), [the CLI](cli.md) or [MCP](mcp.md). To review a change before accepting it, [compare the saved inputs](proof-review.md).
+
 ## Work on a proof
 
 With the [goal toolchain](#compiler-goals) and [matching driver](design.md#compiler-session) configured, open `vec/app/src/main.rt` at line 47. Put the cursor on `+=` and press `\w`. Sidefang opens the corresponding AnTT answer below the implementation and the Infoview on the right. Try moving to `index += 1`. The answer follows in the paired window. Move back and select `sum()` to inspect its two obligations.
@@ -116,7 +118,7 @@ The Node server supports incremental LSP sync, completion, document/workspace sy
 
 Use **Node.js 20+** and **Neovim 0.11+**. The source index works without a compiler. Choose one installation method.
 
-The [v0.8.0 beta](https://github.com/Maokami/sidefang/releases/tag/v0.8.0-beta.8) includes a [matching compiler driver](design.md#compiler-session) for checked names and read-only rename previews. The [application observer](../research/application/README.md) and [trial worker](../research/worker/README.md) require separate private builds. Both are off by default. Fresh proof diagnostics can still take several seconds. See [measurements and limits](research/incremental-checking.md#edits-through-a-held-trial).
+The [v0.8.0 beta](https://github.com/Maokami/sidefang/releases/tag/v0.8.0-beta.9) includes a [matching compiler driver](design.md#compiler-session) for checked names and read-only rename previews. The [application observer](../research/application/README.md) and [trial worker](../research/worker/README.md) require separate private builds. Both are off by default. Fresh proof diagnostics can still take several seconds. See [measurements and limits](research/incremental-checking.md#edits-through-a-held-trial).
 
 ### lazy.nvim
 
@@ -125,7 +127,7 @@ Add this plugin spec to your [lazy.nvim](https://github.com/folke/lazy.nvim) con
 ```lua
 {
   "Maokami/sidefang",
-  tag = "v0.8.0-beta.8",
+  tag = "v0.8.0-beta.9",
   ft = { "rattle", "antt" },
   build = "npm ci --ignore-scripts --include=dev && npm run build",
 }
@@ -136,7 +138,7 @@ Filetype detection loads before the plugin, so opening a `.rt` or `.antt` file s
 ### Manual installation
 
 ```sh
-git clone --branch v0.8.0-beta.8 https://github.com/Maokami/sidefang.git ~/projects/sidefang
+git clone --branch v0.8.0-beta.9 https://github.com/Maokami/sidefang.git ~/projects/sidefang
 cd ~/projects/sidefang
 npm ci --ignore-scripts --include=dev && npm run build
 ```

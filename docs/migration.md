@@ -2,6 +2,10 @@
 
 Sidefang is the new name of Proofline. The repository briefly used `rattletrace`. The GitHub redirects preserve commits, releases, issues and pull requests.
 
+## Updating experimental checkers
+
+The beta.9 [private worker adapter](research/saved-startup.md) changes how local dependencies are prepared. Both the optional worker and application profiles pin the adapter digest. Rebuild enabled profiles in new directories using the [worker](../research/worker/README.md) and [application](../research/application/README.md) instructions. Keep the old directories for rollback. Never edit a manifest to make an old profile pass. The ordinary checker remains available without either profile.
+
 ## Existing installations
 
 - **lazy.nvim** users should replace the old plugin entry with [the Sidefang spec](guide.md#lazynvim) and run `:Lazy sync`. Keep one copy in the runtime path.
@@ -12,7 +16,7 @@ If you cloned an earlier release tag, the checkout has a detached HEAD. To stay 
 ```sh
 git remote set-url origin https://github.com/Maokami/sidefang.git
 git fetch origin --tags
-git switch --detach v0.8.0-beta.8
+git switch --detach v0.8.0-beta.9
 ```
 
 If you already track `main`, update the remote and pull the changes.

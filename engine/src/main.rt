@@ -145,6 +145,26 @@ fn delivery(text: &str) -> Option<u8> {
     Some(evidence(live, focus, issued, owner, event, attached, count))
 }
 
+#[total]
+pub fn receipt_state(prior: usize, event: usize, same: usize, verdict: usize) -> u8
+    ensures { result ≡ specs.receipt_state prior event same verdict }
+    ensures current { result ≡ 2 → (prior ≡ 1) × (event ≡ 2) × (same ≡ 1) × (verdict ≡ 5) }
+{
+    if same != 1 { return 3; }
+    if prior == 0 && event == 1 { return 1; }
+    if prior == 1 && event == 2 && verdict == 5 { 2 } else { 3 }
+}
+
+fn receipt(text: &str) -> Option<u8> {
+    let mut fields = text.split('\t');
+    let prior = fields.next()?.parse::<usize>().ok()?;
+    let event = fields.next()?.parse::<usize>().ok()?;
+    let same = fields.next()?.parse::<usize>().ok()?;
+    let verdict = fields.next()?.parse::<usize>().ok()?;
+    if fields.next().is_some() { return None; }
+    Some(receipt_state(prior, event, same, verdict))
+}
+
 // The host compares the ordered, distinct hole lines and the submitted source.
 // A retained frame can supply diagnostics only for the expected check.
 #[total]
@@ -515,6 +535,10 @@ fn answer(line: &str) {
     }
     if query == "@cursor" {
         if let Some(id) = cursor(candidates) { println!("{id}"); } else { println!("invalid"); }
+        return;
+    }
+    if query == "@receipt" {
+        if let Some(state) = receipt(candidates) { println!("{state}"); } else { println!("invalid"); }
         return;
     }
     if query == "@trial" {

@@ -142,6 +142,17 @@ cases.set('@evidence\t9\t0\t9\t0\t3\t1', 'invalid');
 cases.set('@evidence\t9\t0\t9\t0\t3\t1\t1\t1', 'invalid');
 cases.set('@evidence\tx\t0\t9\t0\t3\t1\t1', 'invalid');
 
+for (const prior of [0, 1, 2, 3, 4]) for (const event of [0, 1, 2, 3]) {
+  for (const same of [0, 1, 2]) for (const verdict of [0, 1, 2, 3, 4, 5, 6, 7]) {
+    const next = same !== 1 ? 3 : prior === 0 && event === 1 ? 1
+      : prior === 1 && event === 2 && verdict === 5 ? 2 : 3;
+    cases.set(['@receipt', prior, event, same, verdict].join('\t'), String(next));
+  }
+}
+cases.set('@receipt\t1\t2\t1', 'invalid');
+cases.set('@receipt\t1\t2\t1\t5\t1', 'invalid');
+cases.set('@receipt\t1\t2\tx\t5', 'invalid');
+
 for (const expected of [0, 1, 64, 65]) for (const received of [expected, expected + 1]) {
   for (const count of [0, 1, 8, 9]) for (const positions of [0, 1, 2]) for (const source of [0, 1, 2]) {
     const ok = expected >= 1 && expected <= 64 && received === expected &&
