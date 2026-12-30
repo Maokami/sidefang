@@ -99,6 +99,16 @@ export function admitTrial(
   return decision === 'allow';
 }
 
+const outcomes = ['inconclusive', 'passed', 'rejected'] as const;
+
+export function candidateOutcome(attached: boolean, passed: boolean, atCandidate: boolean) {
+  const signals = [attached, passed, atCandidate];
+  if (!signals.every(value => typeof value === 'boolean')) throw Error('Invalid candidate signals');
+  const [raw] = batch([['@outcome', ...signals.map(value => value ? '1' : '0')]]);
+  if (!/^[0-2]$/.test(raw)) throw Error('Invalid candidate outcome');
+  return outcomes[Number(raw)];
+}
+
 export type CandidateTicket = Scope & { crate: number; attempt: number };
 
 export function authorizeCandidate(
