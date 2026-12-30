@@ -222,3 +222,20 @@ test('exported tools pin each saved check to its process and never apply a term'
   await assert.rejects(disabled.call('sidefang_verify', { revision }), /Tool sidefang_verify not found/);
   assert.equal(fs.readFileSync(proof, 'utf8'), source + '\n');
 });
+
+test('a read-only MCP query can request unchecked suggestions at a pinned hole', async t => {
+  const queries = new SavedQueries(process.cwd());
+  const mcp = server(queries, false);
+  const [local, remote] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: 'suggest-test', version: '1' });
+  await mcp.connect(remote);
+  await client.connect(local);
+  t.after(() => client.close());
+  const input = { command: 'suggest', file: 'proofs/Lib.antt:1:2', revision: '123e4567-e89b-42d3-a456-426614174000' };
+  const query = t.mock.method(queries, 'query', async () =>
+    result(0, 'suggestions', { helpers: [], evidence: 'source', scope: 'hole' }));
+  const reply = await client.callTool({ name: 'sidefang_query', arguments: input });
+  assert.deepEqual(query.mock.calls[0].arguments[0], input);
+  assert.deepEqual(reply.structuredContent, { result: result(0, 'suggestions',
+    { helpers: [], evidence: 'source', scope: 'hole' }).body });
+});

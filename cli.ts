@@ -18,6 +18,7 @@ import { checkReportCrate } from './workspace';
 
 const usage = [
   'sidefang goals|context|locate FILE:LINE:COLUMN [--remaining] [--goal NAME]',
+  'sidefang suggest FILE:LINE:COLUMN --crate DIR',
   'sidefang try FILE:LINE:COLUMN (--term EXPRESSION | --term-file FILE)',
   'sidefang candidates FILE:LINE:COLUMN --from PROPOSALS.json [--jobs 1|2]',
   'sidefang task FILE:LINE:COLUMN --crate DIR --agent ID [--attempts N] [--jobs 1|2] [--timeout-ms N]',
@@ -58,7 +59,7 @@ function options(args: string[]) {
     ['submit', ['crate', 'from', 'checks']], ['proposals', ['crate', 'from', 'raw']],
     ['doctor', ['crate']], ['dashboard', ['crate']], ['verify', ['crate', 'receipt']], ['replay', ['crate']], ['try', ['crate', 'term', 'term-file']],
     ['goals', ['crate', 'remaining', 'goal']], ['context', ['crate', 'remaining', 'goal']],
-    ['locate', ['crate', 'remaining', 'goal']], ['prove-report', []], ['origins', ['crate', 'byte', 'source', 'sha256']],
+    ['suggest', ['crate']], ['locate', ['crate', 'remaining', 'goal']], ['prove-report', []], ['origins', ['crate', 'byte', 'source', 'sha256']],
   ]);
   if (!actions.has(command) || positionals.length !== (['doctor', 'verify', 'review', 'repair', 'dashboard', 'mcp-config'].includes(command) ? 1 : 2))
     throw Error(usage);
@@ -181,6 +182,7 @@ async function run(input: ReturnType<typeof options>) {
       const raw = term ?? new TextDecoder('utf-8', { fatal: true }).decode(read(input['term-file']!, 3 * 8192));
       return await queries.check({ command, file: input.file, term: raw });
     }
+    if (command === 'suggest') return await queries.query({ command, file: input.file });
     if (command !== 'goals' && command !== 'context' && command !== 'locate') throw Error(usage);
     return await queries.query({ command, file: input.file, remaining: input.remaining, goal: input.goal });
   } finally {

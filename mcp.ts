@@ -9,7 +9,7 @@ import { SavedQueries, type SavedReply } from './savedQueries';
 const file = z.string().min(1).max(4096).describe('Crate-relative FILE:LINE:COLUMN. One-based UTF-16.');
 const revision = z.string().uuid().describe('Current revision from a saved result in this server. Refresh inventory after edits.');
 const inputSchema = z.strictObject({
-  command: z.enum(['context', 'goals', 'locate']),
+  command: z.enum(['context', 'goals', 'locate', 'suggest']),
   file,
   remaining: z.boolean().optional().describe('Include written answers in the trial.'),
   goal: z.string().min(1).max(512).optional(),
@@ -89,7 +89,8 @@ export function server(queries: SavedQueries, checks: boolean) {
   });
   mcp.registerTool('sidefang_query', {
     description: 'Read Rattle proof obligations. Context includes local facts. Locate needs both the operation ' +
-      'and answer. Use remaining for hole diagnostics. Trial evidence only.' + data,
+      'and answer. Use remaining for hole diagnostics. Use suggest at one reported AnTT hole without goal ' +
+      'or remaining to rank unchecked source hints using the saved answer and generated facts. Trial evidence only.' + data,
     annotations,
     inputSchema,
   }, async (input, { mcpReq }) =>

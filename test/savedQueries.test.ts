@@ -420,3 +420,46 @@ test('cancelled explicit checks revoke the revision and cannot return a late suc
   assert.equal(stop.mock.callCount(), 1);
   assert.equal((await api.inventory(revision)).body.status, 'stale');
 });
+
+test('suggest reads one attached hole and a matching answer without checking any candidate', async t => {
+  const { api, trials, proof } = fixture(t);
+  const line = 'repeat = record { overflow_add-n = λ known. ?answer; }';
+  const original = ['useful : ℕ → Goal', 'useful x = done', 'pub repeat : repeat-needs', line].join('\n');
+  fs.writeFileSync(proof, original);
+  const start = { line: 3, character: line.indexOf('?answer') };
+  const range = { start, end: { ...start, character: start.character + 7 } };
+  const input = { command: 'suggest' as const, file: 'proofs/Lib.antt:4:' + (start.character + 1) };
+  const issue = { file: 'proofs/Lib.antt',
+    diagnostic: { code: 'hole', range, message: 'this hole needs `Goal`\nknown : ℕ' } };
+  const goals = [{ name: 'overflow_add-n', line: 5, claim: 'Outer', facts: [], given: [], hints: [] }];
+  trials.mock.restore();
+  let attached = true, duplicates = false, edit = false;
+  const query = t.mock.method(ProofGoals.prototype, 'query', async (...[, , , , remaining]: Parameters<ProofGoals['query']>) => {
+    if (edit && !remaining) fs.appendFileSync(proof, '\n');
+    return { status: 'ok', crate: 'probe', detached: !attached, timeline: remaining ? [] : goals,
+      goals: remaining ? [] : goals, issues: remaining ? duplicates ? [issue, issue] : [issue] : [] };
+  });
+  const verify = t.mock.method(ProofGoals.prototype, 'verify', async () => { throw Error('unexpected check'); });
+  const { body, revision } = await api.query(input);
+  assert.equal(body.status, 'suggestions', JSON.stringify(body));
+  assert.equal(body.evidence, 'source');
+  assert.equal(body.context, 'generated');
+  assert.equal(body.diagnostic, issue.diagnostic.message);
+  assert.equal(body.verified, undefined);
+  assert(Array.isArray(body.helpers));
+  assert.equal(body.helpers[0].application, 'useful known');
+  assert.equal(body.helpers[0].arguments[0].value, 'known');
+  assert.deepEqual(query.mock.calls.map(row => row.arguments[4]), [true, false]);
+  assert.equal(fs.readFileSync(proof, 'utf8'), original);
+  await assert.rejects(api.query({ ...input, goal: 'returns' }));
+  await assert.rejects(api.query({ ...input, remaining: true }));
+  attached = false;
+  assert.equal((await api.query(input)).body.status, 'unavailable');
+  attached = true;
+  duplicates = true;
+  assert.equal((await api.query(input)).body.status, 'unavailable');
+  duplicates = false;
+  edit = true;
+  assert.equal((await api.query({ ...input, revision })).body.status, 'stale');
+  assert.equal(verify.mock.callCount(), 0);
+});

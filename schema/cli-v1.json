@@ -8,7 +8,7 @@
     "status": {
       "enum": [
         "configured", "incomplete", "inventory", "reported", "none", "unresolved", "ambiguous",
-        "passed", "rejected", "inconclusive", "candidates", "repair", "review", "verified", "failed", "detached",
+        "passed", "rejected", "inconclusive", "suggestions", "candidates", "repair", "review", "verified", "failed", "detached",
         "task", "submitted", "proposals", "function-review", "declaration-review", "cancelled",
         "imported", "focus", "span", "missing-digest", "stale", "unavailable", "error"
       ]
@@ -36,6 +36,8 @@
     "patch": { "properties": { "status": { "enum": ["function-review", "declaration-review"] } } },
     "submission": { "properties": { "status": { "const": "submitted" } } },
     "proposals": { "properties": { "status": { "const": "proposals" } } },
+    "helpers": { "properties": { "status": { "const": "suggestions" } } },
+    "locals": { "properties": { "status": { "const": "suggestions" } } },
     "results": { "properties": { "status": { "const": "candidates" } } },
     "passed": { "properties": { "status": { "const": "candidates" } } },
     "edits": { "properties": { "status": { "const": "repair" } } }
@@ -105,6 +107,10 @@
     {
       "if": { "properties": { "status": { "const": "repair" } } },
       "then": { "$ref": "#/$defs/repair" }
+    },
+    {
+      "if": { "properties": { "status": { "const": "suggestions" } } },
+      "then": { "$ref": "#/$defs/suggestions" }
     },
     {
       "if": { "properties": { "status": { "const": "candidates" } } },
@@ -469,6 +475,51 @@
             }
           }
         }
+      }
+    },
+    "suggestions": {
+      "required": ["scope", "evidence", "owner", "answer", "range", "diagnostic", "context", "locals", "helpers", "truncated"],
+      "properties": {
+        "scope": { "const": "hole" }, "evidence": { "const": "source" }, "proofState": false, "verified": false,
+        "answer": { "type": "string" }, "range": { "$ref": "#/$defs/range" },
+        "diagnostic": { "type": "string" }, "context": { "enum": ["generated", "unavailable"] },
+        "truncated": { "type": "boolean" },
+        "locals": {
+          "type": "array", "maxItems": 32,
+          "items": {
+            "type": "object", "required": ["application", "detail"], "additionalProperties": false,
+            "properties": { "application": { "type": "string" }, "detail": { "type": "string" } }
+          }
+        },
+        "helpers": { "type": "array", "maxItems": 16, "items": { "$ref": "#/$defs/helper" } }
+      },
+      "if": { "properties": { "context": { "const": "unavailable" } } },
+      "then": { "properties": { "helpers": { "items": { "properties": { "compositionTrial": false } } } } }
+    },
+    "helper": {
+      "type": "object", "additionalProperties": false,
+      "required": ["uri", "range", "label", "evidence", "application", "missing", "signature", "arguments", "detail", "rank"],
+      "properties": {
+        "uri": { "type": "string" }, "range": { "$ref": "#/$defs/range" },
+        "label": { "type": "string" }, "evidence": { "const": "source" }, "application": { "type": "string" },
+        "missing": { "type": "integer", "minimum": 0, "maximum": 8 }, "signature": { "type": "string" },
+        "detail": { "type": "string" }, "rank": { "type": "integer", "minimum": 0, "maximum": 5 },
+        "arithmeticTrial": { "type": "string" }, "compositionTrial": { "type": "string" },
+        "arguments": {
+          "type": "array", "maxItems": 8,
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["index", "value", "reason"],
+            "properties": {
+              "index": { "type": "integer", "minimum": 1, "maximum": 8 },
+              "name": { "type": "string" }, "value": { "type": "string" },
+              "reason": { "enum": ["local type", "goal projection", "no match", "ambiguous", "incomplete"] }
+            }
+          }
+        }
+      },
+      "dependentSchemas": {
+        "arithmeticTrial": { "properties": { "missing": { "const": 1 } } },
+        "compositionTrial": { "properties": { "missing": { "const": 2 } } }
       }
     },
     "candidates": {
