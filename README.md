@@ -6,7 +6,7 @@ Follow a [Rattle](https://github.com/rattle-foundation/rattle) operation to the 
 
 [**Try the browser demo**](https://maokami.github.io/sidefang/) · [Try locally](#try-it-locally) · [한국어 안내](docs/start.ko.md) · [Upgrade from Proofline](docs/migration.md)
 
-**[Can Sidefang help build itself?](docs/self-development.md)** We used Sidefang to catch a conflicting result in its own Rattle rule for reviewing proof candidates. On main, [review two proposed proofs in Neovim](docs/self-development.md#review-proposals-in-neovim) and recheck the one you choose.
+**[Can Sidefang help build itself?](docs/self-development.md)** We used Sidefang to catch a conflicting result in its own Rattle rule for reviewing proof candidates. On main, [review two proposed proofs in Neovim](docs/self-development.md#review-proposals-in-neovim) and recheck the one you choose. [Hand a hole to an agent](docs/agent-tasks.md), [find a helper](docs/research/lemma-search.md) or [read a PR summary](docs/pr-review.md).
 
 | Where you work | Start here |
 | --- | --- |
