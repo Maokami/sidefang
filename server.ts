@@ -27,10 +27,11 @@ import { savedTerm } from './savedTerm';
 import { authorizeCandidate, candidateOutcome, compareTerms, evidence } from './engine/host';
 import type { Observation } from './observations';
 import { Workbench } from './workbench';
-import { answerScope, answerCompletions, visibleLemmas } from './answerScope';
+import { answerScope, answerCompletions } from './answerScope';
 import { proofChildren, proofSummary, proofTrace, proofTree } from './proofTree';
 import { fieldAt, proofField, proofRefs } from './proofRefs';
-import { proofSearch, rankLemmas, termDefinitions } from './proofSearch';
+import { proofSearch, termDefinitions } from './proofSearch';
+import { suggestionsAt } from './suggestions';
 import { ProofGoals } from './goals';
 import { dependencyRoots } from './installation';
 import { describeApplication, observerBuild, type ApplicationEvidence } from './application';
@@ -479,23 +480,23 @@ function reportedHole(file: Source, position: Position) {
   if (proofRevision === revision) return holeAt(file, position, proofDiagnostics.get(file.doc.uri) ?? []);
 }
 
-connection.onRequest<ProofReply, never>('proofline/suggestions', (p: TextDocumentPositionParams) => {
+connection.onRequest<ProofReply, never>('proofline/suggestions', async (p: TextDocumentPositionParams) => {
   const file = active(p);
   if (!root || companion || file.rt) return { status: 'Open a Rattle proof answer' };
   const current = graph(file, true);
   const hole = reportedHole(file, p.position);
   if (!hole) return { status: 'Run :RattleGoals! and place the cursor on a reported hole' };
-  const at = file.doc.offsetAt(hole.start);
-  const scope = answerScope(current, file, at);
-  if (!scope) return { status: 'No unambiguous written scope for this hole' };
-  const locals = scope.locals.map(({ name, kind, type }) => ({
-    application: name, detail: 'Local ' + kind + (type ? ' · ' + type : ''),
-  }));
   const diagnostic = proofDiagnostics.get(file.doc.uri)?.find(d => isDeepStrictEqual(d.range, hole));
   const crate = index.target?.detached ? undefined : index.target?.crate;
-  const { eligible, inspect } = visibleLemmas(current, file, at, scope, crate);
-  const helpers = rankLemmas(eligible, scope.locals, typeof diagnostic?.message === 'string' ? diagnostic.message : '');
-  return { revision, inspect, items: [...locals, ...helpers] };
+  const issued = revision;
+  const goal = crate ? await bench.cachedAnswer(root, current, file, hole.start) : undefined;
+  if (opened.get(file.doc.uri) !== file || graph(file, true) !== current || issued !== revision ||
+      !proofDiagnostics.get(file.doc.uri)?.some(d => isDeepStrictEqual(d, diagnostic)))
+    return { status: 'Sources changed, refresh goals' };
+  const message = typeof diagnostic?.message === 'string' ? diagnostic.message : '';
+  const result = suggestionsAt(current, file, file.doc.offsetAt(hole.start), crate, message, goal);
+  if (!result) return { status: 'No unambiguous written scope for this hole' };
+  return { revision, inspect: result.inspect, items: result.items };
 });
 
 // Ask the private checker about this one term when the theorem run answered

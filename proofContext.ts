@@ -51,11 +51,12 @@ function fields(rows: string[]) {
   return result;
 }
 
-function children(type: string) {
+function children(type: string, complete = false) {
   if (!type.startsWith('{') || !type.endsWith('}')) return;
   const parts = splitFields(type.slice(1, -1));
   if (!parts || parts.some((part) => /^[^\s:]+\s*=/.test(part))) return;
-  return fields(parts);
+  const nested = fields(parts);
+  if (!complete || nested.size === parts.length) return nested;
 }
 
 function context(facts: string[], parents: string[]) {
@@ -67,6 +68,24 @@ function context(facts: string[], parents: string[]) {
     entries = nested;
   }
   return entries;
+}
+
+// Only inspect a small, complete set of printed fields. Do not admit a
+// unique match by dropping a duplicate or truncating the search.
+export function equalityFields(rows: string[]) {
+  if (rows.length > 64 || rows.some(row => row.length > 4096)) return [];
+  const top = fields(rows);
+  if (top.size !== rows.length) return [];
+  const result: { path: string; type: string }[] = [];
+  for (const [name, type] of top) {
+    if (!type.startsWith('{')) continue;
+    const nested = children(type, true);
+    if (!nested) return [];
+    for (const [field, value] of nested) {
+      if (value.includes('≡')) result.push({ path: name + '.' + field, type: value });
+    }
+  }
+  return result;
 }
 
 export function projectionDetail(facts: string[], path: string): string | undefined {

@@ -200,6 +200,15 @@ export class Workbench {
 
   // Only explicit goal requests start trials. Ordinary LSP completion and
   // hover can consume a completed, still matching generation.
+  async cachedAnswer(root: string, graph: Graph, file: Source, position: Position) {
+    const selected = target(root, graph, file, position);
+    if (!selected?.field?.binder || selected.at < selected.field.expression) return;
+    const { name, prefix, field } = selected;
+    const reply = await this.trials.query(root, graph.files, name, prefix, false, field.name, undefined, true);
+    if (reply.detached === false && reply.goals.length === 1 && reply.goals[0].name === field.name)
+      return { name: field.name, proof: field.loc, facts: reply.goals[0].facts };
+  }
+
   async projections(root: string, graph: Graph, file: Source, position: Position) {
     if (file.rt || !file.doc.uri.includes('/proofs/')) return;
     const selected = target(root, graph, file, position);

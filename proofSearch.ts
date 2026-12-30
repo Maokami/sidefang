@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { SymbolKind, type Location } from 'vscode-languageserver/node';
 import type { Graph } from './navigation';
 import type { Binding, Lemma } from './answerScope';
+import { equalityFields, projectionDetail } from './proofContext';
 import { argumentChoice, lemmaRanks } from './engine/host';
 
 type Candidate = Location & { label: string; detail: string };
@@ -169,11 +170,65 @@ function arithmeticPremise({ type, shape: { args } }: Lemma) {
   return linked;
 }
 
-export function rankLemmas(lemmas: Lemma[], locals: Binding[], diagnostic: string) {
+type CompositionScope = { binder: string; imports: Set<string>; facts: string[] };
+type Trial = { kind: 'compositionTrial' | 'arithmeticTrial'; values: string[]; reason: string };
+
+// For (f x).field k ≡ c, try transporting a generated x ≡ y through f.
+// Only the checker can establish that (f y).field k reduces to c.
+function mappedEquality(target: Term | undefined, facts: ReturnType<typeof localTypes>, scope?: CompositionScope) {
+  if (!scope || target?.head !== '≡' || facts.length !== 1 || facts[0].name !== scope.binder) return;
+  const [left, right] = target.args;
+  if (left.head !== '@' || left.args.length !== 3 || right.args.length ||
+      !/^[\p{L}\p{N}_][\p{L}\p{M}\p{N}_'-]*$/u.test(right.head) || right.head === '_') return;
+  const [mapping, field, argument] = left.args;
+  if (mapping.head !== '@' || mapping.args.length !== 2 || field.args.length ||
+      !/^\.[\p{L}_][\p{L}\p{M}\p{N}_'-]*$/u.test(field.head)) return;
+  const [fn, input] = mapping.args;
+  const x = goalProjection(input, facts), key = goalProjection(argument, facts);
+  if (!x || !key || fn.args.length || !scope.imports.has(fn.head) ||
+      !/^[\p{L}][\p{L}\p{M}\p{N}_'-]*$/u.test(fn.head)) return;
+  const relative = x.slice(scope.binder.length + 1);
+  const equalities = equalityFields(scope.facts);
+  if (!equalities.length) return;
+  const keyType = projectionDetail(scope.facts, key.slice(scope.binder.length + 1));
+  if (!keyType || /[?]|\b_\b/u.test(keyType)) return;
+  const paths: string[] = [];
+  for (const { path, type } of equalities) {
+    const eq = parse(type);
+    if (eq?.head !== '≡' || eq.args[0].args.length || eq.args[0].head !== relative) continue;
+    if (path.includes('--') || path.length > 256 || /[?;=]|\b(?:where|_)\b/u.test(type)) return;
+    paths.push(scope.binder + '.' + path);
+    if (paths.length === 2) break;
+  }
+  return { fn: fn.head, field: field.head, key, keyType, paths };
+}
+
+// A congruence helper preserves one explicit argument across the same field
+// of the two endpoints. Keep both slots empty in the ordinary source template.
+function compositions(lemma: Lemma, goal: ReturnType<typeof mappedEquality>): Trial[] {
+  const { args, conclusion } = lemma.shape;
+  if (!goal?.paths.length || args.length !== 2 || !args[0].name || args[0].name === '_' || args[1].name ||
+      args[1].type.head !== '≡' || conclusion.head !== '≡') return [];
+  const [parameter, equality] = args;
+  if (parameter.type.head !== '_' && !isDeepStrictEqual(parameter.type, parse(goal.keyType))) return [];
+  const [a, b] = equality.type.args;
+  if (a.head === b.head || !equality.type.args.every((endpoint, i) => {
+    const side = conclusion.args[i];
+    return !endpoint.args.length && endpoint.head.startsWith('?') && side.head === '@' && side.args.length === 2 &&
+      side.args[0].head === endpoint.head.slice(1) + goal.field && side.args[1].head === '?' + parameter.name;
+  })) return [];
+  return goal.paths.map(path => ({
+    kind: 'compositionTrial', values: [goal.key, '(ap ' + goal.fn + ' ' + path + ')'],
+    reason: 'arg 1: goal projection ' + goal.key + ' · arg 2: map generated equality ' + path + ' through ' + goal.fn,
+  }));
+}
+
+export function rankLemmas(lemmas: Lemma[], locals: Binding[], diagnostic: string, scope?: CompositionScope) {
   const claim = /^this hole needs `(.+)`$/m.exec(diagnostic)?.[1]
     .split(/  \((?:unfolded:|normal form not shown:|`.+` computes no further:)/)[0];
   const target = claim ? parse(claim) : undefined;
   const facts = localTypes(diagnostic, locals);
+  const mapped = mappedEquality(target, facts, scope);
   const rows = lemmas.map(lemma => {
     const { args, conclusion } = lemma.shape;
     let captures = new Map<string, Term>();
@@ -187,7 +242,8 @@ export function rankLemmas(lemmas: Lemma[], locals: Binding[], diagnostic: strin
     if (shape) reasons.push('conclusion shape');
     else if (head) reasons.push('same head ' + key(conclusion));
     let tryArithmetic = false;
-    const filled = args.map(({ name, type }, i) => {
+    const parameters = args.map(({ name, type }, i) => {
+      const slot = { index: i + 1, name };
       const known = !!key(type) || captures.has(type.head);
       let uncertain = !known;
       let count = 0;
@@ -210,29 +266,40 @@ export function rankLemmas(lemmas: Lemma[], locals: Binding[], diagnostic: strin
       if (decision === 'unique' && choice) {
         captures = choice.captures;
         support.add(choice.name);
-        return choice.name;
+        return { ...slot, value: choice.name, reason: 'local type' };
       }
       const label = name && name !== '_' ? ' (' + name + ')' : '';
       if (decision === 'missing' && name && goal) {
         const projection = goalProjection(goal.get('?' + name), facts);
         if (projection) {
           reasons.push('arg ' + (i + 1) + label + ': goal projection ' + projection);
-          return projection;
+          return { ...slot, value: projection, reason: 'goal projection' };
         }
       }
       if (goal && decision === 'missing' && i === args.length - 1 && arithmeticPremise(lemma) &&
           facts.every(f => f.reported && f.term && f.name !== 'omega' && f.name !== 'length')) tryArithmetic = true;
-      reasons.push('arg ' + (i + 1) + label + ': ' + (decision === 'missing' ? 'no match' : decision));
-      return '_';
+      const reason = decision === 'missing' ? 'no match' : decision;
+      reasons.push('arg ' + (i + 1) + label + ': ' + reason);
+      return { ...slot, value: '_', reason };
     });
+    const filled = parameters.map(arg => arg.value);
     const missing = filled.filter(arg => arg === '_').length;
+    const trials = missing === 2 ? compositions(lemma, mapped) : [];
+    if (tryArithmetic && missing === 1) trials.push({
+      kind: 'arithmeticTrial', values: [...filled.slice(0, -1), 'omega'], reason: 'trial for final natural bound',
+    });
+    const supplied = trials[0]?.values.filter((value, i) => filled[i] === '_' && value !== '_').length ?? 0;
+    const preview = supplied === missing && missing > 0 && trials.length === 1 ? trials[0] : undefined;
+    if (preview) reasons.push(preview.reason);
     if (support.size) reasons.push('argument type matches ' + [...support].join(', '));
     return {
       shape, head, argument: !!support.size,
       hint: {
         uri: lemma.uri, range: lemma.range, label: lemma.label, evidence: 'source' as const,
         application: [lemma.label, ...filled].join(' '), missing,
-        ...(tryArithmetic && missing === 1 ? { arithmeticTrial: [lemma.label, ...filled.slice(0, -1), 'omega'].join(' ') } : {}),
+        signature: lemma.type, arguments: parameters,
+        ...(preview?.kind === 'arithmeticTrial' ? { arithmeticTrial: [lemma.label, ...preview.values].join(' ') } : {}),
+        ...(preview?.kind === 'compositionTrial' ? { compositionTrial: [lemma.label, ...preview.values].join(' ') } : {}),
         detail: (lemma.origin ? lemma.origin + ':' : 'Source line ') + (lemma.range.start.line + 1) +
           ' · ' + (reasons.join(' · ') || 'source helper') + ' · ' + lemma.type,
       },
