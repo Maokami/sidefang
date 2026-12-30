@@ -77,6 +77,18 @@ In `set/tree`, replace the expression inside `sym (...)` in `proofs/Lib.antt` on
 
 The harness masks each expression, asks for saved suggestions, compares them with local search and tries the top three templates plus any separate previews. It marks reference expressions independently and tries identical terms only once. In replay mode it writes the first passing **proposed** expression to a separate copy of the crate, verifies it and replays the receipt in a fresh session. A reference supplied only by the harness cannot count as a repair. For instance, the new search ranked `at_zero` first but failed to complete its application. The reference passed at the same hole.
 
+### Complete an equality argument
+
+In `inputs/variable` the goal gives a list and an element. The final parameter of `at_zero` asks for evidence that looking up position zero returns that element. Sidefang substitutes the two projections into the premise and looks for exactly one matching equality in the generated answer context. The resulting suggestion supplies all three arguments.
+
+```antt
+at_zero known.in-Some.field-0.now known.element-value.value known.element-value.is
+```
+
+The last argument is labelled `generated equality`. It uses the matching record field as written. The matcher handles explicit records and a terminal `.now` on supported reference models. It skips unresolved or duplicate facts, unavailable binders, ambiguous symbols and differing projected types. It does not reduce terms or invent a theorem. In `steps` the helper `halves` has a multiline record body. The closing brace at column zero now belongs to the preceding clause. Its template `halves _` keeps the argument for AnTT to infer.
+
+The seven published cases are regression examples. Two additional expressions in `head` and `cp/named` probe nested session and write proofs. [#137](https://github.com/Maokami/sidefang/issues/137) tracks results separately.
+
 ### Reproduce
 
 Apple M4, Node 26.0.0, Docker Linux amd64, Rattle `3237c1496`, 2026-12-30. Run from the Sidefang checkout after setting `RATTLE_ROOT` to a checkout containing the pinned upstream commit and configuring the [saved checker](../cli.md). The harness reads Git objects and uses a temporary workspace. Any unavailable check invalidates the run.
