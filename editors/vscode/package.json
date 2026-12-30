@@ -1,0 +1,67 @@
+{
+  "name": "sidefang",
+  "displayName": "Sidefang",
+  "icon": "dist/sidefang.png",
+  "description": "Explore Rattle obligations and AnTT answers with a local Sidefang language server.",
+  "version": "0.1.0",
+  "publisher": "Maokami",
+  "private": true,
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Maokami/sidefang.git",
+    "directory": "editors/vscode"
+  },
+  "engines": { "vscode": "^1.110.0" },
+  "categories": ["Programming Languages", "Other"],
+  "main": "./dist/src/extension.js",
+  "extensionKind": ["workspace"],
+  "capabilities": {
+    "untrustedWorkspaces": { "supported": false },
+    "virtualWorkspaces": { "supported": false }
+  },
+  "activationEvents": ["onLanguage:rattle", "onLanguage:antt"],
+  "contributes": {
+    "languages": [
+      { "id": "rattle", "extensions": [".rt"], "aliases": ["Rattle"] },
+      { "id": "antt", "extensions": [".antt"], "aliases": ["AnTT"] }
+    ],
+    "configuration": {
+      "title": "Sidefang",
+      "properties": {
+        "sidefang.serverPath": {
+          "scope": "machine",
+          "type": "string",
+          "default": "",
+          "description": "Absolute path to dist/server.js in your trusted, built Sidefang checkout, or to a trusted executable that starts the Sidefang LSP over stdio. Reload the window after changing this user setting."
+        }
+      }
+    },
+    "commands": [
+      { "command": "sidefang.goals", "title": "Show Proof Goals", "category": "Sidefang" },
+      { "command": "sidefang.remaining", "title": "Check Remaining Goals", "category": "Sidefang" },
+      { "command": "sidefang.jump", "title": "Go to Proof or Source", "category": "Sidefang" }
+    ],
+    "menus": {
+      "editor/context": [
+        { "command": "sidefang.goals", "when": "editorLangId == rattle || editorLangId == antt", "group": "sidefang@1" },
+        { "command": "sidefang.remaining", "when": "editorLangId == rattle || editorLangId == antt", "group": "sidefang@2" },
+        { "command": "sidefang.jump", "when": "editorLangId == rattle || editorLangId == antt", "group": "sidefang@3" }
+      ]
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "npm run build && node --test dist/test/*.test.js",
+    "package": "bash package.sh",
+    "vscode:prepublish": "npm run build"
+  },
+  "dependencies": {
+    "vscode-languageclient": "12.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/vscode": "1.110.0",
+    "typescript": "5.9.3"
+  }
+}
