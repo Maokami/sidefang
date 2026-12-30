@@ -30,7 +30,7 @@ export async function compareCandidates(root: string, file: string, data: unknow
   let next = 0, stale = false;
   const stop = new AbortController();
   async function lane() {
-    const queries = new SavedQueries(root);
+    const queries = new SavedQueries(root, { retainWorker: false });
     try {
       while (!stale && !stop.signal.aborted && next < entries.length) {
         const i = next++;

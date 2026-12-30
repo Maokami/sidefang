@@ -68,7 +68,7 @@ function proofEdit(root: string, before: Graph, after: Graph) {
   return changed;
 }
 
-function open(root: string) {
+function open(root: string, retainWorker: boolean) {
   if (fs.realpathSync(root) !== root) throw Error('Saved crate root changed');
   const index = crateIndex();
   let graph = index.graph(root, undefined, true);
@@ -77,7 +77,7 @@ function open(root: string) {
   const { target, installation } = index;
   const driver = process.env.PROOFLINE_DRIVER;
   const compiler = driver && path.isAbsolute(driver) ? new Compiler(driver) : undefined;
-  const trials = new ProofGoals();
+  const trials = new ProofGoals(undefined, { retainWorker });
   const bench = new Workbench(trials, compiler, () => index.target);
   let current = true;
   function savedGraph() {
@@ -120,7 +120,8 @@ async function read(session: ReturnType<typeof open>, input: SavedQuery) {
   const { command, remaining = false, goal } = input;
   const { root, index, graph, revision, bench, live } = session;
   const { file, position } = cursor(root, graph, input.file);
-  const reply = await bench.query(root, graph, file, position, remaining, undefined, live, revision);
+  // Like editor typing, saved edits should not queue behind a worker still starting.
+  const reply = await bench.query(root, graph, file, position, remaining, undefined, live, revision, { live: remaining });
   if (!('focus' in reply) || !reply.timeline)
     return result(2, 'unavailable', { message: reply.status });
   const diagnostics = reply.issues?.map(({ file, diagnostic }) => ({ file, diagnostic })) ?? [];
@@ -173,7 +174,7 @@ async function check(session: Session, input: Check) {
   const term = savedTerm(input.term);
   const { name, file, position } = cursor(root, before, input.file);
   if (file.rt) throw Error('Expected an AnTT proof hole');
-  const reply = await bench.query(root, before, file, position, true, undefined, live, revision);
+  const reply = await bench.query(root, before, file, position, true, undefined, live, revision, { live: true });
   if (!live()) return stale();
   if (!('focus' in reply) || !reply.timeline)
     return result(2, 'unavailable', { message: reply.status });
@@ -206,7 +207,10 @@ export class SavedQueries {
   private interrupt?: (reason: Error) => void;
   private disposed = false;
 
-  constructor(root: string) {
+  private readonly retainWorker: boolean;
+
+  constructor(root: string, { retainWorker = true } = {}) {
+    this.retainWorker = retainWorker;
     this.root = fs.realpathSync(root);
   }
 
@@ -257,7 +261,7 @@ export class SavedQueries {
     if (revision !== undefined && revision !== this.session?.token) return stale();
     if (this.session && !this.session.refresh()) this.retire();
     if (revision !== undefined && revision !== this.session?.token) return stale();
-    const session = this.session ??= open(this.root);
+    const session = this.session ??= open(this.root, this.retainWorker);
     clearTimeout(this.idle);
     const stopped = new Promise<never>((_, reject) => { this.interrupt = reject; });
     const cancel = () => this.cancel('Saved query aborted');

@@ -310,6 +310,28 @@ test('live typing returns a fresh diagnostic while the retained checker starts',
   assert.equal(status(), 'unavailable');
 });
 
+test('a dependency edit during startup replaces the old worker before checking the new snapshot',
+    { timeout: 5000 }, async t => {
+  const { held, run, until, state, resume } = harness(t, 'starting');
+  const dep = (value: string): [string, string][] => [['deps/dep/src/lib.rt', 'fn g() { ' + value + ' }']];
+  await run(text, {}, dep('1'));
+  await until('edit 1');
+  const source = text.replace('known', 'earlier');
+  const pending = await run(source, { live: true }, dep('1'));
+  assert.equal(pending.held, undefined);
+  assert.equal(state.folders.length, 1);
+  const changed = await run(source, { live: true }, dep('2'));
+  assert.equal(changed.held, undefined);
+  assert.equal(state.cold, 3);
+  assert.equal(state.folders.length, 2);
+  assert.equal(fs.existsSync(state.folders[0]), false);
+  resume();
+  for (let i = 0; i < 200 && held.booting; i++) await new Promise(resolve => setTimeout(resolve, 5));
+  const warm = await run(text, { live: true }, dep('2'));
+  assert.equal(warm.held?.check, 2);
+  assert.equal(state.cold, 3);
+});
+
 test('hold one worker across edits of the hole line', async (t) => {
   const { state, run, said } = harness(t);
   assert.equal((await run()).held, undefined);

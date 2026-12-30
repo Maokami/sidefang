@@ -7,17 +7,17 @@ import { crateInputs, sha256, toolchainDigest } from './proofIdentity';
 import type { Source } from './language';
 
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
-const record = z.strictObject({
+export const receiptSchema = z.strictObject({
   schema: z.literal('sidefang.receipt.v1'), scope: z.literal('crate'), dependencies: z.literal('contracts'),
   crate: z.string().min(1), sources: digest, toolchain: digest, checker: digest, engine: digest,
   sidefang: z.string().min(1),
 });
-export type Receipt = z.infer<typeof record>;
+export type Receipt = z.infer<typeof receiptSchema>;
 
 export function readReceipt(raw: unknown): Receipt {
   const value = z.object({ schema: z.literal('sidefang.cli.v1'), status: z.literal('verified'),
     verified: z.literal(true), scope: z.literal('crate'), dependencies: z.literal('contracts'),
-    proofState: z.literal('crate'), receipt: record }).safeParse(raw);
+    proofState: z.literal('crate'), receipt: receiptSchema }).safeParse(raw);
   if (!value.success) throw Error('Expected JSON from a successful sidefang verify --receipt');
   return value.data.receipt;
 }
@@ -26,9 +26,13 @@ export function receiptInputs(root: string, files: Source[]): Receipt {
   const dir = process.env.PROOFLINE_TOOLCHAIN;
   if (!dir) throw Error('Recording requires a configured theorem checker');
   const { crate, revision } = crateInputs(root, process.env.PROOFLINE_WORKSPACE, files);
-  const bytes = (name: string) => sha256(fs.readFileSync(path.join(__dirname, '..', name)));
   return { schema: 'sidefang.receipt.v1', scope: 'crate', dependencies: 'contracts',
-    crate, sources: revision, toolchain: toolchainDigest(dir),
+    crate, sources: revision, ...checkerIdentity(dir) };
+}
+
+export function checkerIdentity(dir: string) {
+  const bytes = (name: string) => sha256(fs.readFileSync(path.join(__dirname, '..', name)));
+  return { toolchain: toolchainDigest(dir),
     engine: bytes('engine/sidefang.wasm'), sidefang: require('../package.json').version,
     checker: sha256(JSON.stringify(['tools/proof-trial.sh', 'tools/run-proof-trial.sh'].map(bytes))) };
 }

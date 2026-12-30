@@ -1,0 +1,238 @@
+{
+  "upstream": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+  "controls": [
+    {
+      "fixture": "7719af30719534f3570ea3eaa8a9f2da82d9b5c8065f7085998dcaa5da9f53c0",
+      "receipt": {
+        "schema": "sidefang.receipt.v1",
+        "scope": "crate",
+        "dependencies": "contracts",
+        "crate": "proved",
+        "sources": "614c95d037934f8ad70b0b5716361817139a7bf02f731641028c8d5ddbcc3606",
+        "toolchain": "e851f7ca3af9e83e69aa691bb9bfe503764a7104e6f8560c9bd4fee0de8385de",
+        "checker": "f2e3ef55df3ece9582e36360a7a2f88af74ba3ed102a6e6aa36423a7a4478ea8",
+        "engine": "ce3128db5b18e2971c0122433016c0f8757d8edb579029cea23e61f50e170218",
+        "sidefang": "0.8.0-beta.9"
+      }
+    },
+    {
+      "fixture": "63586cf9f3e4676e11c3a579ed218e5d2d246c027ab4ad7fb33faa967d765123",
+      "receipt": {
+        "schema": "sidefang.receipt.v1",
+        "scope": "crate",
+        "dependencies": "contracts",
+        "crate": "lengths",
+        "sources": "068f8a028b24287d37fce4a546d20eadf4eec76a26bd6039d034adc0c06ea847",
+        "toolchain": "e851f7ca3af9e83e69aa691bb9bfe503764a7104e6f8560c9bd4fee0de8385de",
+        "checker": "f2e3ef55df3ece9582e36360a7a2f88af74ba3ed102a6e6aa36423a7a4478ea8",
+        "engine": "ce3128db5b18e2971c0122433016c0f8757d8edb579029cea23e61f50e170218",
+        "sidefang": "0.8.0-beta.9"
+      }
+    },
+    {
+      "fixture": "f6a7ee86e9bbdab7c86ddc8bc27cc04adb10673634420dca264aa8f02ea95be4",
+      "receipt": {
+        "schema": "sidefang.receipt.v1",
+        "scope": "crate",
+        "dependencies": "contracts",
+        "crate": "deferred",
+        "sources": "06b436a0cd5fc944790a45836c2b6c48eda6068719eacf8c5e4d02c508645232",
+        "toolchain": "e851f7ca3af9e83e69aa691bb9bfe503764a7104e6f8560c9bd4fee0de8385de",
+        "checker": "f2e3ef55df3ece9582e36360a7a2f88af74ba3ed102a6e6aa36423a7a4478ea8",
+        "engine": "ce3128db5b18e2971c0122433016c0f8757d8edb579029cea23e61f50e170218",
+        "sidefang": "0.8.0-beta.9"
+      }
+    }
+  ],
+  "rows": [
+    {
+      "id": 1,
+      "round": 0,
+      "index": 0,
+      "arm": "compiler",
+      "digest": "1ee92e9bc440b45486aefef6fe6b3ec74b666888bdb47bba3e1b112836281a3c"
+    },
+    {
+      "id": 2,
+      "round": 0,
+      "index": 0,
+      "arm": "cli",
+      "digest": "944c111c6cdd56e568fa7d551498e8adf0f0482de2c3b06fcfeb0eba708961dc"
+    },
+    {
+      "id": 3,
+      "round": 0,
+      "index": 0,
+      "arm": "mcp",
+      "digest": "944c111c6cdd56e568fa7d551498e8adf0f0482de2c3b06fcfeb0eba708961dc"
+    },
+    {
+      "id": 4,
+      "round": 0,
+      "index": 1,
+      "arm": "cli",
+      "digest": "68ce2aacd196de4dba548e4c84741be31999d3b6cbfc9e28c8a6dfdc921fc6f4"
+    },
+    {
+      "id": 5,
+      "round": 0,
+      "index": 1,
+      "arm": "mcp",
+      "digest": "68ce2aacd196de4dba548e4c84741be31999d3b6cbfc9e28c8a6dfdc921fc6f4"
+    },
+    {
+      "id": 6,
+      "round": 0,
+      "index": 1,
+      "arm": "compiler",
+      "digest": "27a02e7ec45f61e3b17be5e50874940fc2bf16fd7589b58e206327731ff050af"
+    },
+    {
+      "id": 7,
+      "round": 0,
+      "index": 2,
+      "arm": "mcp",
+      "digest": "8d15405f7a0b3954810540c4c484b99db29bbea2cd91c0e47fbc3e9862a5a647"
+    },
+    {
+      "id": 8,
+      "round": 0,
+      "index": 2,
+      "arm": "compiler",
+      "digest": "72ed0138a6ade2d2981de02b6993ae4d71cf8f52bb3030d3f8b642142729e132"
+    },
+    {
+      "id": 9,
+      "round": 0,
+      "index": 2,
+      "arm": "cli",
+      "digest": "8d15405f7a0b3954810540c4c484b99db29bbea2cd91c0e47fbc3e9862a5a647"
+    },
+    {
+      "id": 10,
+      "round": 1,
+      "index": 1,
+      "arm": "mcp",
+      "digest": "68ce2aacd196de4dba548e4c84741be31999d3b6cbfc9e28c8a6dfdc921fc6f4"
+    },
+    {
+      "id": 11,
+      "round": 1,
+      "index": 1,
+      "arm": "compiler",
+      "digest": "27a02e7ec45f61e3b17be5e50874940fc2bf16fd7589b58e206327731ff050af"
+    },
+    {
+      "id": 12,
+      "round": 1,
+      "index": 1,
+      "arm": "cli",
+      "digest": "68ce2aacd196de4dba548e4c84741be31999d3b6cbfc9e28c8a6dfdc921fc6f4"
+    },
+    {
+      "id": 13,
+      "round": 1,
+      "index": 2,
+      "arm": "compiler",
+      "digest": "72ed0138a6ade2d2981de02b6993ae4d71cf8f52bb3030d3f8b642142729e132"
+    },
+    {
+      "id": 14,
+      "round": 1,
+      "index": 2,
+      "arm": "cli",
+      "digest": "8d15405f7a0b3954810540c4c484b99db29bbea2cd91c0e47fbc3e9862a5a647"
+    },
+    {
+      "id": 15,
+      "round": 1,
+      "index": 2,
+      "arm": "mcp",
+      "digest": "8d15405f7a0b3954810540c4c484b99db29bbea2cd91c0e47fbc3e9862a5a647"
+    },
+    {
+      "id": 16,
+      "round": 1,
+      "index": 0,
+      "arm": "cli",
+      "digest": "944c111c6cdd56e568fa7d551498e8adf0f0482de2c3b06fcfeb0eba708961dc"
+    },
+    {
+      "id": 17,
+      "round": 1,
+      "index": 0,
+      "arm": "mcp",
+      "digest": "944c111c6cdd56e568fa7d551498e8adf0f0482de2c3b06fcfeb0eba708961dc"
+    },
+    {
+      "id": 18,
+      "round": 1,
+      "index": 0,
+      "arm": "compiler",
+      "digest": "1ee92e9bc440b45486aefef6fe6b3ec74b666888bdb47bba3e1b112836281a3c"
+    },
+    {
+      "id": 19,
+      "round": 2,
+      "index": 2,
+      "arm": "cli",
+      "digest": "8d15405f7a0b3954810540c4c484b99db29bbea2cd91c0e47fbc3e9862a5a647"
+    },
+    {
+      "id": 20,
+      "round": 2,
+      "index": 2,
+      "arm": "mcp",
+      "digest": "8d15405f7a0b3954810540c4c484b99db29bbea2cd91c0e47fbc3e9862a5a647"
+    },
+    {
+      "id": 21,
+      "round": 2,
+      "index": 2,
+      "arm": "compiler",
+      "digest": "72ed0138a6ade2d2981de02b6993ae4d71cf8f52bb3030d3f8b642142729e132"
+    },
+    {
+      "id": 22,
+      "round": 2,
+      "index": 0,
+      "arm": "mcp",
+      "digest": "944c111c6cdd56e568fa7d551498e8adf0f0482de2c3b06fcfeb0eba708961dc"
+    },
+    {
+      "id": 23,
+      "round": 2,
+      "index": 0,
+      "arm": "compiler",
+      "digest": "1ee92e9bc440b45486aefef6fe6b3ec74b666888bdb47bba3e1b112836281a3c"
+    },
+    {
+      "id": 24,
+      "round": 2,
+      "index": 0,
+      "arm": "cli",
+      "digest": "944c111c6cdd56e568fa7d551498e8adf0f0482de2c3b06fcfeb0eba708961dc"
+    },
+    {
+      "id": 25,
+      "round": 2,
+      "index": 1,
+      "arm": "compiler",
+      "digest": "27a02e7ec45f61e3b17be5e50874940fc2bf16fd7589b58e206327731ff050af"
+    },
+    {
+      "id": 26,
+      "round": 2,
+      "index": 1,
+      "arm": "cli",
+      "digest": "68ce2aacd196de4dba548e4c84741be31999d3b6cbfc9e28c8a6dfdc921fc6f4"
+    },
+    {
+      "id": 27,
+      "round": 2,
+      "index": 1,
+      "arm": "mcp",
+      "digest": "68ce2aacd196de4dba548e4c84741be31999d3b6cbfc9e28c8a6dfdc921fc6f4"
+    }
+  ]
+}

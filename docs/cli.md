@@ -47,6 +47,8 @@ For a `verify` response with `scope: "crate"`, a negative `status` and `proofSta
 
 `--remaining` runs the remaining-goal trial for goals, context or locate. An empty result can reflect existing proofs or tactics. It gives no theorem verdict. A detached snapshot omits the workspace BUILD graph. Set the workspace explicitly and recheck before relying on the crate.
 
+One-shot requests and candidate batches on main use ordinary proof trials. They skip the optional retained worker because they cannot reuse it across later edits. For repeated edits, [MCP](mcp.md) can keep a saved session open.
+
 ## Trying a proof
 
 At an actual named hole reported by the checker, pass the position of the question mark and one expression of at most 8,192 UTF-16 units. For example, after replacing the expression following `λ known.` on line 70 of a disposable vec/app copy with `?goal`:

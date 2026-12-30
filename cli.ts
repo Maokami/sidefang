@@ -114,7 +114,7 @@ async function run(input: ReturnType<typeof options>) {
     const json = new TextDecoder('utf-8', { fatal: true }).decode(read(input.from, 256 * 1024));
     return compareCandidates(root, input.file, JSON.parse(json), Number(input.jobs ?? 1));
   }
-  const queries = new SavedQueries(root);
+  const queries = new SavedQueries(root, { retainWorker: false });
   try {
     if (command === 'dashboard') return await queries.inventory();
     if (command === 'verify') return await queries.check({ command, receipt: input.receipt });

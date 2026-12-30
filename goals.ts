@@ -192,11 +192,15 @@ export class ProofGoals {
   // Each live panel follows only its latest function. Explicit callers stay subscribed.
   private waiting = new Map<string, Set<number | undefined>>();
 
-  constructor(private readonly trial = run, private readonly held = new HeldTrial(writeSnapshot)) {}
+  private readonly held?: HeldTrial;
+
+  constructor(private readonly trial = run, { retainWorker = true } = {}) {
+    if (retainWorker) this.held = new HeldTrial(writeSnapshot);
+  }
 
   stop() {
     this.invalidate();
-    this.held.stop();
+    this.held?.stop();
     return this.queue.running;
   }
 
@@ -280,6 +284,7 @@ export class ProofGoals {
           if (signal.aborted) throw Error('Trial superseded');
           return this.trial(toolchain, trialData, options, file, prefix, signal);
         };
+        if (!this.held) return cold();
         if (mode !== 'remaining' || detached)
           return this.held.booting ? this.held.yield().then(cold) : cold();
         const toolchainId = toolchainIdentity(toolchain);
@@ -313,7 +318,7 @@ export class ProofGoals {
         ? candidateEvidence(report.failure, trialData, file, edit)
         : undefined;
     const worker = mode !== 'remaining' ? undefined
-      : detached ? 'unsupported' : this.held.status(report, trialData, prefix);
+      : detached ? 'unsupported' : this.held?.status(report, trialData, prefix) ?? 'disabled';
     return { ...report, line, evidence, reused, detached, crate: args[0], worker } as const;
   }
 
@@ -332,7 +337,7 @@ export class ProofGoals {
           sameSnapshot(snapshot.data, data)) return args;
     };
     return this.queue.run(snapshot.controller.signal, attempt, async (signal) => {
-      await this.held.yield();
+      await this.held?.yield();
       const args = current();
       if (signal.aborted || !args) return;
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sidefang-inspect-'));

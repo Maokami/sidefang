@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { McpServer } from '@modelcontextprotocol/server';
+import { McpServer, type ServerContext } from '@modelcontextprotocol/server';
 import { serveStdio, StdioServerTransport } from '@modelcontextprotocol/server/stdio';
 import { z } from 'zod';
 import { localTools } from './localTools';
@@ -20,7 +20,33 @@ function failure(text: string) {
   return { isError: true, content: [{ type: 'text' as const, text }] };
 }
 
-async function respond(work: Promise<SavedReply>) {
+// Seconds elapsed are observable even when the compiler cannot estimate work left.
+function progress(req: ServerContext['mcpReq'], task: string) {
+  const progressToken = req._meta?.progressToken;
+  if (progressToken === undefined || req.signal.aborted) return;
+  const start = performance.now();
+  let timer: NodeJS.Timeout | undefined = setTimeout(tick, 1000).unref();
+  function stop() {
+    clearTimeout(timer);
+    timer = undefined;
+    req.signal.removeEventListener('abort', stop);
+  }
+  async function tick() {
+    const elapsed = (performance.now() - start) / 1000;
+    try {
+      await req.notify({ method: 'notifications/progress', params: {
+        progressToken, progress: elapsed, message: `Waiting for ${task} · ${elapsed.toFixed(1)} s elapsed`,
+      } });
+      if (timer) timer = setTimeout(tick, 5000).unref();
+    } catch {
+      stop();
+    }
+  }
+  req.signal.addEventListener('abort', stop, { once: true });
+  return stop;
+}
+
+async function respond(work: Promise<SavedReply>, stopProgress?: () => void) {
   try {
     const { code, body, revision } = await work;
     const structuredContent = { result: body, ...(revision ? { revision } : {}) };
@@ -30,10 +56,12 @@ async function respond(work: Promise<SavedReply>) {
     return { isError, structuredContent, content: [{ type: 'text' as const, text }] };
   } catch (error) {
     return failure(error instanceof Error ? error.message.slice(0, 512) : 'Query failed');
+  } finally {
+    stopProgress?.();
   }
 }
 
-function server(queries: SavedQueries, checks: boolean) {
+export function server(queries: SavedQueries, checks: boolean) {
   const { version } = require('../package.json');
   const mcp = new McpServer({ name: 'sidefang', version });
   mcp.server.onclose = () => queries.dispose();
@@ -64,22 +92,26 @@ function server(queries: SavedQueries, checks: boolean) {
       'and answer. Use remaining for hole diagnostics. Trial evidence only.' + data,
     annotations,
     inputSchema,
-  }, async (input, ctx) => respond(queries.query(input, ctx.mcpReq.signal)));
+  }, async (input, { mcpReq }) =>
+    respond(queries.query(input, mcpReq.signal), progress(mcpReq, 'the proof query')));
   if (checks) {
     mcp.registerTool('sidefang_try', {
       description: 'Check one expression at a reported AnTT hole in a temporary crate. May take minutes. ' +
         'Other errors can make this inconclusive. No edit. A pass does not verify the saved crate.' + data,
       annotations,
       inputSchema: z.strictObject({ revision, file, term: z.string().min(1).max(8192) }),
-    }, async ({ revision, file, term }, ctx) =>
-      respond(queries.check({ command: 'try', file, term }, revision, ctx.mcpReq.signal)));
+    }, async ({ revision, file, term }, { mcpReq }) =>
+      respond(queries.check({ command: 'try', file, term }, revision, mcpReq.signal),
+        progress(mcpReq, 'the temporary proof check')));
     mcp.registerTool('sidefang_verify', {
       description: 'Run a fresh theorem check on the saved crate under dependency contracts. ' +
         'May take minutes. Only status verified at this revision confirms the crate.' + data,
       annotations,
       inputSchema: z.strictObject({ revision, receipt: z.boolean().optional()
         .describe('Include a portable input record for an independent fresh CLI check.') }),
-    }, async ({ revision, receipt }, ctx) => respond(queries.check({ command: 'verify', receipt }, revision, ctx.mcpReq.signal)));
+    }, async ({ revision, receipt }, { mcpReq }) =>
+      respond(queries.check({ command: 'verify', receipt }, revision, mcpReq.signal),
+        progress(mcpReq, 'the saved crate check')));
   }
   return mcp;
 }
