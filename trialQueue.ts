@@ -2,19 +2,23 @@
 // leave the queue or stop its own checker without aborting the shared snapshot.
 export class TrialQueue {
   private readonly pending = new Set<() => Promise<void>>();
+  private readonly checks = new Set<() => Promise<void>>();
   private active?: Promise<void>;
 
   get running() { return this.active; }
 
   private advance() {
     if (this.active) return;
-    const next = this.pending.values().next().value;
+    const queue = this.checks.size ? this.checks : this.pending;
+    const next = queue.values().next().value;
     if (!next) return;
-    this.pending.delete(next);
+    queue.delete(next);
     this.active = Promise.resolve().then(next);
   }
 
-  run<T>(snapshot: AbortSignal, attempt: AbortSignal | undefined, work: (signal: AbortSignal) => Promise<T>) {
+  run<T>(snapshot: AbortSignal, attempt: AbortSignal | undefined, work: (signal: AbortSignal) => Promise<T>,
+      priority: 'ordinary' | 'interrupt-preparation' = 'ordinary') {
+    const queue = priority === 'interrupt-preparation' ? this.checks : this.pending;
     return new Promise<T>((resolve, reject) => {
       if (snapshot.aborted || attempt?.aborted) return reject(Error('Trial superseded'));
       const controller = attempt && new AbortController();
@@ -26,7 +30,7 @@ export class TrialQueue {
       };
       const cancel = () => {
         controller?.abort();
-        if (this.pending.delete(start)) {
+        if (queue.delete(start)) {
           dispose();
           reject(Error('Trial superseded'));
         }
@@ -49,7 +53,7 @@ export class TrialQueue {
         snapshot.addEventListener('abort', cancel, { once: true });
         attempt.addEventListener('abort', cancel, { once: true });
       }
-      this.pending.add(start);
+      queue.add(start);
       this.advance();
     });
   }

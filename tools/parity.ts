@@ -161,6 +161,16 @@ for (const missing of [0, 1, 2, 3, 99]) for (const supplied of [0, 1, 2, 3, 99])
 }
 for (const bad of ['1\t1', '1\t1\t1\t1', 'x\t1\t1', '1\t1\t-1']) cases.set('@preview\t' + bad, 'deny');
 
+for (const count of [0, 1, 2, 17]) for (const sourced of [0, 1]) {
+  for (const lower of [0, 2]) for (const upper of [1, 2, 4]) for (const line of [0, 1, 2, 3, 4, 5]) {
+    const displayed = line - 1;
+    const allowed = count === 1 && sourced === 1 && lower <= displayed && displayed < upper;
+    cases.set(['@occurrence', count, sourced, line, lower, upper].join('\t'), allowed ? 'allow' : 'deny');
+  }
+}
+for (const bad of ['1\t1\t1\t0', '1\t2\t1\t0\t1', '1\t1\t-1\t0\t1', '1\t1\t1\t0\t1\t0'])
+  cases.set('@occurrence\t' + bad, 'deny');
+
 // Rows index the count (0, 1, 2+) and columns say whether any evidence is uncertain.
 for (const [count, row] of [[0, '03'], [1, '13'], [2, '22'], [7, '22'], [65536, '22']] as const)
   for (const flag of [0, 1]) cases.set(['@argument', count, flag].join('\t'), row[flag]);

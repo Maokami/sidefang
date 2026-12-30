@@ -140,9 +140,42 @@ type HelperIndex = {
 };
 const helpers = new WeakMap<Source, HelperIndex>();
 
+// Keep one token per literal at its original offset. A quote inside a
+// comment never starts a hidden span and cannot supply a missing field.
+function equationText(file: Source) {
+  const raw = file.doc.getText();
+  let from = 0, text = '';
+  for (const [start, end] of file.hidden) {
+    if (raw[start] !== '"' || end <= start + 1 || raw[end - 1] !== '"') continue;
+    text += file.text.slice(from, start) + '"';
+    from = start + 1;
+  }
+  return text + file.text.slice(from);
+}
+
+function completeEquations(file: Source, at: number, name: string, body: string) {
+  if (/[=.]\s*[;})⦄\]]/u.test(body)) return false;
+  // A closing delimiter can align with the equation name. It must close
+  // a group in the same clause, never a group in the next declaration.
+  for (const clause of body.split(/\n(?=\S)(?![)}⦄\]]+[ \t]*\r?$)/mu)) {
+    if (!clause.startsWith(name + ' ') || !/^[^=\n]*=\s*\S/.test(clause)) return false;
+    let depth = 0;
+    for (const m of clause.matchAll(/[(){}⦃⦄\[\]]/gu)) {
+      if ('({⦃['.includes(m[0])) {
+        if (!file.pairs.has(at + m.index)) return false;
+        depth++;
+      } else if (--depth < 0) return false;
+    }
+    if (depth) return false;
+    at += clause.length + 1;
+  }
+  return true;
+}
+
 function signatures(file: Source) {
   const cached = helpers.get(file);
   if (cached) return cached;
+  const equations = equationText(file);
   const local: IndexedLemma[] = [];
   const published = new Map<string, IndexedLemma[]>();
   const seen = new Set<string>();
@@ -165,13 +198,12 @@ function signatures(file: Source) {
     const signature = /^[ \t]*(?:\{[^}\n]*\}[ \t]*)?:[ \t]*(?:\r?\n[ \t]+)?([^\n]+(?:\n[ \t]+[^\n]+)*)/.exec(
       source,
     );
-    if (!signature) continue;
+    if (!signature || /(?:^|[\s({⦃⟦\[.,;])\?|\{!/u.test(source)) continue;
     const type = compact(signature[1]);
     if (!type || type.length > 512 || /-(?:needs|given|goal)\b|→$|\bType\s+\S+$/.test(type)) continue;
     const rest = source.slice(signature[0].length).trimStart().replace(/^unfolding [^\n]+\n/, '');
-    if (!rest.startsWith(name + ' ') || /(?:^|[\s({,])\?/.test(rest)) continue;
-    const equations = rest.split(/\n(?=\S)/);
-    if (equations.some(line => !line.startsWith(name + ' ') || !/^[^=\n]*=\s*\S/.test(line))) continue;
+    const offset = start + name.length + source.length - rest.length;
+    if (!completeEquations(file, offset, name, equations.slice(offset, offset + rest.length))) continue;
     const template = lemmaTemplate(name, type);
     if (!template) continue;
     const item = { label: name, type, ...template, uri: file.doc.uri, range, until: end };

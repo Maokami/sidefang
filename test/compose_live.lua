@@ -1,16 +1,29 @@
--- Opt in with the pinned set/tree export, resolved src/lib.rt and the real checker.
+-- Opt in with the pinned fixtures, resolved set/tree source and the real checker.
 local api = vim.api
 local function run()
-  local file = assert(vim.env.RATTLE_ROOT) .. '/rattle/tests/programs/set/tree/proofs/Lib.antt'
-  local term = 'same_keys known.args.key (ap keys known.in-None.is)'
+  local crate = vim.env.SIDEFANG_LIVE_CRATE or 'set/tree'
+  local cases = {
+    ['set/tree'] = {
+      line = 105, original = 'same_keys known.args.key (ap keys known.in-None.is)',
+      hint = 'composition trial · unchecked',
+    },
+    ['inputs/variable'] = {
+      line = 44, original = 'at_zero known.in-Some.field-0.now _ known.element-value.is',
+      term = 'at_zero known.in-Some.field-0.now known.element-value.value known.element-value.is',
+      hint = 'arg 3 generated equality',
+    },
+  }
+  local case = assert(cases[crate], 'unknown suggestion example')
+  local file = assert(vim.env.RATTLE_ROOT) .. '/rattle/tests/programs/' .. crate .. '/proofs/Lib.antt'
+  local term = case.term or case.original
   local disk = vim.fn.readfile(file, 'b')
-  local first, last = disk[105]:find(term, 1, true)
-  assert(first, 'expected the pinned set/tree proof on line 105')
+  local first, last = disk[case.line]:find(case.original, 1, true)
+  assert(first, 'expected the pinned ' .. crate .. ' proof on line ' .. case.line)
   vim.cmd.edit(vim.fn.fnameescape(file))
   local buf = api.nvim_get_current_buf()
   assert(vim.wait(10000, function() return vim.fn.exists(':RattleSuggest') == 2 end))
-  api.nvim_buf_set_text(buf, 104, first - 1, 104, last, { '?probe' })
-  api.nvim_win_set_cursor(0, { 105, first - 1 })
+  api.nvim_buf_set_text(buf, case.line - 1, first - 1, case.line - 1, last, { '?probe' })
+  api.nvim_win_set_cursor(0, { case.line, first - 1 })
   local tick = api.nvim_buf_get_changedtick(buf)
   local info = require('sidefang.info')
   local function goals(command)
@@ -29,7 +42,7 @@ local function run()
   local remaining = goals('RattleGoals!')
   assert(remaining.remaining and remaining.revision == generated.revision, remaining.status)
   local function reported()
-    for _, d in ipairs(vim.diagnostic.get(buf, { lnum = 104 })) do
+    for _, d in ipairs(vim.diagnostic.get(buf, { lnum = case.line - 1 })) do
       if d.code == 'hole' and d.col == first - 1 then return true end
     end
   end
@@ -52,7 +65,7 @@ local function run()
   assert(vim.wait(10000, function() return picker ~= nil end), 'no live suggestions')
   local choice
   for _, item in ipairs(picker.items) do
-    if item.application == term and picker.opts.format_item(item):find('composition trial · unchecked', 1, true) then
+    if item.application == term and picker.opts.format_item(item):find(case.hint, 1, true) then
       choice = item
     end
   end
@@ -74,7 +87,7 @@ local function run()
   assert(api.nvim_buf_get_changedtick(buf) == tick and vim.bo[buf].modified and reported())
   assert(vim.deep_equal(disk, vim.fn.readfile(file, 'b')))
   assert(#api.nvim_buf_get_extmarks(buf, api.nvim_create_namespace('sidefang.theorem'), 0, -1, {}) == 0)
-  print('Sidefang set/tree composition trial passed a temporary check without editing the proof')
+  print('Sidefang ' .. crate .. ' suggestion passed a temporary check without editing the proof')
 end
 
 local ok, err = xpcall(run, debug.traceback)

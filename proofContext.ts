@@ -72,20 +72,37 @@ function context(facts: string[], parents: string[]) {
 
 // Only inspect a small, complete set of printed fields. Do not admit a
 // unique match by dropping a duplicate or truncating the search.
-export function equalityFields(rows: string[]) {
-  if (rows.length > 64 || rows.some(row => row.length > 4096)) return [];
+export function equalityContext(rows: string[]) {
+  if (rows.length > 64 || rows.some(row => row.length > 4096)) return;
   const top = fields(rows);
-  if (top.size !== rows.length) return [];
-  const result: { path: string; type: string }[] = [];
+  if (top.size !== rows.length) return;
+  const entries = new Map(top);
   for (const [name, type] of top) {
     if (!type.startsWith('{')) continue;
     const nested = children(type, true);
-    if (!nested) return [];
-    for (const [field, value] of nested) {
-      if (value.includes('≡')) result.push({ path: name + '.' + field, type: value });
-    }
+    if (!nested) return;
+    for (const [field, value] of nested) entries.set(name + '.' + field, value);
   }
-  return result;
+  return entries;
+}
+
+// Explicit records determine every field along a projection. The only
+// implicit step is a terminal .now on a recognized reference model.
+export function equalityProjection(entries: Map<string, string>, path: string) {
+  const [root, ...fields] = path.split('.');
+  let type = entries.get(root);
+  for (const [i, field] of fields.entries()) {
+    if (!type) return;
+    if (type.startsWith('{')) {
+      type = children(type, true)?.get(field);
+      continue;
+    }
+    if (field !== 'now' || i !== fields.length - 1) return;
+    const ref = /^(Ref|RefValue|slice-RefSlice-Value|ref_slice-Value) ([\p{L}][\p{L}\p{M}\p{N}_'-]*|\(.+\))$/u.exec(type);
+    if (!ref) return;
+    return ref[1].endsWith('-Value') ? 'List ' + ref[2] : ref[2];
+  }
+  return type;
 }
 
 export function projectionDetail(facts: string[], path: string): string | undefined {

@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { SymbolKind, type Location } from 'vscode-languageserver/node';
 import type { Graph } from './navigation';
 import type { Binding, Lemma } from './answerScope';
-import { equalityFields, projectionDetail } from './proofContext';
+import { equalityContext, equalityProjection, projectionDetail } from './proofContext';
 import { admitPreview, argumentChoice, lemmaRanks } from './engine/host';
 
 type Candidate = Location & { label: string; detail: string };
@@ -126,7 +126,7 @@ function localTypes(diagnostic: string, locals: Binding[]) {
   const types = new Map<string, string | undefined>();
   for (const line of diagnostic.split('\n').slice(1)) {
     const row = /^(\S+) (?:≔ .*? )?: (.+)$/u.exec(line);
-    if (row) types.set(row[1], types.has(row[1]) ? undefined : row[2]);
+    if (row) types.set(row[1], types.has(row[1]) || row[2].includes('(not in scope)') ? undefined : row[2]);
   }
   function unresolved(term: Term): boolean {
     return term.head === '_' || term.head.startsWith('?') || term.args.some(unresolved);
@@ -170,13 +170,68 @@ function arithmeticPremise({ type, shape: { args } }: Lemma) {
   return linked;
 }
 
-type CompositionScope = { binder: string; imports: Set<string>; facts: string[] };
+type GeneratedScope = { binder: string; imports: Map<string, string>; facts: string[] };
 type Trial = { kind: 'compositionTrial' | 'arithmeticTrial'; values: string[]; reason: string };
+
+function generatedEqualities(scope: GeneratedScope) {
+  const context = equalityContext(scope.facts);
+  if (!context) return;
+  const equalities = [];
+  for (const [path, type] of context) {
+    if (type.startsWith('{') || !type.includes('≡')) continue;
+    if (equalities.length === 64) return;
+    const eq = parse(type);
+    if (!eq) return;
+    equalities.push({ path, type, eq });
+  }
+  if (equalities.length) return { ...scope, context, equalities };
+}
+
+type Equalities = NonNullable<ReturnType<typeof generatedEqualities>>;
+
+// Generated record types refer to other fields relative to the answer binder.
+// Match a final equality only after its variables are fixed by the local goal.
+function equalityArgument(
+  lemma: Lemma, scope: Equalities, facts: ReturnType<typeof localTypes>, goal: Map<string, Term>,
+) {
+  const args = lemma.shape.args;
+  if (lemma.origin || args.length < 2 || /[{}⦃⦄⟦⟧]|(?:^|[\s(])\?|\b_\b/u.test(lemma.type)) return;
+  const bindings = new Map<string, Term>();
+  for (const { name, type } of args.slice(0, -1)) {
+    if (!name) return;
+    const projected = goalProjection(goal.get('?' + name), facts);
+    if (!projected || !projected.startsWith(scope.binder + '.')) return;
+    const relative = projected.slice(scope.binder.length + 1);
+    const declared = equalityProjection(scope.context, relative);
+    if (!declared || !isDeepStrictEqual(parse(declared), type)) return;
+    bindings.set('?' + name, { head: relative, args: [] });
+  }
+  const premise = args.at(-1)!.type;
+  let linked = false;
+  function grounded(t: Term): boolean {
+    if (t.head === '@') return t.args.every(grounded);
+    if (t.args.length) return false;
+    if (bindings.has(t.head)) {
+      linked = true;
+      return true;
+    }
+    return /^\d+$/.test(t.head) || (scope.imports.get(t.head) === t.head && !scope.context.has(t.head));
+  }
+  if (!premise.args.every(grounded) || !linked) return;
+  const paths: string[] = [];
+  for (const { path, type, eq } of scope.equalities) {
+    if (!matches(premise, eq, bindings)) continue;
+    if (path.includes('--') || path.length > 256 || /[⟦⟧]/u.test(type)) return;
+    paths.push(scope.binder + '.' + path);
+    if (paths.length === 2) break;
+  }
+  return paths;
+}
 
 // For (f x).field k ≡ c, try transporting a generated x ≡ y through f.
 // Only the checker can establish that (f y).field k reduces to c.
-function mappedEquality(target: Term | undefined, facts: ReturnType<typeof localTypes>, scope?: CompositionScope) {
-  if (!scope || target?.head !== '≡' || facts.length !== 1 || facts[0].name !== scope.binder) return;
+function mappedEquality(target: Term | undefined, facts: ReturnType<typeof localTypes>, scope?: Equalities) {
+  if (!scope?.imports.has('ap') || target?.head !== '≡' || facts.length !== 1 || facts[0].name !== scope.binder) return;
   const [left, right] = target.args;
   if (left.head !== '@' || left.args.length !== 3 || right.args.length ||
       !/^[\p{L}\p{N}_][\p{L}\p{M}\p{N}_'-]*$/u.test(right.head) || right.head === '_') return;
@@ -188,16 +243,16 @@ function mappedEquality(target: Term | undefined, facts: ReturnType<typeof local
   if (!x || !key || fn.args.length || !scope.imports.has(fn.head) ||
       !/^[\p{L}][\p{L}\p{M}\p{N}_'-]*$/u.test(fn.head)) return;
   const relative = x.slice(scope.binder.length + 1);
-  const equalities = equalityFields(scope.facts);
-  if (!equalities.length) return;
   const keyType = projectionDetail(scope.facts, key.slice(scope.binder.length + 1));
   if (!keyType || /[?]|\b_\b/u.test(keyType)) return;
   const paths: string[] = [];
-  for (const { path, type } of equalities) {
-    const eq = parse(type);
-    if (!eq || eq.head !== '≡') return;
+  for (const { path, type, eq } of scope.equalities) {
+    if (eq.head !== '≡') {
+      if (path.includes('.')) return;
+      continue;
+    }
     if (eq.args[0].args.length || eq.args[0].head !== relative) continue;
-    if (path.includes('--') || path.length > 256 || /[?;=]|\b(?:where|_)\b/u.test(type)) return;
+    if (!path.includes('.') || path.includes('--') || path.length > 256 || /[?;=]|\b(?:where|_)\b/u.test(type)) return;
     paths.push(scope.binder + '.' + path);
     if (paths.length === 2) break;
   }
@@ -224,12 +279,13 @@ function compositions(lemma: Lemma, goal: ReturnType<typeof mappedEquality>): Tr
   }));
 }
 
-export function rankLemmas(lemmas: Lemma[], locals: Binding[], diagnostic: string, scope?: CompositionScope) {
+export function rankLemmas(lemmas: Lemma[], locals: Binding[], diagnostic: string, scope?: GeneratedScope) {
   const claim = /^this hole needs `(.+)`$/m.exec(diagnostic)?.[1]
     .split(/  \((?:unfolded:|normal form not shown:|`.+` computes no further:)/)[0];
   const target = claim ? parse(claim) : undefined;
   const facts = localTypes(diagnostic, locals);
-  const mapped = mappedEquality(target, facts, scope);
+  const equalities = scope && target && generatedEqualities(scope);
+  const mapped = mappedEquality(target, facts, equalities);
   const rows = lemmas.map(lemma => {
     const { args, conclusion } = lemma.shape;
     let captures = new Map<string, Term>();
@@ -263,7 +319,13 @@ export function rankLemmas(lemmas: Lemma[], locals: Binding[], diagnostic: strin
           choice = { name: fact.name, captures: next };
         }
       }
-      const decision = argumentChoice(count, uncertain);
+      const paths = !count && !uncertain && goal && equalities && !name && i === args.length - 1 && type.head === '≡'
+        ? equalityArgument(lemma, equalities, facts, goal) : undefined;
+      const decision = argumentChoice(paths?.length ?? count, uncertain);
+      if (decision === 'unique' && paths?.length) {
+        reasons.push('arg ' + (i + 1) + ': generated equality ' + paths[0]);
+        return { ...slot, value: paths[0], reason: 'generated equality' };
+      }
       if (decision === 'unique' && choice) {
         captures = choice.captures;
         support.add(choice.name);

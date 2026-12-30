@@ -128,6 +128,24 @@ export function admitPreview(missing: number, supplied: number, choices: number)
   return batch([['@preview', ...counts.map(String)]])[0] === 'allow';
 }
 
+// Cursor moves often ask about the same timeline. Remember just the last
+// numeric input batch. No goal names, bindings or proof evidence cross requests.
+let lastOccurrences: { key: string; allowed: readonly boolean[] } | undefined;
+
+export function admitOccurrences(lower: number, upper: number,
+    rows: { count: number; sourced: boolean; line: number }[]) {
+  const valid = (n: number) => Number.isInteger(n) && n >= 0 && n <= 0xffffffff;
+  if (!valid(lower) || !valid(upper)) return rows.map(() => false);
+  const inputs = rows.map(({ count, sourced, line }) =>
+    ['@occurrence', valid(count) ? String(count) : '0', sourced === true ? '1' : '0',
+      valid(line) ? String(line) : '0', String(lower), String(upper)]);
+  const key = inputs.length <= 1024 ? JSON.stringify(inputs) : undefined;
+  if (key && lastOccurrences?.key === key) return lastOccurrences.allowed;
+  const allowed = Object.freeze(batch(inputs).map(raw => raw === 'allow'));
+  if (key) lastOccurrences = { key, allowed };
+  return allowed;
+}
+
 export function lemmaRanks(rows: { shape: boolean; head: boolean; argument: boolean }[]) {
   return batch(rows.map(({ shape, head, argument }) =>
     ['@rank', ...[shape, head, argument].map(value => value === true ? '1' : '0')])).map(raw => {

@@ -177,3 +177,16 @@ On December 30 we ran [the correction test](../../test/live_correction.lua) twic
 | separate/c | 17.56, 22.72 | 12.70, 12.02 | 10.91, 8.51 | 5.78, 6.75 |
 
 The diagnostic digests matched within each fixture. Both corrected buffers cleared the error in every pair. These are editor observations with variable load, including overlapping Docker work during the first baseline. Two samples cannot establish a percentile. Three of the four new runs missed [the 10-second target](https://github.com/Maokami/sidefang/issues/125).
+
+### Typing during startup
+
+[ADR 0025](../adr/0025-live-preparation.md) describes the scheduling change. [The burst test](../../test/live_correction.lua) starts an ordinary remaining-goals trial with cold dependencies, submits edits after 1.2 and 2.8 more seconds and waits for the last diagnostic. The correction must clear it. The ordinary uninterrupted path still starts a single trial.
+
+Here are two paired observations on the Mac with Docker, typed driver configured, optional worker disabled, no explicit preparation. Values are seconds from the **last edit** to the panel. The first comparison used the scheduling prototype. The second used the integrated scheduler with stricter pending-request checks, in reverse order.
+
+| Fixture | First pair, baseline → prototype | Second pair, integrated → baseline |
+| --- | ---: | ---: |
+| vec/app | 10.52 → 9.33 | 19.05 → 28.43 |
+| separate/c | 15.91 → 12.28 | 29.75 → 34.34 |
+
+The final error digests matched in each fixture. No transient diagnostic reached the checks. The second pair was slower for both versions, including the corrections. The sample cannot establish a dependable speedup or a 10 s first response. A single interrupted edit can add a Docker invocation, and some cancellations finish too late to save work.

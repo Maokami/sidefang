@@ -243,6 +243,24 @@ fn preview(text: &str) -> Option<bool> {
     Some(admit_preview(missing, supplied, choices))
 }
 
+#[total]
+pub fn admit_occurrence(count: usize, sourced: bool, line: usize, lower: usize, upper: usize) -> bool
+    ensures { result ≡ true ↔ specs.LocatedOccurrence count sourced line lower upper }
+{
+    count == 1 && sourced && lower < line && line <= upper
+}
+
+fn occurrence(text: &str) -> Option<bool> {
+    let mut fields = text.split('\t');
+    let count = fields.next()?.parse::<usize>().ok()?;
+    let sourced = flag(fields.next()?)?;
+    let line = fields.next()?.parse::<usize>().ok()?;
+    let lower = fields.next()?.parse::<usize>().ok()?;
+    let upper = fields.next()?.parse::<usize>().ok()?;
+    if fields.next().is_some() { return None; }
+    Some(admit_occurrence(count, sourced, line, lower, upper))
+}
+
 // Only orders source hints. No rank confers evidence of a successful check.
 #[total]
 pub fn lemma_rank(shape: bool, head: bool, argument: bool) -> u8
@@ -601,6 +619,10 @@ fn answer(line: &str) {
         if line == "@bundle" { println!("fresh"); } else { println!("0"); }
         return;
     };
+    if query == "@occurrence" {
+        if let Some(true) = occurrence(candidates) { println!("allow"); } else { println!("deny"); }
+        return;
+    }
     if query == "@preview" {
         if let Some(true) = preview(candidates) { println!("allow"); } else { println!("deny"); }
         return;
