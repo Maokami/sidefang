@@ -1,7 +1,7 @@
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { LanguageClient, TransportKind } from 'vscode-languageclient/node';
-import { inside, jumpTargets, render, serverPath, type Goals, type Matches } from './proof';
+import { inside, jumpTargets, render, serverPath, type Goals, type Matches, type Preview, renderPreview } from './proof';
 
 const { window, workspace } = vscode;
 const pane = vscode.Uri.parse('sidefang:/Proof%20Goals.txt');
@@ -14,7 +14,7 @@ export async function activate(context: vscode.ExtensionContext) {
   const executable = serverPath(workspace.isTrusted,
     workspace.getConfiguration('sidefang').inspect<string>('serverPath')?.globalValue);
   if (!root || !executable) {
-    for (const name of ['goals', 'remaining', 'jump']) {
+    for (const name of ['goals', 'remaining', 'jump', 'review']) {
       context.subscriptions.push(vscode.commands.registerCommand('sidefang.' + name, () =>
         window.showWarningMessage(!root || !workspace.isTrusted
           ? 'Open one trusted Rattle crate folder and reload the window.'
@@ -65,7 +65,7 @@ export async function activate(context: vscode.ExtensionContext) {
       if (e.textEditor === window.activeTextEditor) pending?.cancel();
     }), { dispose: invalidate });
 
-  async function request(command: 'goals' | 'remaining' | 'jump') {
+  async function request(command: 'goals' | 'remaining' | 'jump' | 'review') {
     const editor = window.activeTextEditor;
     if (!editor || editor.document.uri.scheme !== 'file' || !inside(dir, editor.document.fileName) ||
         !['rattle', 'antt'].includes(editor.document.languageId) || !workspace.isTrusted ||
@@ -80,6 +80,16 @@ export async function activate(context: vscode.ExtensionContext) {
       window.activeTextEditor === editor && !document.isClosed && version === document.version &&
       position.isEqual(editor.selection.active);
     try {
+      let term: string | undefined;
+      if (command === 'review') {
+        if (document.languageId !== 'antt') return window.showInformationMessage('Select a reported AnTT hole.');
+        term = await window.showInputBox({ title: 'Sidefang · Review a Proof Candidate',
+          prompt: 'One temporary expression for this hole. No edit will be applied.',
+          validateInput: value => value.trim() && value.length <= 8192 && !/[\r\n\0]/.test(value)
+            ? undefined : 'Enter one line up to 8,192 UTF-16 units.',
+        }, cancel.token);
+        if (!term || !current()) return;
+      }
       await window.withProgress({ location: vscode.ProgressLocation.Notification,
         title: 'Sidefang · Checking proof context', cancellable: true }, async (_, token) => {
         const stop = token.onCancellationRequested(() => cancel.cancel());
@@ -102,11 +112,18 @@ export async function activate(context: vscode.ExtensionContext) {
             await window.showTextDocument(target, { selection: new vscode.Range(start, start) });
             return;
           }
-          const remaining = command === 'remaining';
-          const reply = await server.sendRequest<Goals>('proofline/goals', { ...params, remaining }, cancel.token);
-          if (!current()) return;
-          const at = path.relative(dir, document.fileName) + ':' + (position.line + 1) + ':' + (position.character + 1);
-          publish(render(reply, at, remaining));
+          const file = path.relative(dir, document.fileName);
+          if (command === 'review' && term) {
+            const reply = await server.sendRequest<Preview>('proofline/try',
+              { ...params, term, review: true, proposal: 'editor', apply: false }, cancel.token);
+            if (!current()) return;
+            publish(renderPreview(reply, file, term));
+          } else {
+            const remaining = command === 'remaining';
+            const reply = await server.sendRequest<Goals>('proofline/goals', { ...params, remaining }, cancel.token);
+            if (!current()) return;
+            publish(render(reply, file + ':' + (position.line + 1) + ':' + (position.character + 1), remaining));
+          }
           const result = await workspace.openTextDocument(pane);
           if (!current()) return;
           const visible = window.visibleTextEditors.find(e => e.document.uri.toString() === pane.toString());
@@ -123,7 +140,7 @@ export async function activate(context: vscode.ExtensionContext) {
       cancel.dispose();
     }
   }
-  for (const name of ['goals', 'remaining', 'jump'] as const)
+  for (const name of ['goals', 'remaining', 'jump', 'review'] as const)
     context.subscriptions.push(vscode.commands.registerCommand('sidefang.' + name, () => request(name)));
   await server.start();
 }
