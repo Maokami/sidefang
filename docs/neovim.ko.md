@@ -1,6 +1,6 @@
 # Sidefang으로 Rattle과 AnTT 읽기
 
-[설치 없이 체험하기](https://maokami.github.io/sidefang/) · [영문 소개](../README.md) · [설치](guide.md#install) · [기존 Proofline 설정](migration.md)
+[설치 없이 체험하기](https://maokami.github.io/sidefang/) · [사람과 AI가 함께 증명 검토하기](start.ko.md) · [영문 소개](../README.md) · [설치](guide.md#install) · [기존 Proofline 설정](migration.md)
 
 자식 노드의 값을 하나씩 더하는 루프가 있습니다. 합계를 저장하는 `u8`의 최댓값은 255입니다. 루프가 한 번 돌 때마다 합계가 이 범위를 넘지 않는다는 걸 어떻게 확인할 수 있을까요?
 
