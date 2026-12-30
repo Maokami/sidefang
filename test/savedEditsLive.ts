@@ -62,8 +62,10 @@ async function replay(workspace: string, [project, file, field]: string[], worke
       assert.equal(trials.mock.callCount(), i + 1);
       const trial = await trials.mock.calls[i].result;
       assert(trial && !trial.reused);
-      assert.equal(trial.held?.check, i ? i + 1 : undefined, trial.status);
-      console.log(JSON.stringify({ project, edit: i, check: trial.held?.check ?? 'cold', ms: +ms.toFixed(1) }));
+      const check = trial.held?.check ?? (i ? 'fallback' : 'cold');
+      console.log(JSON.stringify({ project, edit: i, check, worker: trial.worker, ms: +ms.toFixed(1) }));
+      assert.equal(trial.held?.check, i ? i + 1 : undefined,
+        `${project} edit ${i} matched the ordinary diagnostic, worker ${trial.worker} · ${trial.status}`);
     }
   } finally {
     api.dispose();

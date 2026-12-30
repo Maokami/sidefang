@@ -117,10 +117,23 @@ else
     src=$dep/src/lib.rt
     [[ -f $src ]] || fail "missing library source for $name"
     direct_inputs "$name"
-    "$tool" interface --crate-name "$name" --output "$tmp/$name.rti" "${deps[@]}" "$src"
     collect_specs "$dep" --antt
-    "$tool" contracts --library-crates "$libraries" --crate-name "$name" --output "$tmp/$name.contracts" \
-      "${flags[@]}" "${specs[@]}" "$src"
+    interface=(interface --crate-name "$name" --output "$tmp/$name.rti" "${deps[@]}" "$src")
+    contracts=(contracts --library-crates "$libraries" --crate-name "$name" --output "$tmp/$name.contracts"
+      "${flags[@]}" "${specs[@]}" "$src")
+    if [[ -n ${SIDEFANG_TRIAL_MODULE:-} ]]; then
+      # Both steps read only earlier crates. Keep their outputs private to this
+      # worker's kernel and join both before exposing them to the next crate.
+      "$tool" "${interface[@]}" </dev/null &
+      pid=$!
+      code=0
+      "$tool" "${contracts[@]}" </dev/null || code=$?
+      wait "$pid"
+      (( code == 0 )) || exit "$code"
+    else
+      "$tool" "${interface[@]}"
+      "$tool" "${contracts[@]}"
+    fi
   done
   if [[ $mode != verify && ${PROOFLINE_EXPORT:-} == 1 && $# -gt 0 ]]; then
     bytes=0
