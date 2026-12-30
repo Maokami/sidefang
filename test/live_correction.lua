@@ -53,7 +53,7 @@ local function run()
     assert(#api.nvim_buf_get_extmarks(buf, api.nvim_create_namespace('sidefang.theorem'), 0, -1, {}) == 0)
     last = result.revision
     print(vim.json.encode({ name = fixed and 'correction' or 'error', diagnostic = digest,
-      ms = (now() - start) / 1e6, worker = result.worker, revision = last }))
+      ms = (now() - start) / 1e6, driver = result.driver, worker = result.worker, revision = last }))
   end
   put(prefix .. 'known.sidefang_absent;')
   inspect(false)

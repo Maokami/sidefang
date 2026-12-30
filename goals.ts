@@ -25,7 +25,7 @@ export type Goal = {
   given: string[];
   hints: string[];
 };
-type Selection = number | string | Promise<number | string>;
+type Selection = number | string | Promise<number | string> | ((hasGoals: boolean) => Promise<string>);
 type Candidate = { file: string; text: string; range?: Range; signal?: AbortSignal };
 type TrialRequest =
   | { mode: 'generated' | 'remaining'; selection: Selection; panel?: number; cachedOnly: boolean; live: boolean }
@@ -357,7 +357,9 @@ export class ProofGoals {
     }
     // The typed driver picks the line, but the trial computes the entire owner.
     // Validate both inputs after the slower side returns, in either order.
-    const [report, line] = await Promise.all([trial, selection]);
+    const selected = typeof selection === 'function'
+      ? trial.then(report => selection(snapshot === this.snapshot && report.all.length > 0)) : selection;
+    const [report, line] = await Promise.all([trial, selected]);
     if (snapshot !== this.snapshot) throw Error('Trial superseded');
     const latest = inputs(root, files);
     if (
