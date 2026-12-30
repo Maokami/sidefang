@@ -432,3 +432,44 @@ test('a late contract change survives the review panel limit and repeated identi
     ['-', 'requires limit { x < 8 }'], ['+', 'requires limit { x < 9 }'],
   ]);
 });
+
+test('one changed postcondition can point to comparable return proofs without claiming an edit', async t => {
+  const { head, base } = fixture(t);
+  const next = code.replace('result ≡ x', '(result ≡ x) × (result < 8)');
+  const related = next.replace('lookup', 'similar').replace(/\bx\b/g, 'z').replaceAll('< 8', '< 12');
+  const other = related.replace('similar', 'other').replace('result < 12', 'result > 12');
+  const answers = [proof.replace('?answer', 'refl'),
+    proof.replaceAll('lookup', 'similar').replace('?answer', '(refl, known.requires.limit)'),
+    proof.replaceAll('lookup', 'other').replace('?answer', 'refl')].join('\n\n');
+  const initialize = (text: string) => {
+    for (const dir of [head, base]) {
+      write(dir, 'src/lib.rt', [dir === head ? next : code, related, other].join('\n\n'));
+      write(dir, 'proofs/Lib.antt', text);
+    }
+  };
+  initialize(answers);
+  const verify = t.mock.method(ProofGoals.prototype, 'verify', async () => { throw Error('must not run'); });
+  const inspect = async () => {
+    const reply = await repairContract(base, head);
+    assert.equal(reply.body.status, 'unresolved');
+    assert.equal(reply.body.edits, undefined);
+    assert.equal(reply.body.verified, undefined);
+    return reply.body.guidance;
+  };
+  assert.deepEqual(await inspect(), {
+    evidence: 'source', base: crateDigest(base, path.dirname(base)), head: crateDigest(head),
+    owner: 'lookup', field: 'returns', source: 'src/lib.rt',
+    before: 'ensures { result ≡ x }', after: 'ensures { (result ≡ x) × (result < 8) }',
+    examples: [{ owner: 'similar', file: 'proofs/Lib.antt', line: 5, term: '(refl, known.requires.limit)' }],
+  });
+  write(head, 'proofs/Lib.antt', answers + '\n');
+  assert.equal(await inspect(), undefined);
+  initialize(answers.replace('λ known. (refl, known.requires.limit)', 'λ p. (refl, p.requires.limit)'));
+  assert.equal(await inspect(), undefined);
+  initialize(answers.replace('(refl, known.requires.limit)', '?missing'));
+  assert.equal(await inspect(), undefined);
+  initialize(answers);
+  write(head, 'src/lib.rt', [next.replace('x < 8', 'x < 4'), related, other].join('\n\n'));
+  assert.equal(await inspect(), undefined);
+  assert.equal(verify.mock.callCount(), 0);
+});

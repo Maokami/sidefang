@@ -82,8 +82,16 @@ def run(tmp, checks):
     # Label substitution must decline a semantic change, even when an answer is easy to find.
     decline = cli(head, 'repair', '--base', base, code=2)
     assert decline['status'] == 'unresolved' and 'edits' not in decline
-    old = example(diff, 'slot/returns', changed)
-    sibling = example(diff, 'lane/returns', changed)
+    hints = decline['guidance']
+    assert hints['evidence'] == 'source' and {k: hints[k] for k in pins} == pins
+    assert (hints['before'], hints['after']) == (before, after)
+    owner = hints['owner'] + '/' + hints['field']
+    assert owner == 'slot/returns'
+    old = example(diff, owner, changed)
+    related, = hints['examples']
+    sibling = related['term']
+    assert related['owner'] == 'lane' and sibling == example(diff, 'lane/returns', changed)
+    report['example'] = related
     assert changed[proof].count(old + ';') == 1
     masked = changed[proof].replace(old + ';', '?repair;')
     work = snapshot(tmp / 'work', {**changed, proof: masked})
@@ -100,7 +108,7 @@ def run(tmp, checks):
 
     task, proposals, reply = (tmp / name for name in ['task.json', 'choices.json', 'reply.json'])
     task.write_text(json.dumps(cli(work, 'task', cursor, '--agent', 'fixture', '--attempts', '2')))
-    terms = [{'id': 'prior', 'term': old}, {'id': 'lane', 'term': sibling}]
+    terms = [{'id': 'prior', 'term': old}, {'id': related['owner'], 'term': sibling}]
     proposals.write_text(json.dumps(terms))
     submission = cli(work, 'submit', task, '--from', proposals, *(['--checks'] if checks else []), checks=checks)
     reply.write_text(json.dumps(submission))

@@ -4,8 +4,9 @@ import { URI } from 'vscode-uri';
 import { crateIndex } from './analysis';
 import { ProofGoals } from './goals';
 import type { Graph } from './navigation';
-import { answerFields } from './proofRefs';
+import { answerFields, proofField } from './proofRefs';
 import { crateInputs, sha256, toolchainDigest } from './proofIdentity';
+import { savedTerm } from './savedTerm';
 import { result } from './savedQueries';
 import { anttBoundary } from './language';
 
@@ -108,6 +109,61 @@ function suggest(head: Snapshot, { owner, name, next }: NonNullable<ReturnType<t
   return { proof, edits, overlay, originalDigest: sha256(input.doc.getText()) };
 }
 
+// An inferred sibling is a reading aid. Only the explicit preview path can test a term.
+function postcondition(owner: Owner) {
+  const { file, fn } = owner;
+  if (owner.path !== fn.name || file.diagnostics.length) return;
+  const header = file.text.slice(fn.at, fn.body);
+  const signature = /\bfn\s+\w+\s*\(\s*(\w+)\s*:\s*(\w+)\s*\)\s*->\s*(\w+)\b/.exec(header);
+  const clauses = [...header.matchAll(/\bensures\s*\{/g)].filter(m => !file.inProof(fn.at + m.index));
+  if (!signature || clauses.length !== 1) return;
+  const start = fn.at + clauses[0].index;
+  const end = file.pairs.get(start + clauses[0][0].length - 1);
+  if (!end || end > fn.body || end - start > 512) return;
+  const text = file.text.slice(start, end + 1);
+  if (file.doc.getText().slice(start, end + 1) !== text) return;
+  const shape = text.replace(/\b\w+\b/g, s => s === signature[1] ? '$input' : /^\d+$/.test(s) ? '$n' : s)
+    .replace(/\s+/g, ' ');
+  return { start, text, key: [signature[2], signature[3], shape].join(' ') };
+}
+
+function guidance(a: Snapshot, b: Snapshot) {
+  if (a.crate !== b.crate || a.files.size !== b.files.size || Math.max(a.graph.functions.length, b.graph.functions.length) > 1024) return;
+  const changed = [...a.files.keys()].filter(f => a.files.get(f) !== b.files.get(f));
+  if (changed.length !== 1 || !changed[0].startsWith('app/src/')) return;
+  const source = changed[0].slice(4);
+  const owners = b.graph.functions.filter(o => relative(b.root, o.file.doc.uri) === source);
+  const counts = new Map<string, number>();
+  for (const { path } of b.graph.functions) counts.set(path, (counts.get(path) ?? 0) + 1);
+  for (const owner of owners) {
+    const after = postcondition(owner);
+    const old = a.graph.functions.filter(o => o.path === owner.path);
+    if (!after || counts.get(owner.path) !== 1 || old.length !== 1 || relative(a.root, old[0].file.doc.uri) !== source) continue;
+    const before = postcondition(old[0]);
+    if (!before || before.start !== after.start || before.text === after.text) continue;
+    const original = old[0].file.doc.getText();
+    if (original.slice(0, before.start) + after.text + original.slice(before.start + before.text.length)
+        !== owner.file.doc.getText()) return;
+    const target = proofField(owner, 'returns');
+    if (!target?.binder || target.outer.length || target.bound !== target.binder) return;
+    const file = relative(b.root, target.file.doc.uri);
+    if (!file.startsWith('proofs/') || target.file.diagnostics.length) return;
+    const examples = [];
+    for (const sibling of owners) {
+      if (sibling === owner || counts.get(sibling.path) !== 1 || postcondition(sibling)?.key !== after.key) continue;
+      const field = proofField(sibling, 'returns');
+      if (!field || field.file !== target.file || field.outer.length || field.bound !== target.binder) continue;
+      const term = field.file.doc.getText().slice(field.expression, field.end).trim();
+      if (!term || term.length > 512 || /[?\r\n;]/.test(term)) continue;
+      try { savedTerm(term); } catch { continue; }
+      examples.push({ owner: sibling.path, file, line: field.loc.range.start.line + 1, term });
+      if (examples.length === 3) break;
+    }
+    if (examples.length) return { evidence: 'source', base: a.revision, head: b.revision,
+      owner: owner.path, field: 'returns', source, before: before.text, after: after.text, examples };
+  }
+}
+
 export async function repairContract(baseDir: string, headDir: string) {
   const base = fs.realpathSync(baseDir), head = fs.realpathSync(headDir);
   if (base === head || base.startsWith(head + path.sep) || head.startsWith(base + path.sep))
@@ -117,9 +173,14 @@ export async function repairContract(baseDir: string, headDir: string) {
   const a = previous(), b = current();
   const change = rename(a, b);
   const proposal = change && suggest(b, change);
-  if (!change || !proposal) return result(2, 'unresolved', {
-    message: 'Expected one renamed requires label with unambiguous uses in one unchanged answer module',
-  });
+  if (!change || !proposal) {
+    const hints = guidance(a, b);
+    if (hints && (previous().revision !== a.revision || current().revision !== b.revision))
+      return result(2, 'stale', { proofState: 'invalidated' });
+    return result(2, 'unresolved', hints
+      ? { guidance: hints, message: 'Similar return proofs in source. Check any proposed term against the new contract.' }
+      : { message: 'Expected one renamed requires label with unambiguous uses in one unchanged answer module' });
+  }
   const compiler = () => toolchainDigest(process.env.PROOFLINE_TOOLCHAIN ?? '');
   const toolchain = compiler();
   const fresh = () => {
