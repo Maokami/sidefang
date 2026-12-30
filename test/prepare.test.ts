@@ -17,7 +17,18 @@ function fixture(t: TestContext) {
   for (const dir of [root, dep]) fs.cpSync(corpus, dir, { recursive: true });
   fs.writeFileSync(path.join(root, 'BUILD'), 'rattle_library(name = "app", deps = ["//dep"])');
   fs.writeFileSync(path.join(dep, 'BUILD'), 'rattle_library(name = "dep")');
-  fs.writeFileSync(path.join(base, 'goal-reader'), '');
+  function write(name: string, value = 'original') {
+    const file = path.join(base, name);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, value);
+  }
+  for (const name of ['goal-reader', 'bin/rattle', 'UPSTREAM_COMMIT', 'SHA256SUMS']) write(name);
+  write('toolchain/steps/theorem.args', [
+    '--logic', 'std=logic/src', '--checked-logic', 'bazel-out/checked', '--logic-hashes', 'logic.hashes',
+    '--interface', 'std.rti', '--contracts', 'std.contracts',
+  ].join('\n'));
+  for (const name of ['logic/src/A.antt', 'bazel-out/checked/A.oantt', 'logic.hashes', 'std.rti',
+    'std.contracts', 'std.contracts.below']) write('toolchain/root/' + name);
   for (const [key, value] of Object.entries({
     PROOFLINE_WORKSPACE: base, PROOFLINE_TOOLCHAIN: base, SIDEFANG_WORKER_BUILD: path.join(base, 'worker'),
   })) {
@@ -110,3 +121,45 @@ for (const action of ['abort', 'verify', 'stop']) {
     }
   });
 }
+
+test('explicit preparation rejects changed logic while exporting and reusing dependencies', async t => {
+  const { root, base, files, service, prepare } = fixture(t);
+  const logic = path.join(base, 'toolchain/root/logic/src/A.antt');
+  const checked = path.join(base, 'toolchain/root/bazel-out/checked/A.oantt');
+  const seen: boolean[] = [];
+  let n = 0;
+  t.mock.method(checker, 'runChecker', async (...args: Parameters<typeof checker.runChecker>) => {
+    const mode = args[1][4];
+    if (mode === 'prepare' && ++n === 1) fs.writeFileSync(logic, 'modified');
+    if (mode === 'remaining') {
+      seen.push(fs.existsSync(path.join(args[2], 'artifacts')));
+      if (seen.length === 2) fs.writeFileSync(checked, 'modified');
+    }
+    return { error: null, stderr: '', stdout: mode === 'prepare' ? rows : '' };
+  });
+  assert.equal((await prepare()).prepared, false);
+  assert.equal((await prepare()).prepared, true);
+  fs.writeFileSync(checked, 'new file');
+  assert.equal((await prepare()).reused, false);
+  assert.equal((await prepare()).reused, true);
+  fs.writeFileSync(logic, 'original');
+  const trial = () => service.query(root, files(), 'src/lib.rt', 'repeat', true, 5, 7);
+  assert.equal((await trial()).reused, false);
+  assert.deepEqual(seen, [false]);
+  assert.equal((await prepare()).prepared, true);
+  fs.appendFileSync(path.join(root, 'src/lib.rt'), '\n');
+  const changed = await trial();
+  assert.deepEqual(seen, [false, true]);
+  assert.equal(changed.timeline, undefined, changed.status);
+  assert.match(changed.status, /changed/i);
+});
+
+test('unsupported prepared logic inputs fail before invoking the checker', async t => {
+  const { base, prepare } = fixture(t);
+  const logic = path.join(base, 'toolchain/root/logic/src/A.antt');
+  fs.unlinkSync(logic);
+  fs.symlinkSync(path.join(base, 'goal-reader'), logic);
+  const run = t.mock.method(checker, 'runChecker', async () => ({ error: null, stderr: '', stdout: rows }));
+  assert.equal((await prepare()).prepared, false);
+  assert.equal(run.mock.callCount(), 0);
+});

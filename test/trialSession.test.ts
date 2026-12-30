@@ -38,27 +38,27 @@ test('only a complete matching dependency bundle crosses trial snapshots', (t) =
     ['deps/lib/specs/Lib.antt', 'spec'],
   ]);
   const session = new TrialSession();
-  const incomplete = session.prepare(tool, data, args, dir())!;
+  const incomplete = session.prepare(tool, data, args, dir()).collect!;
   incomplete(rows.split('\n')[0] + '\n');
-  const cold = session.prepare(tool, data, args, dir())!;
+  const cold = session.prepare(tool, data, args, dir()).collect!;
   assert.equal(cold(rows + 'goal\t12\n'), 'goal\t12\n');
   data.set('app/src/lib.rt', 'edited');
   data.set('app/proofs/Lib.antt', 'new answer');
   const warm = dir();
-  assert.equal(session.prepare(tool, data, ['app', 'other', 'remaining', 'lib'], warm), undefined);
+  assert.equal(session.prepare(tool, data, ['app', 'other', 'remaining', 'lib'], warm).collect, undefined);
   for (const file of files) assert.equal(fs.readFileSync(path.join(warm, 'artifacts', file), 'utf8'), file);
   for (const mode of ['verify', 'trace', 'candidate', 'unknown']) {
     const fresh = dir();
-    assert.equal(session.prepare(tool, data, ['app', 'crate', mode, 'lib'], fresh), undefined);
+    assert.equal(session.prepare(tool, data, ['app', 'crate', mode, 'lib'], fresh).collect, undefined);
     assert.deepEqual(fs.readdirSync(fresh), []);
   }
-  assert.ok(session.prepare(tool, data, ['renamed', 'sum', 'generated', 'lib'], dir()));
-  assert.ok(session.prepare(tool, data, [...args, 'lib2'], dir()));
+  assert.ok(session.prepare(tool, data, ['renamed', 'sum', 'generated', 'lib'], dir()).collect);
+  assert.ok(session.prepare(tool, data, [...args, 'lib2'], dir()).collect);
   for (const key of ['graph/app', 'graph/lib', 'deps/lib/src/lib.rt', 'deps/lib/specs/Lib.antt']) {
     const changed = new Map(data).set(key, 'changed');
-    assert.ok(session.prepare(tool, changed, args, dir()), key);
+    assert.ok(session.prepare(tool, changed, args, dir()).collect, key);
   }
   fs.mkdirSync(path.join(tool, 'bin'));
   fs.writeFileSync(path.join(tool, 'bin/rattle'), 'new compiler');
-  assert.ok(session.prepare(tool, data, args, dir()));
+  assert.ok(session.prepare(tool, data, args, dir()).collect);
 });

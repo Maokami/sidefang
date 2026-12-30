@@ -160,7 +160,7 @@ async function run(
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'proofline-'));
   try {
     writeSnapshot(dir, data);
-    const collect = session.prepare(toolchain, data, args, dir);
+    const { collect, validate } = session.prepare(toolchain, data, args, dir);
     const { error, stdout, stderr } = await runChecker(
       path.join(__dirname, '../tools/run-proof-trial.sh'), [toolchain, dir, ...args], dir, signal,
       {
@@ -169,6 +169,7 @@ async function run(
         env: { PROOFLINE_EXPORT: collect ? '1' : '0' },
       },
     );
+    validate?.();
     if (verify) {
       if (error?.code === 1 && !error.killed && !stdout) return { all: [], failure: stderr };
       if (error || stdout.trim() !== 'crate-theorem')

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { preparedInputStamp } from './theoremInputs';
 import { type BundleKey, reuseBundle } from './engine/host';
 
 // The pinned installation is local and read-only in the container. Track the
@@ -39,23 +40,25 @@ export function toolchainIdentity(toolchain: string) {
   return hash.digest('hex');
 }
 
+type Plan = { collect?: (stdout: string) => string; validate?: () => void };
+
 // One private in-memory bundle per server. The container can write only to
 // tmpfs. On a hit the artifacts travel back inside the read-only snapshot.
 export class TrialSession {
-  private bundle?: { key: BundleKey; files: Map<string, Buffer> };
+  private bundle?: { key: BundleKey; files: Map<string, Buffer>; stamp?: string };
 
   preload(toolchain: string, data: Map<string, string>, crate: string, deps: string[]) {
-    return this.plan(toolchain, data, crate, 'remaining', deps);
+    return this.plan(toolchain, data, crate, 'remaining', deps).collect;
   }
 
-  prepare(toolchain: string, data: Map<string, string>, args: string[], dir: string) {
+  prepare(toolchain: string, data: Map<string, string>, args: string[], dir: string): Plan {
     const [crate, , mode, ...deps] = args;
-    if (!deps.length || (mode !== 'generated' && mode !== 'remaining')) return;
+    if (!deps.length || (mode !== 'generated' && mode !== 'remaining')) return {};
     return this.plan(toolchain, data, crate, mode, deps, dir);
   }
 
   private plan(toolchain: string, data: Map<string, string>, crate: string,
-    mode: 'generated' | 'remaining', deps: string[], dir?: string) {
+    mode: 'generated' | 'remaining', deps: string[], dir?: string): Plan {
     const hash = createHash('sha256');
     for (const [name, source] of data) {
       if (name.startsWith('deps/') || name.startsWith('graph/'))
@@ -66,15 +69,21 @@ export class TrialSession {
       createHash('sha256').update(JSON.stringify([crate, deps])).digest('hex'),
       hash.digest('hex'),
     ];
-    if (this.bundle && reuseBundle(mode, this.bundle.key, key)) {
-      if (!dir) return;
+    const cached = this.bundle && reuseBundle(mode, this.bundle.key, key) ? this.bundle : undefined;
+    // Only explicit preparation and trials using those artifacts scan the nested logic trees.
+    const stamp = !dir || cached?.stamp ? preparedInputStamp(toolchain) : undefined;
+    const validate = stamp === undefined ? undefined : () => {
+      if (preparedInputStamp(toolchain) !== stamp) throw Error('Prepared theorem inputs changed, retry');
+    };
+    if (cached && cached.stamp === stamp) {
+      if (!dir) return {};
       fs.mkdirSync(path.join(dir, 'artifacts'));
-      for (const [name, bytes] of this.bundle.files)
+      for (const [name, bytes] of cached.files)
         fs.writeFileSync(path.join(dir, 'artifacts', name), bytes);
-      return;
+      return { validate };
     }
 
-    return (stdout: string) => {
+    const collect = (stdout: string) => {
       const files = new Map<string, Buffer>();
       let offset = 0;
       for (const name of deps) {
@@ -93,8 +102,10 @@ export class TrialSession {
         }
       }
       if (!dir && offset !== stdout.length) return stdout;
-      this.bundle = { key, files };
+      validate?.();
+      this.bundle = { key, files, stamp };
       return stdout.slice(offset);
     };
+    return { collect };
   }
 }
