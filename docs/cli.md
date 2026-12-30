@@ -74,6 +74,8 @@ Two agents can suggest different expressions for the same saved hole. Give each 
 "$sf" candidates proofs/Nodes.antt:70:33 --from proposals.json --jobs 2
 ```
 
+In Neovim on the development branch, open the same hole and run `:RattleGoals!` followed by `:RattleReview /path/to/proposals.json`. [Proof Review](self-development.md#review-proposals-in-neovim) checks the terms again against the editor buffers. It accepts the input array above, never the CLI result as authorization.
+
 By default one checker lane tries the proposals in sequence. `--jobs 2` allows up to two independent sessions and can double the checker resource cost. Each expression starts from the same saved program. `results` preserves input order and includes the ID, term digest and individual `try` response. Compare the listed `passed` IDs yourself. Exit 0 means at least one temporary pass, 1 means all were rejected, and 2 means no decision or invalid input. Discard a `stale` batch. Sidefang does not choose a winner or save a term.
 
 ## Review a change and request a repair

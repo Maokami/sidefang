@@ -1,0 +1,83 @@
+# Can Sidefang help build itself?
+
+Our long-term goal is a proof workbench written in Rattle, verified with AnTT and developed with Sidefang itself. Today Rattle owns specific decisions in the [engine](../engine/src/main.rt). TypeScript still connects the compiler and clients, and Lua renders the Neovim view. [Cycle #106](https://github.com/Maokami/sidefang/issues/106) tracks what we can actually demonstrate.
+
+## Give an agent one proof task
+
+Use one writer per checkout. Give each builder a disposable checkout at the same commit, or an isolated masked export for [benchmarking](../research/agent-bench/README.md). The reviewer can read a fixed submission from a separate checkout. Keep the trusted tools and the accepted contract outside the writer's control.
+
+```text
+Base commit and tool identity = <full commit, Sidefang build, Rattle pin>
+Crate, owner, hole and claim = <path, qualified name, one-based position, target>
+Allowed changes = <one expression, or an explicit list of implementation files>
+Protected inputs = contracts, specs, dependencies, BUILD, tests and evaluation scripts
+Tools and budget = <static CLI or MCP, optional checks, time and call limits>
+Return = proposal ID and expression, assumptions used, evidence scope and unknowns
+Stop = budget exhausted, moving inputs, missing evidence or need to change protected files
+Acceptance = independent diff review, fresh verification of saved inputs and replay
+```
+
+For a new rule, first agree on the contract and tests. Freeze them before asking the builder to implement the rule. Keep model logs, private paths and credentials out of shared artifacts. A person decides which edits enter the integration checkout.
+
+1. Configure the [local CLI](cli.md) from a trusted build. In a saved crate run `sidefang doctor` and `sidefang dashboard`. The inventory is a source scan. For the [disposable example](cli.md#trying-a-proof), ask for `sidefang goals proofs/Nodes.antt:70:33 --remaining`. Confirm the checker reported the intended hole.
+2. Submit only an array of [IDs and terms](cli.md#compare-proposals-for-one-hole). Use `sidefang candidates proofs/Nodes.antt:70:33 --from proposals.json` for saved trials. In [MCP](mcp.md), use `sidefang_inventory`, `sidefang_query` and, when enabled, `sidefang_try` at the matching revision. Record missing facts as unknown. A proposed helper might be unavailable.
+3. The reviewer inspects the original contract and the exact diff. If a file, target, tool or revision changed, restart from the new inputs. A passing candidate cannot attest to a saved file. After saving, run a fresh `sidefang_verify` or use the commands below.
+
+## Review proposals in Neovim
+
+Use the plugin **and** server from main with [compiler support](guide.md#compiler-goals). The beta.9 plugin predates this command. Work in a disposable copy of the pinned `vec/app` crate. Leave the rest of the workspace intact.
+
+1. In `proofs/Nodes.antt` line 70, replace just the expression after `λ known.` with `?target`, keeping its semicolon. Put the cursor on `?`, run `:RattleGoals!` and wait for the checker to report the hole. You can leave this edit unsaved.
+2. Copy the [two proposals](cli.md#compare-proposals-for-one-hole) into an external JSON file. In the proof buffer press `\U` (local leader followed by uppercase U) or use `:RattleReview /absolute/path/to/proposals.json`. Supply 1–8 unique IDs and terms. The server checks each term in sequence. A malformed batch or unsupported expression can end the review.
+3. Read the goal and each reason. Press `j` or `k` to inspect a replacement. `q` cancels. No model runs. The IDs are labels supplied by the author.
+
+```text
+Sidefang · Proof Review
+Nodes.antt:70 · revision 1
+⊢ known.loop-index.total + known.sum.result < 256
+
+  direct          Rejected here
+▸ arithmetic      Temporary pass
+
+Saved verification · not checked by review
+j/k select   a check and apply   q close
+
+Replacement · arithmetic
+- ?target
++ omega only (with_this_child known.at-sum-requires,
++       known.requires, known.sum.ensures.value)
+```
+
+The example uses a line break in the second term. The first term supplies a precondition. The second also connects the call to that condition and uses the child's postcondition. **Inconclusive** includes a report mentioning only other holes. It gives no verdict on this expression.
+
+4. On a temporary pass, press `a` and select **Check and apply**. The server must authorize a fresh check of the same term. The client edits only the hole in memory. If inputs change, refresh and reopen. Inspect the diff, save deliberately, then request `:RattleVerify`. For a shareable result verify the saved crate with `--receipt`.
+
+## Check a change to Sidefang itself
+
+From a trusted built checkout configure [the theorem tools](cli.md), then point to two complete Sidefang trees. Run after the writer has stopped. Keep the output outside both trees.
+
+```sh
+export SIDEFANG_BASE_WORKSPACE=/absolute/path/to/base
+export SIDEFANG_WORKSPACE=/absolute/path/to/submission
+BASE_COMMIT="$(git -C "$SIDEFANG_BASE_WORKSPACE" rev-parse HEAD)"
+sf="$PWD/bin/sidefang"
+out="$(mktemp -d)"
+"$sf" doctor
+"$sf" review --base "$SIDEFANG_BASE_WORKSPACE/engine" \
+  --crate "$SIDEFANG_WORKSPACE/engine" > "$out/review.json"
+git -C "$SIDEFANG_WORKSPACE" status --short
+git -C "$SIDEFANG_WORKSPACE" diff "$BASE_COMMIT" -- engine
+"$sf" verify --crate "$SIDEFANG_WORKSPACE/engine" --receipt > "$out/check.json" &&
+  "$sf" replay "$out/check.json" --crate "$SIDEFANG_WORKSPACE/engine"
+```
+
+Start with a clean base checkout at the agreed commit. Inspect the whole diff, including untracked inputs. The [saved review](proof-review.md) can list changed files while reporting `comparison: "unknown"` for tactic-generated proofs without explicit answer fields. Read the contracts directly. [Replay](cli.md#record-and-replay-a-saved-check) repeats the check against matching inputs. Receipts are unsigned. A successful crate theorem assumes dependency contracts and says nothing about the host or executable.
+
+## What we learned on the first change
+
+In [#107](https://github.com/Maokami/sidefang/issues/107) we added `candidate_outcome` to [Rattle](../engine/src/main.rt#L191) and specified [when a pass is admissible](../engine/specs/Lib.antt#L77) in AnTT. The builder used the released beta.9 CLI against the working engine.
+
+- **Negative control.** An implementation that accepted a pass despite a conflicting local diagnostic failed the generated contract check. Sidefang reported the failing function and produced no receipt.
+- **Correction.** Detached, conflicting and missing evidence yield an inconclusive result. The corrected crate verified. The native proof build and Wasm agreed with the oracle on 4,439 engine cases, including all eight combinations for this rule.
+- **Independent check.** Switching to the rebuilt resolver invalidated the earlier receipt. A new verification and replay succeeded. The upstream checker established the crate theorem. A person still had to inspect how the host classified a diagnostic and authorized an edit.
+- **Measurement.** A separate agent restored the single masked answer in the [public pilot](../research/agent-bench/README.md) using static CLI access. Independent scoring checked the saved crate and the untouched context. The run was unblinded, with no enforced isolation or matched baseline. It establishes no speedup. [Held-out trials](https://github.com/Maokami/sidefang/issues/110) remain open.

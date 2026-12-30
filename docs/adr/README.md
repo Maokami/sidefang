@@ -23,6 +23,7 @@ A decision record explains a choice future maintainers will need to understand. 
 | [0017](0017-grouped-trials.md) | Accepted | Check open answers as one diagnostic set |
 | [0018](0018-saved-checks.md) | Accepted | Share saved proof checks across agent hosts |
 | [0019](0019-shared-review.md) | Accepted | Separate saved comparisons, proposed edits and replayed checks |
+| [0020](0020-proof-review.md) | Accepted | Share proposal text and recheck before editing a live proof |
 
 ## When a record helps
 

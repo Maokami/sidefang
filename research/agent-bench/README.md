@@ -56,6 +56,12 @@ The evaluator re-exports from the trusted pin, checks the file set and exact sur
 - `stale`, `unknown` and invalid inputs supply no theorem verdict. Missing measurements and undecidable `falseSuccess` values remain JSON null. Count false successes only when the solver explicitly claimed verification and a fresh attached check failed. Report unsupported claims separately.
 - Optional evaluator fields are `model` and `promptSha256` at the top level, and `solverMs`, `compilerCalls`, `tokens` and boolean `claimedVerified` per attempted condition. Time the solver until submission or cutoff, separately from scoring. Count actual compiler invocations, including hidden tool calls, only when instrumented. Record total input and output tokens only when the host reports both.
 
+## First public smoke run
+
+The mask at the pinned revision produced fixture `d626e840f7e64d45050d00f030c56442448b5d9af9b0f531bb9199b0064748ee`. An agent with static CLI access submitted one answer without calling the compiler. A separate evaluator rebuilt the input and obtained `verified` with `inputsPreserved: true`. In a different run, the untouched mask was `unanswered` and the restored upstream file was `verified`. The [engine exercise](../../docs/self-development.md#what-we-learned-on-the-first-change) covers a different task.
+
+This pilot used instructions to limit access on a shared machine. There was no enforced isolation or blinding. We did not collect a matched compiler-only or MCP attempt, model configuration, elapsed solver time or token counts. Exclude all of these observations from the comparison.
+
 ## Held-out trial plan
 
 Before collecting measurements, freeze the prompt digest, model and settings, tool revisions and hashes, checker inputs, hardware, cold or warm setup and order seed. Use three independent attempts per condition per task, counterbalance their order and clear cross-run context. Start with 10 minutes, 20 compiler invocations and 32,000 tokens per attempt, enforced by the external runner. Mark unobservable limits and exclude unmatched trials from comparisons. Preserve timeouts and failures in the denominator. Publish counts, paired differences and missing measurements before discussing speed. Do not pool smoke controls with held-out tasks.

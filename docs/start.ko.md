@@ -52,6 +52,8 @@ Neovim · VS Code                     터미널 · AI 에이전트
 2. [두 후보가 든 JSON 예시](cli.md#compare-proposals-for-one-hole)를 `proposals.json`에 저장하세요. 한 후보는 가정을 그대로 제시하고, 다른 후보는 가정과 보조 정리를 함께 사용합니다.
 3. 아래 명령으로 두 식을 각각 임시 사본에서 검사하세요. 자원이 부족하면 `--jobs 2`를 빼고 순서대로 검사하셔도 됩니다.
 
+Sidefang의 Neovim 플러그인을 `main`에서 설치했다면 같은 JSON을 [Proof Review](neovim.ko.md#사람과-에이전트가-제안한-답-비교하기)로 열 수 있습니다. 검사기가 보고한 구멍 위에서 `\U`를 누르세요. 명령줄에서 저장된 파일을 기준으로 비교하려면 다음 명령을 사용하세요.
+
 ```sh
 sidefang candidates proofs/Nodes.antt:70:33 --from proposals.json --jobs 2
 ```

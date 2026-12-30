@@ -15,7 +15,8 @@ With the [goal toolchain](#compiler-goals) and [matching driver](design.md#compi
 | What can I use here? | In an answer, load generated goals with `\g` and complete `known.` or `known.sum.ensures.`. Hover a field for its type. |
 | Which lemmas might help? | In the panel, press `S` and enter `conclusion: _ ≡ sum _`. Select a candidate to read it. |
 | What is still missing? | Use `\G` in the answer, then `\n` or `\N` to visit each reported hole. Press `\L` to edit and preview a local name or helper application. |
-| Will this term check? | Run `\G` on an AnTT hole. Use `\T` to try a term on a temporary copy. Only `:RattleTry!` applies a successful replacement to the unsaved buffer. |
+| Will this term check? | Run `\G` on an AnTT hole. Use `\T` to try a term on a temporary copy. Use `:RattleTry!` to recheck and apply it in memory. |
+| Can I compare answers from two agents? | At a reported AnTT hole use `\U` or `:RattleReview proposals.json`. [Inspect each diff and recheck your selection](self-development.md#review-proposals-in-neovim). |
 
 Press `\w` again to close the splits Sidefang created. A pre-existing window or pinned panel stays open. If the call has several matching answers, the workbench asks which to open. A missing or ambiguous link never creates a proof file.
 
