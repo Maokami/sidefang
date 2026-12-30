@@ -82,6 +82,7 @@ jobs:
           git -C "$RATTLE_ROOT" apply --check --whitespace=error "$PWD/research/worker/trial.patch"
           rustfmt --edition 2024 --emit stdout research/worker/serve.rs >/dev/null
           python3 -B research/worker/test_worker.py
+          python3 -B research/worker/test_preview4.py
       - name: Inspect proof fields in the pinned theorem environment
         env:
           FIELD_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
