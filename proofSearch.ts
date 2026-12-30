@@ -165,7 +165,7 @@ export function rankLemmas(lemmas: Lemma[], locals: Binding[], diagnostic: strin
       shape, head, argument: !!support.length,
       hint: {
         uri: lemma.uri, range: lemma.range, label: lemma.label, evidence: 'source' as const,
-        application: [lemma.label, ...filled].join(' '),
+        application: [lemma.label, ...filled].join(' '), missing: filled.filter(arg => arg === '_').length,
         detail: (lemma.origin ? lemma.origin + ':' : 'Source line ') + (lemma.range.start.line + 1) +
           ' · ' + (reasons.join(' · ') || 'source helper') + ' · ' + lemma.type,
       },

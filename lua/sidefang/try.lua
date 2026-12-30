@@ -187,7 +187,11 @@ function M.run(buf, opts)
       params.revision = reply.revision
       vim.ui.select(reply.items, {
         prompt = 'AnTT · source candidates · unchecked',
-        format_item = function(item) return item.application .. '  ·  ' .. item.detail end,
+        format_item = function(item)
+          local missing = item.missing or 0
+          local hint = missing > 0 and ('  ·  fill %d'):format(missing) or ''
+          return item.application .. hint .. '  ·  ' .. item.detail
+        end,
       }, function(item)
         if not item or not unchanged() then return end
         vim.ui.input({ prompt = 'Edit and preview AnTT term: ', default = item.application }, check)
