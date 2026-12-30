@@ -12,6 +12,8 @@ local function run()
   vim.cmd.edit(vim.fn.fnameescape(path))
   local win, buf = api.nvim_get_current_win(), api.nvim_get_current_buf()
   assert(vim.wait(10000, function() return vim.fn.exists(':RattleGoals') == 2 end))
+  local burst = vim.env.SIDEFANG_LIVE_STARTUP == '1'
+  assert(not burst or vim.env.SIDEFANG_LIVE_PREPARE ~= '1', 'startup burst requires cold dependencies')
   if vim.env.SIDEFANG_LIVE_PREPARE == '1' then dofile('test/prepare.lua')(buf) end
   local info = require('sidefang.info')
   local last, transient = 0, false
@@ -26,7 +28,21 @@ local function run()
   end
   local function inspect(fixed)
     local start = now()
-    if fixed then
+    local latest = start
+    if burst and not fixed then
+      -- Issue the next edit while a cold, explicitly requested check is outstanding.
+      put(prefix .. 'known.sidefang_transient0;')
+      vim.cmd('RattleGoals!')
+      for i, delay in ipairs({ 1200, 2800 }) do
+        vim.wait(delay, function() return transient end, 10)
+        local panel = info.panel()
+        assert(not transient and panel.pending, panel.result and panel.result.status or 'expected a pending trial')
+        latest = now()
+        put(prefix .. (i == 1 and 'known.sidefang_transient1;' or 'known.sidefang_absent;'))
+        api.nvim_exec_autocmds('TextChangedI', { buffer = buf })
+        assert(info.panel().stale)
+      end
+    elseif fixed then
       api.nvim_exec_autocmds('TextChangedI', { buffer = buf })
       assert(info.panel().stale)
     else
@@ -53,9 +69,10 @@ local function run()
     assert(#api.nvim_buf_get_extmarks(buf, api.nvim_create_namespace('sidefang.theorem'), 0, -1, {}) == 0)
     last = result.revision
     print(vim.json.encode({ name = fixed and 'correction' or 'error', diagnostic = digest,
+      latestMs = burst and not fixed and (now() - latest) / 1e6 or nil,
       ms = (now() - start) / 1e6, driver = result.driver, worker = result.worker, revision = last }))
   end
-  put(prefix .. 'known.sidefang_absent;')
+  if not burst then put(prefix .. 'known.sidefang_absent;') end
   inspect(false)
   put(prefix .. 'known.sidefang_transient;')
   api.nvim_exec_autocmds('TextChangedI', { buffer = buf })

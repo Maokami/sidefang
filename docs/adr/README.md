@@ -28,6 +28,7 @@ A decision record explains a choice future maintainers will need to understand. 
 | [0022](0022-function-tasks.md) | Accepted | Review one engine function against a fixed base |
 | [0023](0023-declaration-tasks.md) | Accepted | Keep the AnTT statement fixed when assigning its proof |
 | [0024](0024-hole-suggestions.md) | Accepted | Keep the selected hole separate from its enclosing answer |
+| [0025](0025-live-preparation.md) | Accepted | Keep dependency builds across successive proof edits |
 
 ## When a record helps
 

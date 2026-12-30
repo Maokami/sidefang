@@ -204,3 +204,92 @@ test('a panel queued during first preparation consumes the completed bundle', as
   const reply = await panel;
   assert(reply.timeline, reply.status);
 });
+
+function gate() {
+  let resolve!: () => void;
+  const promise = new Promise<void>(done => { resolve = done; });
+  return { promise, resolve };
+}
+
+for (const change of ['proof', 'dependency', 'logic', 'other panel', 'ordinary', 'cached only']) {
+  test('interrupted cold panel followed by ' + change, async t => {
+    const { root, base, dep, files, service } = fixture(t);
+    const calls: string[] = [];
+    const start = gate();
+    const preparing = gate();
+    const release = gate();
+    const panel = (live = true, id = 7, cached = false) =>
+      service.query(root, files(), 'src/lib.rt', 'repeat', true, 5, id, cached, live);
+    t.mock.method(checker, 'runChecker', async (...args: Parameters<typeof checker.runChecker>) => {
+      const [, argv, dir, signal] = args;
+      const mode = argv[4];
+      calls.push(mode + (fs.existsSync(path.join(dir, 'artifacts')) ? ':warm' : ':cold'));
+      if (calls.length === 1) {
+        start.resolve();
+        await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }));
+        // A checker can race cancellation and leave a complete-looking export.
+        return { error: null, stderr: '', stdout: rows };
+      }
+      if (mode === 'prepare') {
+        assert.deepEqual(fs.readdirSync(dir).sort(), ['deps', 'graph']);
+        preparing.resolve();
+        await release.promise;
+        assert(!signal.aborted);
+      }
+      return { error: null, stderr: '', stdout: mode === 'prepare' ? rows : '' };
+    });
+
+    const initial = panel(false);
+    await start.promise;
+    service.invalidate(true, 'edit');
+    assert.equal((await initial).timeline, undefined);
+    if (change === 'cached only') {
+      assert((await panel(true, 7, true)).cachedMiss);
+      assert.deepEqual(calls, ['remaining:cold']);
+      return;
+    }
+    if (change === 'other panel' || change === 'ordinary') {
+      assert((await panel(change !== 'ordinary', change === 'other panel' ? 8 : 7)).timeline);
+      assert.deepEqual(calls, ['remaining:cold', 'remaining:cold']);
+      return;
+    }
+
+    const second = panel();
+    await Promise.race([preparing.promise, second.then(() => assert.fail('expected a dependency build'))]);
+    if (change === 'dependency') fs.appendFileSync(path.join(dep, 'src/lib.rt'), '\n');
+    if (change === 'logic') fs.appendFileSync(path.join(base, 'toolchain/root/logic/src/A.antt'), '\n');
+    fs.mkdirSync(path.join(root, 'proofs'), { recursive: true });
+    fs.appendFileSync(path.join(root, 'proofs/Lib.antt'), '\n');
+    service.invalidate(true, 'edit');
+    const latest = panel();
+    release.resolve();
+    assert.equal((await second).timeline, undefined);
+    assert((await latest).timeline);
+    assert.deepEqual(calls, ['remaining:cold', 'prepare:cold', 'remaining:' + (change === 'proof' ? 'warm' : 'cold')]);
+  });
+}
+
+test('interrupting a warm panel does not schedule a second preparation', async t => {
+  const { root, files, service } = fixture(t);
+  const calls: string[] = [];
+  const ready = gate();
+  const panel = () => service.query(root, files(), 'src/lib.rt', 'repeat', true, 5, 7, false, true);
+  t.mock.method(checker, 'runChecker', async (...args: Parameters<typeof checker.runChecker>) => {
+    calls.push(args[1][4]);
+    if (calls.length === 1) return { error: null, stderr: '', stdout: rows };
+    assert(fs.existsSync(path.join(args[2], 'artifacts/dep.contracts')));
+    if (calls.length === 2) {
+      ready.resolve();
+      await new Promise<void>(resolve => args[3].addEventListener('abort', () => resolve(), { once: true }));
+    }
+    return { error: null, stderr: '', stdout: '' };
+  });
+  assert((await panel()).timeline);
+  service.invalidate(true, 'edit');
+  const editing = panel();
+  await ready.promise;
+  service.invalidate(true, 'edit');
+  assert.equal((await editing).timeline, undefined);
+  assert((await panel()).timeline);
+  assert.deepEqual(calls, ['remaining', 'remaining', 'remaining']);
+});

@@ -155,6 +155,7 @@ async function run(
   file: string,
   prefix: string,
   signal: AbortSignal,
+  interruptedBuild?: () => void,
 ): Promise<Report> {
   const verify = args[2] === 'verify';
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'proofline-'));
@@ -168,7 +169,10 @@ async function run(
         maxBuffer: (collect ? 25 : 8) * 1024 * 1024,
         env: { PROOFLINE_EXPORT: collect ? '1' : '0' },
       },
-    );
+    ).finally(() => {
+      if (collect && signal.reason === 'edit') interruptedBuild?.();
+    });
+    if (signal.aborted) throw Error('Trial superseded');
     validate?.();
     if (verify) {
       if (error?.code === 1 && !error.killed && !stdout) return { all: [], failure: stderr };
@@ -195,6 +199,7 @@ function identity(root: string, checkerId: string, args: string[], detached: boo
 export class ProofGoals {
   private readonly queue = new TrialQueue();
   private preparing?: AbortController;
+  private interrupted?: { root: string; panel: number };
   private snapshot?: { id: string; data: Map<string, string>; controller: AbortController };
   private generated?: { id: string; data: Map<string, string> };
   private completedGenerated = new WeakSet<Promise<Report>>();
@@ -289,6 +294,15 @@ export class ProofGoals {
       throw Error('Run tools/install-goals.sh and set SIDEFANG_TOOLCHAIN');
     }
     const { data, args, detached } = inputs(root, files);
+    if (!data.has('app/' + file)) throw Error('Open a Rattle file under src/');
+    if (!cachedOnly && this.interrupted) {
+      const prior = this.interrupted;
+      this.interrupted = undefined;
+      // Only after typing interrupted a cold panel. Queue one dependency-only
+      // build before taking the new snapshot so later edits can share the work.
+      if (live && mode === 'remaining' && panel === prior.panel && root === prior.root && !detached && args.length > 1)
+        void this.prepare(root, files);
+    }
     const toolchainId = session.checkerId(toolchain);
     const id = identity(root, toolchainId, args, detached);
     if (!this.snapshot || this.snapshot.id !== id || !sameSnapshot(this.snapshot.data, data)) {
@@ -297,7 +311,6 @@ export class ProofGoals {
       this.generated = { id, data: selected };
       this.snapshot = { id, data, controller: new AbortController() };
     }
-    if (!data.has('app/' + file)) throw Error('Open a Rattle file under src/');
     const snapshot = this.snapshot;
     let trialData = mode === 'generated' ? this.generated!.data : snapshot.data;
     let edit: Range | undefined;
@@ -337,7 +350,9 @@ export class ProofGoals {
           throw Error('Trial superseded');
         const cold = () => {
           if (signal.aborted) throw Error('Trial superseded');
-          return this.trial(toolchain, trialData, options, file, prefix, signal);
+          return this.trial(toolchain, trialData, options, file, prefix, signal, () => {
+            if (panel !== undefined && mode === 'remaining') this.interrupted = { root, panel };
+          });
         };
         if (!this.held) return cold();
         if (mode !== 'remaining' || detached)
