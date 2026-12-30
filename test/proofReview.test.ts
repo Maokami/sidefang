@@ -246,6 +246,18 @@ test('isolated candidate lanes preserve author order and start no edit or theore
   assert.deepEqual((comparison.body.results as { id: string }[]).map(x => x.id), ['a', 'b']);
 });
 
+test('changing only the goal reader invalidates all candidate results', async t => {
+  const { head, toolchain } = fixture(t);
+  const check = t.mock.method(SavedQueries.prototype, 'check', async () => {
+    write(toolchain, 'goal-reader', 'a new reader');
+    return result(0, 'passed', { scope: 'temporary' });
+  });
+  const r = await compareCandidates(head, 'proof', [{ id: 'a', term: 'foo' }, { id: 'b', term: 'bar' }]);
+  assert.equal(r.body.status, 'stale');
+  assert.equal(r.body.results, undefined);
+  assert.equal(check.mock.callCount(), 1);
+});
+
 test('changing the dependency during exploration discards the entire comparison', async t => {
   const { head } = fixture(t);
   t.mock.method(SavedQueries.prototype, 'check', async () => {
@@ -294,6 +306,18 @@ test('repair replaces only direct uses of one renamed label and never writes or 
   for (const dir of [head, base]) write(dir, 'proofs/Lib.antt', answer.replace('λ known.', 'λ known. λ known.'));
   assert.equal((await repairContract(base, head)).body.edits, undefined);
   assert.equal(verify.mock.callCount(), 1);
+});
+
+test('do not rewrite a projection after an undelimited answer equation', async t => {
+  const { head, base } = fixture(t);
+  const equations = 'pub lookup-returns : Type\nlookup-returns known = known.requires.limit\nunrelated known = known.requires.limit';
+  for (const dir of [head, base]) write(dir, 'proofs/Lib.antt', equations);
+  write(head, 'src/lib.rt', code.replace('limit', 'below'));
+  const verify = t.mock.method(ProofGoals.prototype, 'verify');
+  const response = await repairContract(base, head);
+  assert.equal(response.body.status, 'unresolved');
+  assert.equal(response.body.edits, undefined);
+  assert.equal(verify.mock.callCount(), 0);
 });
 
 test('refuse an unchecked rename and discard a proposal after any input change', async t => {

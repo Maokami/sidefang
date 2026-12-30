@@ -54,7 +54,8 @@ function rename(base: Snapshot, head: Snapshot) {
 }
 
 function suggest(head: Snapshot, { owner, name, next }: NonNullable<ReturnType<typeof rename>>) {
-  const fields = owner.answers.flatMap(answer => answerFields(answer));
+  // Standalone equations can extend through an unrelated declaration.
+  const fields = owner.answers.filter(answer => answer.kind === 2).flatMap(answer => answerFields(answer));
   if (new Set(fields.map(f => f.name)).size !== fields.length) return;
   const replacements = [];
   for (const field of fields) {
