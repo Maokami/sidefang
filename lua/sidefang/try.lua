@@ -117,6 +117,24 @@ local function review(buf, client, tick, params, result, stamps, prior)
   end
 end
 
+local function suggestion(item)
+  local missing = item.missing or 0
+  local hint = missing > 0 and ('  ·  fill %d'):format(missing) or ''
+  local parts = { item.application .. hint }
+  if item.signature and item.arguments and #item.arguments > 0 then
+    for _, arg in ipairs(item.arguments) do
+      local name = arg.name and (' (' .. arg.name .. ')') or ''
+      parts[#parts + 1] = ('arg %d%s %s'):format(arg.index, name, arg.reason)
+    end
+    local file = vim.fs.basename(vim.uri_to_fname(item.uri))
+    parts[#parts + 1] = ('Source line %d · %s'):format(item.range.start.line + 1, file)
+    parts[#parts + 1] = item.signature
+  else
+    parts[#parts + 1] = item.detail
+  end
+  return (table.concat(parts, '  ·  '):gsub('[\r\n]', ' '))
+end
+
 function M.run(buf, opts)
   local client = vim.lsp.get_clients({ bufnr = buf, name = 'rattle_lsp' })[1]
   if not client then return vim.notify('Sidefang · waiting for the language server') end
@@ -188,23 +206,22 @@ function M.run(buf, opts)
       local choices = {}
       for _, item in ipairs(reply.items) do
         choices[#choices + 1] = item
-        if type(item.arithmeticTrial) == 'string' then
-          choices[#choices + 1] = {
-            application = item.arithmeticTrial,
-            detail = 'arithmetic trial · unchecked',
-          }
+        for _, kind in ipairs({ 'arithmetic', 'composition' }) do
+          local trial = item[kind .. 'Trial']
+          if type(trial) == 'string' then
+            choices[#choices + 1] = { application = trial, detail = kind .. ' trial · unchecked' }
+          end
         end
       end
       vim.ui.select(choices, {
         prompt = 'AnTT · source candidates · unchecked',
-        format_item = function(item)
-          local missing = item.missing or 0
-          local hint = missing > 0 and ('  ·  fill %d'):format(missing) or ''
-          return item.application .. hint .. '  ·  ' .. item.detail
-        end,
+        format_item = suggestion,
       }, function(item)
         if not item or not unchanged() then return end
-        vim.ui.input({ prompt = 'Edit and preview AnTT term: ', default = item.application }, check)
+        vim.ui.input({ prompt = 'Edit and preview AnTT term: ', default = item.application }, function(term)
+          if term and not unchanged() then return vim.notify('Sidefang · inputs changed, reopen :RattleSuggest') end
+          check(term)
+        end)
       end)
     end)
     if not sent and active[buf] == request then

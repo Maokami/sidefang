@@ -125,7 +125,19 @@ local function check()
     return requests[#requests].done
   end
 
-  second()(nil, response('passed'))
+  local observe = begin()
+  local unfinished = response('inconclusive')
+  unfinished.application = { kind = 'goals', before = { { claim = 'x < 256' } },
+    after = { { name = 'rest', claim = 'n < 10' } } }
+  observe(nil, unfinished)
+  contains('Selected hole · ?goal')
+  contains('Local checker · Unfinished term')
+  contains('After ?rest · n < 10')
+  requests[#requests].done(nil, response('passed'))
+  keys('a')
+  assert(not confirm and not vim.bo[buf].modified)
+  keys('j')
+  assert(not table.concat(api.nvim_buf_get_lines(0, 0, -1, true), '\n'):find('After ?rest', 1, true))
   contains('run · returns')
   contains('known : Facts')
   keys('g')
@@ -133,7 +145,19 @@ local function check()
   requests[#requests].done(nil, { revision = 7, proofState = 'generated', detached = false,
     goals = { { name = 'returns', claim = 'x = y', proof = { uri = vim.uri_from_bufnr(buf) },
       given = {}, facts = { 'h : x = y' } } } })
+  contains('Enclosing answer · returns')
   contains('Fact · h : x = y')
+  keys('q')
+  unchanged()
+  observe = begin()
+  local fit = response('inconclusive')
+  fit.application = { kind = 'fits', after = { { claim = 'not observed' } } }
+  observe(nil, fit)
+  requests[#requests].done(nil, response('passed'))
+  contains('Local checker · Fits selected hole only')
+  assert(not table.concat(api.nvim_buf_get_lines(0, 0, -1, true), '\n'):find('not observed', 1, true))
+  keys('a')
+  assert(not confirm and not vim.bo[buf].modified)
   keys('q')
   unchanged()
   local edited = begin()

@@ -178,7 +178,15 @@ local function open(buf, client, path)
       row.outcome, row.review, view.context = reply.outcome, state, state
       local evidence = reply.evidence or {}
       local issue = evidence.kind == 'atCandidate' and evidence.issues and evidence.issues[1]
-      local reason = issue and issue.diagnostic and issue.diagnostic.message or reply.status
+      local reason = reply.status
+      if reply.application and reply.detached == false and reply.outcome ~= 'passed' then
+        if reason then reason = reason:match('^[^\n]*') end
+        row.observation = {}
+        require('sidefang.application')(reply.application, function(line)
+          table.insert(row.observation, clip(line:gsub('%c', ' '), 400))
+        end)
+      end
+      reason = issue and issue.diagnostic and issue.diagnostic.message or reason
       if reason then row.detail = clip(reason:gsub('%c', ' '), 350) end
       if i < #rows then return check(i + 1, false) end
       draw(view)
