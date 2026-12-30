@@ -39,6 +39,7 @@ Every analysis invocation prints one [versioned JSON object](../schema/cli-v1.js
 | `review` | Compare two saved roots. Exit 0 means the report is available. Inspect `comparison`, `unknowns` and any requested `verification` separately. |
 | `repair` | Request a temporary checked change for one named precondition. Exit 0 supplies suggested edits. |
 | `candidates` | Check up to eight expressions for one reported hole. Only temporary passes count toward the exit code. |
+| `task`, `submit`, `proposals` | [Exchange one saved hole](agent-tasks.md) with another client. Add `--checks` to `submit` for temporary checks. Successful `proposals --raw` exports only terms and IDs for Proof Review. |
 | `replay` | Validate a saved verification record, compare inputs, then run `verify` again. |
 | `verify` | Run a fresh theorem step for the unique crate entry. Only exit 0 with `status: "verified"`, `verified: true` and `proofState: "crate"` is a current success. It covers compiler-selected obligations under dependency contracts. It gives no verdict on the executable or the quality of the specification. |
 | `prove-report` and `origins` | Read [Foundation data](foundation.md) offline. Neither command issues a current theorem verdict. |
