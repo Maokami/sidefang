@@ -157,9 +157,11 @@ cases.set('@receipt\t1\t2\tx\t5', 'invalid');
 for (let row = 0; row < 8; row++) {
   const flags = row.toString(2).padStart(3, '0');
   cases.set(['@outcome', ...flags].join('\t'), flags === '110' ? '1' : flags === '101' ? '2' : '0');
+  cases.set(['@review', ...flags].join('\t'), row === 7 ? 'allow' : 'deny');
+  cases.set(['@rank', ...flags].join('\t'), '01234545'[row]);
 }
 for (const flags of ['1\t1', '1\t0\t1\t0', '1\t1\t', '1\t2\t1', '1\t1\tfalse', '01\t1\t0'])
-  cases.set('@outcome\t' + flags, 'invalid');
+  for (const name of ['@outcome', '@rank', '@review']) cases.set(name + '\t' + flags, 'invalid');
 
 for (const expected of [0, 1, 64, 65]) for (const received of [expected, expected + 1]) {
   for (const count of [0, 1, 8, 9]) for (const positions of [0, 1, 2]) for (const source of [0, 1, 2]) {

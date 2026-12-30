@@ -88,6 +88,26 @@ detached-inconclusive p d = refl
 pub conflicting-inconclusive : (a : Bool) → candidate_outcome a true true ≡ 0
 conflicting-inconclusive a = grind_qf
 
+abbrev pub CurrentReview : Bool → Bool → Bool → Type 0
+CurrentReview revision scope tool =
+  (revision ≡ true) × (scope ≡ true) × (tool ≡ true)
+
+pub stale-review : (s t : Bool) → ¬ (CurrentReview false s t)
+stale-review s t allowed = grind_qf
+
+pub wrong-scope : (r t : Bool) → ¬ (CurrentReview r false t)
+wrong-scope r t allowed = grind_qf
+
+abbrev pub lemma_rank : Bool → Bool → Bool → ℕ
+lemma_rank shape head argument =
+  cond shape (cond argument 5 4) (cond head (cond argument 3 2) (cond argument 1 0))
+
+pub prefer-shape : (h a i b : Bool) → lemma_rank false h a < lemma_rank true i b
+prefer-shape h a i b = grind_qf
+
+pub prefer-available : (s h : Bool) → lemma_rank s h false < lemma_rank s h true
+prefer-available s h = grind_qf
+
 -- Crate, revision, owner, attempt. Owner zero is reserved for crate verdicts.
 abbrev pub CandidateTicket : Type 0
 CandidateTicket = ℕ × ℕ × ℕ × ℕ
