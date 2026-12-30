@@ -3,8 +3,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
-import type { Receipt } from '../../receipt';
-import { sha256, toolchainDigest } from '../../proofIdentity';
+import { checkerIdentity, type Receipt } from '../../receipt';
+import { sha256 } from '../../proofIdentity';
 import { evaluate, pin, write } from './bench';
 import { capture } from './evidence';
 
@@ -99,12 +99,20 @@ export async function stage(upstream: string, dir: string) {
   console.log(sha256(json));
 }
 
-function matchChecker(control: Receipt, actual: Receipt) {
+function matchChecker(control: Receipt, actual: ReturnType<typeof checkerIdentity>) {
   return control.toolchain === actual.toolchain && control.engine === actual.engine &&
-    control.checker === actual.checker && control.crate === actual.crate && control.sidefang === actual.sidefang;
+    control.checker === actual.checker && control.sidefang === actual.sidefang;
 }
 
-export const observation = z.strictObject({
+// Rejection carries no receipt. Guard the evaluator before and after every check.
+export async function pinnedCheck<T>(control: Receipt, current: () => ReturnType<typeof checkerIdentity>, run: () => Promise<T>) {
+  if (!matchChecker(control, current())) throw Error('Checker changed since preflight');
+  const result = await run();
+  if (!matchChecker(control, current())) throw Error('Checker changed during scoring');
+  return result;
+}
+
+const observation = z.strictObject({
   id: z.number().int().positive(), digest: z.string().regex(/^[0-9a-f]{64}$/),
   status: z.enum(['submitted', 'abstained', 'timeout', 'unavailable', 'over_budget']),
   term: z.string().max(8192).optional(), ms: z.number().nonnegative(), tokens: z.number().int().nonnegative().nullable(),
@@ -120,8 +128,7 @@ export async function grade(upstream: string, dir: string, digest: string) {
   const order = schedule();
   if (answers.length !== order.length || plan.upstream !== pin) throw Error('Incomplete study');
   const compiler = process.env.SIDEFANG_TOOLCHAIN ?? process.env.PROOFLINE_TOOLCHAIN;
-  if (!compiler || plan.controls.some((c: { receipt: Receipt }) => c.receipt.toolchain !== toolchainDigest(compiler)))
-    throw Error('Checker changed since preflight');
+  if (!compiler) throw Error('Missing checker');
   for (const [i, row] of order.entries()) {
     const task = inputs[row.index];
     const answer = answers[i];
@@ -130,12 +137,15 @@ export async function grade(upstream: string, dir: string, digest: string) {
       plan.controls[row.index].fixture !== task.fixture ||
       sha256(fs.readFileSync(path.join(dir, row.id + '.txt'), 'utf8')) !== answer.digest)
       throw Error('Mismatched trial identity');
-    const result = answer.status === 'submitted' ? await temporary(async workspace => {
-      const text = task.files.get(task.proof)!.replace(hole, () => answer.term!);
-      write(workspace, new Map(task.files).set(task.proof, text));
-      return evaluate(workspace, task.files, undefined, task);
-    }) : { status: answer.status };
-    if ('receipt' in result && !matchChecker(plan.controls[row.index].receipt, result.receipt))
+    const control: Receipt = plan.controls[row.index].receipt;
+    if (control.crate !== task.crate) throw Error('Wrong control crate');
+    const result = answer.status === 'submitted' ? await pinnedCheck(control, () => checkerIdentity(compiler),
+      () => temporary(async workspace => {
+        const text = task.files.get(task.proof)!.replace(hole, () => answer.term!);
+        write(workspace, new Map(task.files).set(task.proof, text));
+        return evaluate(workspace, task.files, undefined, task);
+      })) : { status: answer.status };
+    if ('receipt' in result && !matchChecker(control, result.receipt))
       throw Error('Checker changed during scoring');
     const known = result.status === 'verified' || result.status === 'failed';
     console.log(JSON.stringify({

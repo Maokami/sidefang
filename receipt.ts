@@ -26,9 +26,13 @@ export function receiptInputs(root: string, files: Source[]): Receipt {
   const dir = process.env.PROOFLINE_TOOLCHAIN;
   if (!dir) throw Error('Recording requires a configured theorem checker');
   const { crate, revision } = crateInputs(root, process.env.PROOFLINE_WORKSPACE, files);
-  const bytes = (name: string) => sha256(fs.readFileSync(path.join(__dirname, '..', name)));
   return { schema: 'sidefang.receipt.v1', scope: 'crate', dependencies: 'contracts',
-    crate, sources: revision, toolchain: toolchainDigest(dir),
+    crate, sources: revision, ...checkerIdentity(dir) };
+}
+
+export function checkerIdentity(dir: string) {
+  const bytes = (name: string) => sha256(fs.readFileSync(path.join(__dirname, '..', name)));
+  return { toolchain: toolchainDigest(dir),
     engine: bytes('engine/sidefang.wasm'), sidefang: require('../package.json').version,
     checker: sha256(JSON.stringify(['tools/proof-trial.sh', 'tools/run-proof-trial.sh'].map(bytes))) };
 }

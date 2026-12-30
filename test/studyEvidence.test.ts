@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { diagnostic, project } from '../research/agent-bench/evidence';
 
-import { cases, masked, prompt, schedule } from '../research/agent-bench/study';
+import { cases, masked, pinnedCheck, prompt, schedule } from '../research/agent-bench/study';
 
 const cursor = 'proofs/Lib.antt:14:26';
 const raw = 'error: this hole needs `a ≤ b`\n  --> /input/app/' + cursor +
@@ -60,3 +60,18 @@ test('only the proof hole and channel-specific context appear in a masked prompt
       assert.ok(!raw.includes(process.env.RATTLE_ROOT!));
     }
   });
+
+test('a rejection cannot survive a changed checker even without a success receipt', async () => {
+  const control = {
+    schema: 'sidefang.receipt.v1', scope: 'crate', dependencies: 'contracts', crate: 'test',
+    checker: 'a', toolchain: 'b', engine: 'c', sidefang: 'd', sources: 'e',
+  } as const;
+  for (const key of ['checker', 'toolchain', 'engine', 'sidefang']) {
+    let current = { ...control };
+    await assert.rejects(pinnedCheck(control, () => current, async () => {
+      current = { ...control, [key]: 'changed' };
+      return { status: 'failed' };
+    }), /during scoring/);
+    await assert.rejects(pinnedCheck(control, () => current, async () => assert.fail()), /since preflight/);
+  }
+});
