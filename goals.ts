@@ -188,8 +188,8 @@ async function run(
   }
 }
 
-function identity(root: string, toolchain: string, args: string[], detached: boolean) {
-  return JSON.stringify([root, toolchainIdentity(toolchain), detached, ...args]);
+function identity(root: string, checkerId: string, args: string[], detached: boolean) {
+  return JSON.stringify([root, checkerId, detached, ...args]);
 }
 
 export class ProofGoals {
@@ -242,7 +242,7 @@ export class ProofGoals {
         const toolchain = process.env.PROOFLINE_TOOLCHAIN;
         if (!toolchain || !path.isAbsolute(toolchain) || !fs.existsSync(path.join(toolchain, 'goal-reader')))
           return failed('Run tools/install-goals.sh and set SIDEFANG_TOOLCHAIN');
-        const id = identity(root, toolchain, args, detached);
+        const id = identity(root, toolchainIdentity(toolchain), args, detached);
         const collect = session.preload(toolchain, data, crate, deps);
         if (collect) {
           const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sidefang-prepare-'));
@@ -254,7 +254,7 @@ export class ProofGoals {
               { timeout: 120000, maxBuffer: 17 * 1024 * 1024, env: { PROOFLINE_EXPORT: '1' } });
             if (error) return failed('Preparation failed · ' + (stderr.trim() || error.message).slice(0, 800));
             const latest = dependencyInputs(root, files);
-            if (signal.aborted || id !== identity(root, toolchain, latest.args, latest.detached)
+            if (signal.aborted || id !== identity(root, toolchainIdentity(toolchain), latest.args, latest.detached)
               || !sameSnapshot(data, latest.data)) return failed('Dependency inputs changed, retry');
             if (!stdout || collect(stdout)) return failed('Incomplete or oversized dependency export');
           } finally { fs.rmSync(dir, { recursive: true, force: true }); }
@@ -289,7 +289,8 @@ export class ProofGoals {
       throw Error('Run tools/install-goals.sh and set SIDEFANG_TOOLCHAIN');
     }
     const { data, args, detached } = inputs(root, files);
-    const id = identity(root, toolchain, args, detached);
+    const toolchainId = session.checkerId(toolchain);
+    const id = identity(root, toolchainId, args, detached);
     if (!this.snapshot || this.snapshot.id !== id || !sameSnapshot(this.snapshot.data, data)) {
       const selected = generatedInputs(data);
       this.invalidate(this.generated?.id === id && sameSnapshot(this.generated.data, selected));
@@ -341,7 +342,6 @@ export class ProofGoals {
         if (!this.held) return cold();
         if (mode !== 'remaining' || detached)
           return this.held.booting ? this.held.yield().then(cold) : cold();
-        const toolchainId = toolchainIdentity(toolchain);
         const startup = panel !== undefined ? 'foreground' : live ? 'overlap' : 'wait';
         return this.held.run({ root, toolchain, toolchainId, data: trialData, args: options, signal, startup }, cold);
       });
@@ -362,7 +362,7 @@ export class ProofGoals {
     const latest = inputs(root, files);
     if (
       !sameSnapshot(snapshot.data, latest.data) ||
-      id !== identity(root, toolchain, latest.args, latest.detached)
+      id !== identity(root, session.checkerId(toolchain), latest.args, latest.detached)
     ) {
       this.invalidate();
       throw Error('Trial inputs changed, retry');
@@ -388,7 +388,7 @@ export class ProofGoals {
     const current = () => {
       if (snapshot !== this.snapshot) return;
       const { args, data, detached } = inputs(root, files);
-      if (!detached && identity(root, toolchain, args, detached) === snapshot.id &&
+      if (!detached && identity(root, session.checkerId(toolchain), args, detached) === snapshot.id &&
           sameSnapshot(snapshot.data, data)) return args;
     };
     return this.queue.run(snapshot.controller.signal, attempt, async (signal) => {

@@ -45,7 +45,14 @@ type Plan = { collect?: (stdout: string) => string; validate?: () => void };
 // One private in-memory bundle per server. The container can write only to
 // tmpfs. On a hit the artifacts travel back inside the read-only snapshot.
 export class TrialSession {
+  private preparedToolchain?: string;
   private bundle?: { key: BundleKey; files: Map<string, Buffer>; stamp?: string };
+
+  // A completed report or retained worker can bypass the bundle lookup entirely.
+  checkerId(toolchain: string) {
+    const id = toolchainIdentity(toolchain);
+    return this.preparedToolchain === toolchain ? id + ':' + preparedInputStamp(toolchain) : id;
+  }
 
   preload(toolchain: string, data: Map<string, string>, crate: string, deps: string[]) {
     return this.plan(toolchain, data, crate, 'remaining', deps).collect;
@@ -71,7 +78,7 @@ export class TrialSession {
     ];
     const cached = this.bundle && reuseBundle(mode, this.bundle.key, key) ? this.bundle : undefined;
     // Only explicit preparation and trials using those artifacts scan the nested logic trees.
-    const stamp = !dir || cached?.stamp ? preparedInputStamp(toolchain) : undefined;
+    const stamp = !dir || this.preparedToolchain === toolchain || cached?.stamp ? preparedInputStamp(toolchain) : undefined;
     const validate = stamp === undefined ? undefined : () => {
       if (preparedInputStamp(toolchain) !== stamp) throw Error('Prepared theorem inputs changed, retry');
     };
@@ -103,6 +110,7 @@ export class TrialSession {
       }
       if (!dir && offset !== stdout.length) return stdout;
       validate?.();
+      if (!dir) this.preparedToolchain = toolchain;
       this.bundle = { key, files, stamp };
       return stdout.slice(offset);
     };

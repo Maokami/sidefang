@@ -163,3 +163,24 @@ test('unsupported prepared logic inputs fail before invoking the checker', async
   assert.equal((await prepare()).prepared, false);
   assert.equal(run.mock.callCount(), 0);
 });
+
+test('prepared trial reports track nested logic without an application edit', async t => {
+  const { root, base, files, service, prepare } = fixture(t);
+  const logic = path.join(base, 'toolchain/root/logic/src/A.antt');
+  const calls: string[] = [];
+  t.mock.method(checker, 'runChecker', async (...args: Parameters<typeof checker.runChecker>) => {
+    const mode = args[1][4];
+    calls.push(mode);
+    return { error: null, stderr: '', stdout: mode === 'prepare' ? rows : '' };
+  });
+  const query = () => service.query(root, files(), 'src/lib.rt', 'repeat', true, 5, 7);
+  assert((await prepare()).prepared);
+  assert.equal((await query()).reused, false);
+  assert.equal((await query()).reused, true);
+  fs.appendFileSync(logic, 'changed');
+  assert.equal((await prepare()).reused, false);
+  assert.equal((await query()).reused, false);
+  fs.appendFileSync(logic, 'again');
+  assert.equal((await query()).reused, false);
+  assert.deepEqual(calls, ['prepare', 'remaining', 'prepare', 'remaining', 'remaining']);
+});
