@@ -82,6 +82,7 @@ function owner(kind: Kind, id: string) {
 export function createBodyTask(root: string, kind: Kind, id: string, agent: string) {
   const { file, name } = owner(kind, id);
   const base = frozenBase(root, file);
+  if (!base.source.endsWith('\n') || base.source.includes('\r')) throw Error('Expected engine sources with LF line endings');
   if (!base.matches(base.source)) throw Error('Use a clean reviewer worktree. Keep exchange files and local state outside it.');
   if (kind === 'function') selectFunctionBody(base.source, name);
   const task = assignment.parse({ schema: 'sidefang.' + kind + '-task.v1', kind, id: randomUUID(),
@@ -128,7 +129,6 @@ function plan(root: string, input: unknown, response: unknown, saved: boolean) {
 }
 
 function patch(entry: string, before: string, after: string) {
-  if (!before.endsWith('\n') || before.includes('\r')) throw Error('Expected engine sources with LF line endings');
   const a = before.split('\n'), b = after.split('\n');
   let start = 0, suffix = 0;
   while (start < a.length && a[start] === b[start]) start++;

@@ -103,6 +103,13 @@ test('function CLI requires an explicit task kind, offline body file and local r
   const grade = ['grade', 'task', '--from', 'reply', '--crate', root];
   run([...grade, '--checks'], 2);
   assert.equal(JSON.parse(run(grade, 2)).status, 'stale');
+  const decl = 'specs/Lib.antt:trial-no-replay';
+  const issued = run(['task', decl, '--kind', 'declaration', '--crate', root, '--agent', 'alpha'], 0);
+  fs.writeFileSync(path.join(dir, 'declaration'), issued);
+  for (const size of [8192, 8193]) {
+    fs.writeFileSync(path.join(dir, 'body'), 'x'.repeat(size) + '\n');
+    run(['submit', 'declaration', '--from', 'body'], size === 8192 ? 0 : 2);
+  }
   fs.appendFileSync(path.join(root, 'proofs/Lib.antt'), '\n');
   assert.equal(JSON.parse(run([...review, '--crate', root, '--raw'], 2)).status, 'stale');
 });

@@ -147,7 +147,7 @@ async function run(input: ReturnType<typeof options>) {
     if (task?.task?.kind === 'function' || task?.task?.kind === 'declaration') {
       if (command === 'submit') {
         if (input.crate || input.checks) throw Error(usage);
-        return submitBody(task, new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(read(input.from, 8192)));
+        return submitBody(task, new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(read(input.from, task.task.kind === 'declaration' ? 8193 : 8192)));
       }
       if (!input.crate) throw Error(usage);
       const reply = readJson(input.from, 64 * 1024);
