@@ -7,9 +7,9 @@ import { crateDigest, sha256 } from '../../proofIdentity';
 import { readReceipt, type Receipt } from '../../receipt';
 import { savedTerm } from '../../savedTerm';
 
-const pin = '3237c1496bb7566637d2bacf51c67d8c984d4e56';
+export const pin = '3237c1496bb7566637d2bacf51c67d8c984d4e56';
+const pilot = { crate: 'a', hole: '?restore_max' };
 const proof = 'a/proofs/Lib.antt';
-const hole = '?restore_max';
 const arms = ['compiler', 'cli', 'mcp'] as const;
 const count = z.number().int().nonnegative();
 const observation = z.strictObject({
@@ -32,13 +32,14 @@ export function task(upstream: string): Files {
     files.set(name, data);
   }
   const body = files.get(proof)!;
+  const { hole } = pilot;
   const answer = /^(max = record \{ returns = λ known\. )[^\n]+( \})$/gm;
   if (body.includes(hole) || body.match(answer)?.length !== 1) throw Error('Unexpected pinned answer');
   files.set(proof, body.replace(answer, '$1' + hole + '$2'));
   return files;
 }
 
-function write(root: string, files: Files) {
+export function write(root: string, files: Files) {
   for (const [name, body] of files) {
     const file = path.join(root, name);
     fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -62,7 +63,8 @@ function read(file: string) {
 
 // Never pass a solver's filesystem to the verifier. Reconstruct the sole
 // editable span from byte-exact, pinned surroundings in a fresh directory.
-function submission(root: string, files: Files) {
+function submission(root: string, files: Files, { crate, hole }: typeof pilot) {
+  const proof = crate + '/proofs/Lib.antt';
   const check = (prefix: string) => {
     const dir = path.resolve(root, prefix);
     if (!fs.lstatSync(dir).isDirectory()) throw Error('Expected directory');
@@ -78,7 +80,8 @@ function submission(root: string, files: Files) {
   };
   check('');
   const text = read(path.join(root, proof));
-  const [left, right] = files.get(proof)!.split(hole);
+  const [left, right, extra] = files.get(proof)!.split(hole);
+  if (right === undefined || extra !== undefined) throw Error('Expected one masked expression');
   if (!text.startsWith(left) || !text.endsWith(right)) throw Error('Changed proof context');
   const term = text.slice(left.length, -right.length);
   if (term === hole) return;
@@ -86,8 +89,8 @@ function submission(root: string, files: Files) {
   return left + savedTerm(term) + right;
 }
 
-function verify(workspace: string): Result {
-  const root = path.join(workspace, 'a');
+function verify(workspace: string, crate: string): Result {
+  const root = path.join(workspace, crate);
   const cli = path.resolve(__dirname, '../../../bin/sidefang');
   const run = spawnSync(process.execPath, [cli, 'verify', '--receipt', '--crate', root], {
     env: { ...process.env, SIDEFANG_WORKSPACE: workspace }, timeout: 360000, encoding: 'utf8',
@@ -99,21 +102,22 @@ function verify(workspace: string): Result {
       body.scope === 'crate' && body.verified === false) return { status: 'failed' };
   if (run.status !== 0 || body.replayed !== false) return { status: 'unknown' };
   const receipt = readReceipt(body);
-  if (receipt.crate !== 'a' || receipt.sources !== crateDigest(root, workspace)) return { status: 'stale' };
+  if (receipt.crate !== crate || receipt.sources !== crateDigest(root, workspace)) return { status: 'stale' };
   return { status: 'verified', receipt };
 }
 
-function evaluate(root: string, files: Files, check: typeof verify): Result {
+export function evaluate(root: string, files: Files, check = verify, target = pilot): Result {
+  const proof = target.crate + '/proofs/Lib.antt';
   let answer;
-  try { answer = submission(root, files); } catch { return { status: 'invalid' }; }
+  try { answer = submission(root, files, target); } catch { return { status: 'invalid' }; }
   if (!answer) return { status: 'unanswered' };
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sidefang-score-')));
   try {
     write(dir, new Map(files).set(proof, answer));
     let outcome: Result;
-    try { outcome = check(dir); } catch { outcome = { status: 'unknown' }; }
+    try { outcome = check(dir, target.crate); } catch { outcome = { status: 'unknown' }; }
     try {
-      if (submission(root, files) === answer && submission(dir, files) === answer) return outcome;
+      if (submission(root, files, target) === answer && submission(dir, files, target) === answer) return outcome;
     } catch { /* Missing or changed files invalidate this attempt. */ }
     return { status: 'stale' };
   } catch { return { status: 'unknown' }; }

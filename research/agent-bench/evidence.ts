@@ -44,6 +44,7 @@ export async function capture(workspace: string, crate: string, cursor: string, 
   const toolchain = env.SIDEFANG_TOOLCHAIN ?? env.PROOFLINE_TOOLCHAIN;
   if (!toolchain || !path.isAbsolute(toolchain)) throw Error('Expected an absolute local toolchain');
   const snapshot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sidefang-study-')));
+  const started = performance.now();
   let compiler: string;
   try {
     fs.cpSync(root, path.join(snapshot, 'app'), { recursive: true });
@@ -55,9 +56,11 @@ export async function capture(workspace: string, crate: string, cursor: string, 
     fs.rmSync(snapshot, { recursive: true, force: true });
   }
 
+  const compilerDone = performance.now();
   const raw = execFileSync(process.execPath, [path.join(repo, 'bin/sidefang'), 'context', cursor, '--crate', root, '--goal', goal],
     { env, encoding: 'utf8', timeout: 180000 });
   const cli = project(JSON.parse(raw), crate, goal);
+  const cliDone = performance.now();
   const client = new Client({ name: 'sidefang-study', version: '1' });
   async function call(name: string, args: Record<string, string>) {
     const reply = await client.callTool({ name, arguments: args }, { timeout: 180000 });
@@ -75,6 +78,8 @@ export async function capture(workspace: string, crate: string, cursor: string, 
     if (query.revision !== revision) throw Error('Study input changed');
     const mcp = project(query.result, crate, goal);
     if (cli !== mcp) throw Error('CLI and MCP evidence disagree');
+    console.error(crate, 'packet ms (compiler, CLI, MCP)',
+      [compilerDone - started, cliDone - compilerDone, performance.now() - cliDone].map(Math.round));
     return { compiler, cli, mcp };
   } finally {
     await client.close();
