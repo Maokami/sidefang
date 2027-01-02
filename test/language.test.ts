@@ -21,6 +21,21 @@ test('declarations ignore comments, strings, raw strings and character literals'
   );
   assert.deepEqual(complete(f, 10, []), []);
 });
+test('a final backslash in a raw literal does not hide the next function', () => {
+  for (const prefix of ['r', 'br']) {
+    const f = parse(`fn path() { let dir = ${prefix}"src\\"; }\nfn next() {}`);
+    assert.deepEqual(f.diagnostics, []);
+    assert.deepEqual(
+      f.symbols.map((s) => s.name),
+      ['path', 'next'],
+    );
+  }
+});
+test('the end of an identifier does not start a raw string while editing', () => {
+  const f = parse('πr"one\\"two";\nfn next() {}');
+  assert.deepEqual(f.diagnostics, []);
+  assert.equal(f.symbols[0].name, 'next');
+});
 test('local parameter spans and contract completions', () => {
   const f = parse('fn inc(mut x: u8) -> u8\n ensures { result ≡ x + 1 }\n{ x+1 }');
   assert.equal(f.locals[0].selectionRange.start.character, 11);

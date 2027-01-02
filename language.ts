@@ -183,12 +183,12 @@ export function scan(doc: TextDocument) {
       c === '"' ||
       (!proof && c === "'" && /^'(?:\\.|[^'\\\n])'/u.test(raw.slice(i, i + 6)))
     ) {
-      const hashes =
-        c === '"' && !proof && /(?:^|\W)b?r(#+)$/.exec(raw.slice(Math.max(0, i - 260), i))?.[1];
-      const end = c + (hashes || '');
+      const rawPrefix =
+        c === '"' && !proof && /(?<![\p{L}\p{N}_])b?r(#*)$/u.exec(raw.slice(Math.max(0, i - 260), i));
+      const end = c + (rawPrefix ? rawPrefix[1] : '');
       i++;
       while (i < raw.length && !raw.startsWith(end, i)) {
-        i += !hashes && raw[i] === '\\' ? 2 : 1;
+        i += !rawPrefix && raw[i] === '\\' ? 2 : 1;
       }
       if (i >= raw.length) {
         error(at, 'Unclosed literal');
